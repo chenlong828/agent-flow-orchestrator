@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-11-17
+updated: 2026-11-27
 ---
 
 # 开放问题
@@ -54,3 +54,5 @@ updated: 2026-11-17
 | OQ-39 | **跨 NAT/公网 client 的文件浏览**：观测面是入站，client 在 NAT 后不可达；poll 反向请求没有该限制，但已作为备选。是否保留 poll 通道、加中继/隧道，还是只支持同机/同网段，未定。 | 待定（2026-11-17 client 观测面修正设计转出）：提案 v1 接受「同机/同网段/隧道；NAT 不可达时文件浏览失败、任务不受影响」；是否长期保留 poll 备选待定。 |
 | OQ-40 | **观测面文件/session 的业务上限**：用户曾决定 v1 先不设目录条数/文件字节/响应字节上限；但 client v1 已实现 2000 条 / 1 MiB，两者不一致。 | 已关闭（2026-11-17，用户裁决）：接受 client 2000 条 / 1 MiB；2 MiB/5s 在适配器/UI BFF 侧；不为此改 client。见 [`verification/result.md`](../works/2026-11-17-client-observability-verification/result.md) §4。 |
 | OQ-41 | **已丢 `runId` 的历史 attempt 是否兜底反查**：2026-11-19 的结构修复保证之后派发的任务必带 `runId`，但修复前已产生的 attempt（如该 run 的 n1、n2）在 client 侧仍无 `runId`；`findSession` 按 `runId` 过滤会查不到，只能等节点结算后靠 `session_id` 恢复。 | 待定（2026-11-19 派发事务工序转出）：可选方案是 `findSession` 在 `runId` 查不到时按 `taskId` 退化再查一次（`taskId` 全局唯一，仍受 `clientId` 限定）。收益仅限历史数据与将来其它 `runId` 缺失场景，故不阻塞本次修复。 |
+| OQ-42 | **历史未终态 run 的 `run_node.session_id` 为空**：回退重跑要求上一轮 session 存在；部署前已存在的未终态行若没有 session，会按 `session_missing` 失败。是否回填、兼容还是接受失败，未定。 | 待定（2026-11-27 hold，`2026-11-27-run-reentry-context`）：当前按不变量破坏处理，不回填、不迁移；等真实历史数据出现再决定。 |
+| OQ-43 | **回退续跑 session 与 task-space 不一致**：续跑保留旧 session 上下文；上游节点重跑后 task-space 文件可能已变化，模型可能基于旧上下文继续。是否在进入块提示「以 task-space 当前文件为准」或按文件差异刷新，未定。 | 待定（2026-11-27 hold，`2026-11-27-run-reentry-context`）：用户裁决不在本次加提示，直接以「第 N 次进入」表达重入；等真实运行反馈再评估。 |

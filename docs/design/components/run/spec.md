@@ -3,7 +3,7 @@ layer: design
 module: run
 status: active
 component: CMP-run
-updated: 2026-11-22
+updated: 2026-11-27
 ---
 
 # `CMP-run` 组件规格
@@ -63,7 +63,7 @@ updated: 2026-11-22
 - `run_node.state` 闭集 `queued` / `dispatched` / `waiting_confirm` / `waiting_resume` / `succeeded` / `rejected` / `failed`；`rejected` 只来自 `review` 判定 fail 或 `confirm` 拒绝。
 - `archive_state` 闭集 `none` / `pending` / `stored` / `failed`；它**不参与** run 状态判定，run 终态不因归档失败回退。
 - 结果前置：`P-02` 到达时该 `taskId+attempt` 必须有通过校验的 `run_artifact(kind=session_log)`，否则不接受。
-- `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。
+- `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
 - **同一 `instance_id`（同一工作区）同一时刻最多一个活跃 run**（`running` / `waiting_confirm` / `waiting_resume`）；启动第二个 run 返回 `409 run_conflict`。原因：`S-06` 要求同实例并发任务同一技能集，而不同 run 的节点专家不同；fan-out 是唯一例外（同一 run、同一专家、同一 digest，第二期）。
 - 不同工作区（不同 `instance_id`）可以各自跑 run，互不影响。
@@ -368,9 +368,10 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 需要查看时用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。
 （首节点追加：把这份清单写入 intent.md 的「初始资料」一节。）
 [确认通道] ...（仅 agent / review 节点；文案见下方说明）
-[本次进入] 节点「<被驳回节点名>」判定 fail，本节点被回退重跑。
+[本次进入] 节点「<被驳回节点名>」判定 fail，本节点第 <visit> 次进入（被回退重跑）。
 驳回理由：<被驳回行的 verdict.reason，截断 300 字符>
 
+（以下专家块仅首次进入输出）
 [专家]
 名称：<expert.name>
 角色：<expert.role>
@@ -386,7 +387,9 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
   - `agent`：`仅严重场景调用 mcp__agentflow__confirm：契约变更、规则突破、不可逆/外部副作用、P0/P1、用户意图冲突、关键信息缺失；普通决策按 auto-confirm §2 默认确认，不打断人。`
   - `review`：`评审节点仅在「必须澄清已 accepted 需求/契约口径，且该口径直接决定 verdict」时调用 mcp__agentflow__confirm；不得把评审判断本身交给人，不得用 confirm 代替 review_verdict；一次一个问题；回答后仍须自行提交 verdict。`
 - 专家块空字段整行省略；`职责范围` 单独起行后原样输出 Markdown，不再拆成「职责 / 验证顺序 / 注意事项」三行。技能清单与使用顺序不进 prompt（清单由 DSH 技能目录注入，顺序只作人工查看）。
-- `[本次进入]` 块只在回退重跑时出现：`run_node.enter_reason` 只存指针 `{kind, from, fromVisit}`，理由正文按指针回查被驳回行的 `verdict`，不复制第二份；confirm 驳回渲染成「人工在「<节点>」节点驳回」+「驳回意见」。
+- `[本次进入]` 块只在回退重跑时出现：`run_node.enter_reason` 只存指针 `{kind, from, fromVisit}`，理由正文按指针回查被驳回行的 `verdict`，不复制第二份；head 写明「本节点第 <visit> 次进入」；confirm 驳回渲染成「人工在「<节点>」节点驳回」+「驳回意见」。
+- **专家块只在首次进入输出**。回退重跑（`entry` 存在）与人工确认续跑（`confirmation` 存在）复用该节点上一轮 session，专家上下文已在 session 内；prompt 只保留任务头与本次增量块，不再拼专家块。Skill 集仍按节点专家的 `skillIds` 随任务下发。
+- 回退重跑取同节点 `visit-1` 行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空属于不变量破坏 → 当前节点 `failed(session_missing)`、run 失败，不新建 session 降级。
 
 - 不注入上游节点的消息正文；跨节点上下文靠 task-space 文件。
 - `confirm` 不组装 prompt、不入队。
@@ -398,7 +401,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 1. `review` 结果结算只取 `TaskResult.signals` 中最后一个合法的 `review_verdict` 信号（`verdict` 必须是 `pass`/`fail`）；没有合法信号 → `run_node(failed, verdict_invalid)`、`run.failed`。`message` 只作叙述，不参与判定。
 2. `pass` → `succeeded` → 推进 seq。
 3. `fail` → `rejected`：在冻结图中找该节点唯一 `rollback` 出边；无 → `run.failed(missing_rollback_edge)`。目标必须是当前节点的祖先（按 seq 入边回溯），否则 `run.failed(invalid_rollback_target)`。
-4. 回退：`current_node_id = 目标节点`，目标节点下次执行时 `visit = 该节点历史最大 visit + 1`；目标到 `review` 之间的节点依次重跑，各自 `visit+1`，新行写入同一个 `enter_reason` 指针（指向被驳回行），派发时渲染成 prompt 的 `[本次进入]` 块。
+4. 回退：`current_node_id = 目标节点`，目标节点下次执行时 `visit = 该节点历史最大 visit + 1`；目标到 `review` 之间的节点依次重跑，各自 `visit+1`，新行写入同一个 `enter_reason` 指针（指向被驳回行），派发时渲染成 prompt 的 `[本次进入]` 块。每个重跑节点取自己 `visit-1` 行的 `session_id` 作为 `resumeSessionId` 续跑；review 节点自身重入时同样续跑自己的上一轮 session。上一轮 `session_id` 缺失 → 当前节点 `failed(session_missing)`、run 失败，不新建 session。
 5. 轮次上限：任一节点本次 `visit > run.max_node_visits`（默认 5）→ `run.failed(visit_limit_exceeded)`，不再入队。
 6. `confirm` 决策：`pass` → `succeeded` → 推进；`reject` → `rejected` → 按第 3–5 条回退。
 7. `review` 派发时 `TaskRequest.resultSignal.kind = "review_verdict"`，并额外下发 `TaskRequest.confirmation`（`kind=confirmation_request`、`required=false`）；schema 见 §4.9。
@@ -413,6 +416,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | 结果 `cancelled` | `failed(cancelled)` | `cancelled`（若由 cancel 触发） | 不再推进 |
 | review_verdict 缺失/非法 | `failed(verdict_invalid)` | `failed` | 停在此节点 |
 | 回边缺失/目标非法 | `failed` | `failed` | 保存校验应已拦截，运行期兜底 |
+| 回退重跑缺少上一轮 session | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
 | 轮次用尽 | `failed(visit_limit_exceeded)` | `failed` | 停在此节点 |
 | 取消 | 当前节点 `failed(cancelled)` | `cancelled` | `scheduler.cancelInstances(instanceId)` |
 
@@ -443,7 +447,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - `TaskResult.signals` 只在 `succeeded` 时应用，且**确认优先**：
   - `confirmation_request` → 当前 `run_node` 与 run 置 `waiting_confirm`，保存 question/context/options 与 `session_id`；不推进、不结束。该分支对 `agent` 与 `review` 相同；`review` 的确认发生时不结算 verdict、不产生 verdict。
   - `review_verdict` → §4.5。`review` 同样可以只回 verdict；没有确认信号时行为与之前一致。
-- 人工 `decide(pass|reject, comment)` 对确认点都**不结算节点、不推进/回退**：用 `row.session_id` 作为 `TaskRequest.resumeSessionId`，创建同一节点的新任务；`task_id` 替换、`visit` 不变；prompt 追加 `[人工确认]`（问题、决定、comment），契约仍按节点类型重新下发（review 仍带 `review_verdict` + `confirmation`）。model 在同一 session 继续，最终结果再走正常结算。
+- 人工 `decide(pass|reject, comment)` 对确认点都**不结算节点、不推进/回退**：用 `row.session_id` 作为 `TaskRequest.resumeSessionId`，创建同一节点的新任务；`task_id` 替换、`visit` 不变；prompt 追加 `[人工确认]`（问题、决定、comment），契约仍按节点类型重新下发（review 仍带 `review_verdict` + `confirmation`）；续跑时不再拼 `[专家]` 块。model 在同一 session 继续，最终结果再走正常结算。
 - 确认的 `pass`/`reject` 都只是评审/agent 的输入，不是 verdict；`review` 回答后仍须自行提交 `review_verdict`。无答复时保持 `waiting_confirm`，不自动 pass；取消按 §4.6 收敛，不写「已通过」。
 - `decide` 的 `reject` 对确认点表示“拒绝意见”，不是节点失败；只有 `confirm` 节点的 reject 走回退。
 - 确认点等待期间没有在跑任务，调度器任务已 `done`；`CMP-scheduler` 不需要新增状态或语义。
@@ -478,11 +482,11 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 |---|---|
 | 启动 | 合法图建 run 并派发首节点；`split`/`fanout`/缺专家/缺 `start` 均 400 且不建 run；instance 重复登记冲突 409 |
 | 推进 | 首节点成功→后继入队；`end` 成功→`done(succeeded)`；无出边→`failed` |
-| 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
+| 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；回退重跑续跑各自上一轮 session，prompt 只带 `[本次进入]` 不带专家块；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
 | 轮次 | `visit > max_node_visits` → `failed(visit_limit_exceeded)`，不再入队 |
-| 确认 | `waiting_confirm` 无任务；pass 推进、reject 回退；`auto_confirm` 不等待；非 `waiting_confirm` 决策 409；review 确认 → `waiting_confirm`，pass/reject 续跑同一 session 后仍由评审提交 verdict |
+| 确认 | `waiting_confirm` 无任务；pass 推进、reject 回退；`auto_confirm` 不等待；非 `waiting_confirm` 决策 409；review 确认 → `waiting_confirm`，pass/reject 续跑同一 session、prompt 不含专家块，之后仍由评审提交 verdict |
 | 日志 | 缺日志报结果 409 且不结算；补传后接受；同内容重复 200 `unchanged`、异内容后到覆盖 200 `replaced`；超限 413 |
-| 会话绑定 | 结果带 `sessionId` 时落 `run_node.session_id`（成功与失败路径）；未带、历史行与重启补结算保持 `null`；产品 API 不出现该字段 |
+| 会话绑定 | 结果带 `sessionId` 时落 `run_node.session_id`（成功与失败路径）；未带、历史行与重启补结算保持 `null`；产品 API 不出现该字段；回退重跑与确认续跑取上一轮 session，缺失→`session_missing` |
 | 超时续跑 | timeout + `sessionId` 进入 `waiting_resume`；`resumeNode` 调 scheduler 重开同一 task，节点回 `dispatched`、run 回 `running`；无 session 仍失败；等待期可取消 |
 | 归档 | 终态后电平下发；上传后落 `history/<instanceId>/<runId>/` 并置 `stored`；`archivedRuns` 确认后停止；损坏包 400；未终态 409 |
 | 取消 | 在跑任务经 `cancelInstances` 取消；`waiting_confirm` 直接取消；重复取消幂等 |
@@ -492,7 +496,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | 边界 | 不依赖 `http-gateway`/`catalog`/`skill` 写服务；无跨组件 store 导入；无 Bun 文件 API；文件/session 只经 client 端口 |
 | 契约 | `RunSummary.workflowName`/`harnessName`、`RunDetail.graph`、`RunNodeView.expertName` 在 HTTP 响应中可读；`workflowId` 过滤按 `workflow_ref_id` 命中已删除工作流的历史 run |
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
-| prompt | 组成顺序固定；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
+| prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行
 

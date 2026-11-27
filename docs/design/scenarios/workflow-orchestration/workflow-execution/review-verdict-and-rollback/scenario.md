@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-19
+updated: 2026-11-27
 flow: FLOW-RUN-002
 scenario: SCN-0302
 domain: 工作流编排
@@ -67,7 +67,7 @@ externalRefs: []
    - 普通节点：`run_node(succeeded)`，推进 seq 后继。
    - `review` 的确认优先：`review` 同时挂 `mcp__agentflow__signal` 与 `mcp__agentflow__confirm`；结果含 `confirmation_request`（即使同时带 verdict）→ 节点与 run 置 `waiting_confirm`，不结算 verdict；人 `decide(pass|reject)` 后用同一 `sessionId` 续跑，评审仍须自行提交 `review_verdict`。
    - `review`：只取结果 `signals` 中最后一个合法 `review_verdict`；`pass` → `succeeded` + 推进；`fail` → `run_node(rejected)`，取该节点唯一 `rollback` 边的 `to` 作为回退目标。`message` 不参与判定。
-6. 回退：目标节点起重新执行，`run_node` 写 `visit+1` 新行；目标到 review 之间的节点依次重跑；旧行保留为历史。
+6. 回退：目标节点起重新执行，`run_node` 写 `visit+1` 新行；目标到 review 之间的节点依次重跑；旧行保留为历史。每个重跑节点取自己上一轮 `run_node.session_id` 作为 `resumeSessionId` 续跑同一 session；review 节点自身重入时同样续跑。派发 prompt 只渲染 `[本次进入]`（含「第 N 次进入」与驳回理由），不再拼专家块；Skill 集按节点专家照常下发。上一轮 `session_id` 缺失 → 当前节点 `failed(session_missing)`、run 失败，不新建 session。
 7. 轮次上限：任一节点 `visit+1 > run.max_node_visits`（默认 5）→ `run.failed(visit_limit_exceeded)`，不再入队。
 
 失败路径：
@@ -91,7 +91,7 @@ externalRefs: []
 | 角色 | 测试 ID | 断言 |
 |---|---|---|
 | R1 | `TC-RUN-005` | 上传日志 → `200` 且可按 `taskId+attempt` 回读；重复上传按后到覆盖返回 `200` 与 `stored` |
-| R2 | `TC-RUN-006` | `review` 返回 `pass` → 节点 `succeeded`、继续 seq；返回 `fail` → 节点 `rejected`、回退边目标以 `visit+1` 重新执行；结果里的 `sessionId` 落对应 `run_node.session_id`，但不出现在产品 API；review 只报 `confirmation_request` 时先进入 `waiting_confirm`，人工答复后续跑同一 session，评审仍须提交 `review_verdict` |
+| R2 | `TC-RUN-006` | `review` 返回 `pass` → 节点 `succeeded`、继续 seq；返回 `fail` → 节点 `rejected`、回退边目标以 `visit+1` 重新执行；回退后各节点以各自上一轮 `session_id` 续跑，prompt 只带 `[本次进入]`、不含 `[专家]`；结果里的 `sessionId` 落对应 `run_node.session_id`，但不出现在产品 API；review 只报 `confirmation_request` 时先进入 `waiting_confirm`，人工答复后续跑同一 session，评审仍须提交 `review_verdict` |
 | R3 | `TC-RUN-007` | 回退轮次用尽（`visit > max_node_visits`）→ `run.failed(visit_limit_exceeded)`，不再入队 |
 | N1 | `TC-RUN-008` | 未上传日志直接报结果 → `409 session_log_missing`，任务不结算；补传后重试成功；没有 `review_verdict` 信号（即使 message 里有合法 verdict JSON）→ 节点 `failed(verdict_invalid)`，run 失败；结果未带 `sessionId` 时 `run_node.session_id` 保持 `null`；review 确认无答复保持 `waiting_confirm`、不自动 pass，取消后不产生 verdict |
 

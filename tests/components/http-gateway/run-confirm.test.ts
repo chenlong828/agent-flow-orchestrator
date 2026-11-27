@@ -135,6 +135,14 @@ describe("SCN-0303 人工确认与运行控制", () => {
 
     detail = await getRun(ctx, runId);
     expect(detail.body.currentNodeId).toBe("n2");
+
+    const retryTask = (await nextTask(ctx, fixture.token))!;
+    expect(retryTask.nodeId).toBe("n2");
+    expect(typeof retryTask.resumeSessionId).toBe("string");
+    expect(retryTask.prompt).toContain(
+      "[本次进入] 人工在「确认」节点驳回，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(retryTask.prompt).not.toContain("[专家]");
   });
 
   test("TC-RUN-012 取消下发 cancelInstances 电平、重复取消幂等，非 waiting_confirm 决策 409", async () => {

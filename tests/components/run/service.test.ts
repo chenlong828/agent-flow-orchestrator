@@ -389,7 +389,13 @@ describe("CMP-run 判定与回退", () => {
       intentMarkdown: "x",
       actor: null,
     });
-    await driveSucceeded(h, run.runId, 2);
+    const n1Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n1Task);
+    await report(h.runService, h.clientId, n1Task, "succeeded", "step-0", "session-n1-v1");
+    const n2Task = await dispatchedTaskId(h.runService, run.runId);
+    const firstN2 = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    await attachLog(h.runService, n2Task);
+    await report(h.runService, h.clientId, n2Task, "succeeded", "step-1", "session-n2-v1");
     const reviewTask = await dispatchedTaskId(h.runService, run.runId);
     await attachLog(h.runService, reviewTask);
     await report(
@@ -398,7 +404,7 @@ describe("CMP-run 判定与回退", () => {
       reviewTask,
       "succeeded",
       "审核意见：再改",
-      undefined,
+      "session-review-v1",
       [{
         seq: 1,
         at: "2026-11-18T00:00:00.000Z",
@@ -427,9 +433,23 @@ describe("CMP-run 判定与回退", () => {
     });
     expect(agents[0]?.enterReason).toBeNull();
     const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
-    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点被回退重跑。");
+    expect(retry.resumeSessionId).toBe("session-n2-v1");
+    expect(retry.skillIds).toEqual(firstN2.skillIds);
+    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
     expect(retry.prompt).toContain("驳回理由：再改");
+    expect(retry.prompt).not.toContain("[专家]");
     expect(retry.prompt).not.toContain("第 1 轮");
+
+    // 回退路径上的 review 节点同样续跑自己的上一轮 session，不再重复专家块。
+    const retryTaskId = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, retryTaskId);
+    await report(h.runService, h.clientId, retryTaskId, "succeeded", "step-2", "session-n2-v2");
+    const reviewRetry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(reviewRetry.resumeSessionId).toBe("session-review-v1");
+    expect(reviewRetry.prompt).toContain(
+      "[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(reviewRetry.prompt).not.toContain("[专家]");
   });
 
   test("没有 review_verdict 信号时节点与 run 失败", async () => {
@@ -484,7 +504,10 @@ describe("CMP-run 人工确认与取消", () => {
       intentMarkdown: "x",
       actor: null,
     });
-    await driveSucceeded(h, run.runId, 1);
+    const n1Task = await dispatchedTaskId(h.runService, run.runId);
+    const firstN1 = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    await attachLog(h.runService, n1Task);
+    await report(h.runService, h.clientId, n1Task, "succeeded", "step-0", "session-n1-v1");
     const detail = await h.runService.decide({
       runId: run.runId,
       nodeId: "n2",
@@ -496,8 +519,49 @@ describe("CMP-run 人工确认与取消", () => {
     const retry = detail.nodes.find((n) => n.nodeId === "n1" && n.visit === 2);
     expect(retry?.enterReason).toEqual({ kind: "confirm_reject", from: "n2", fromVisit: 1 });
     const task = h.scheduler.enqueued.at(-1)!.tasks[0]!;
-    expect(task.prompt).toContain("[本次进入] 人工在「确认」节点驳回，本节点被回退重跑。");
+    expect(task.resumeSessionId).toBe("session-n1-v1");
+    expect(task.skillIds).toEqual(firstN1.skillIds);
+    expect(task.prompt).toContain("[本次进入] 人工在「确认」节点驳回，本节点第 2 次进入（被回退重跑）。");
     expect(task.prompt).toContain("驳回意见：方案与预算冲突，改完再提交");
+    expect(task.prompt).not.toContain("[专家]");
+  });
+
+  test("回退重跑上一轮没有 session 时 run 失败，不新建 session", async () => {
+    const h = await makeHarness(graphReview);
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/review-session-missing",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    await driveSucceeded(h, run.runId, 2);
+    const reviewTask = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, reviewTask);
+    const enqueuedBefore = h.scheduler.enqueued.length;
+    await report(
+      h.runService,
+      h.clientId,
+      reviewTask,
+      "succeeded",
+      "审核意见：再改",
+      "session-review-v1",
+      [{
+        seq: 1,
+        at: "2026-11-18T00:00:00.000Z",
+        kind: "review_verdict",
+        data: { verdict: "fail", reason: "再改" },
+      }],
+    );
+
+    const detail = await h.runService.get(run.runId);
+    expect(detail.state).toBe("done");
+    expect(detail.outcome).toBe("failed");
+    expect(detail.error?.code).toBe("session_missing");
+    const retried = detail.nodes.find((n) => n.nodeId === "n2" && n.visit === 2);
+    expect(retried?.state).toBe("failed");
+    expect(retried?.error?.code).toBe("session_missing");
+    expect(h.scheduler.enqueued).toHaveLength(enqueuedBefore);
   });
 
   test("取消把 run 置为 cancelled 并取消实例任务", async () => {

@@ -60,4 +60,30 @@ describe("节点 prompt 的确认通道", () => {
     expect(prompt).not.toContain("验证顺序：");
     expect(prompt).not.toContain("注意事项：");
   });
+
+  test("回退重跑声明第几次进入，并不再拼专家块", () => {
+    const prompt = composeNodePrompt({
+      node: node("agent"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      entry: { kind: "review_fail", fromName: "审核", visit: 2, reason: "再改" },
+    });
+    expect(prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(prompt).toContain("驳回理由：再改");
+    expect(prompt).not.toContain("[专家]");
+    expect(prompt).not.toContain("名称：执行专家");
+  });
+
+  test("人工确认续跑不再拼专家块，只保留人工确认块", () => {
+    const prompt = composeNodePrompt({
+      node: node("review"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      confirmation: { question: "口径按 A 还是 B？", decision: "pass", comment: "按 A" },
+    });
+    expect(prompt).toContain("[人工确认]");
+    expect(prompt).toContain("人工决定：通过");
+    expect(prompt).not.toContain("[专家]");
+    expect(prompt).not.toContain("名称：执行专家");
+  });
 });

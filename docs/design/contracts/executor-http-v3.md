@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-11-19
+updated: 2026-11-27
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -480,7 +480,7 @@ type TaskRequest = {
   skillSet: SkillSet;
   resultSignal?: ResultSignalContract; // 加法（C-13）；调度器视为 opaque JSON，纳入 S-05 稳定内容
   confirmation?: ResultSignalContract; // 加法（C-13）；review 额外挂载 confirm 工具，required=false
-  resumeSessionId?: string;            // 确认点或超时续跑：存在即 resume 该 session，不新建
+  resumeSessionId?: string;            // 确认点、超时续跑或回退重跑：存在即 resume 该 session，不新建
 };
 
 // C-13：由编排侧按节点生成；client 只认 version=1，kind ∈ {"review_verdict","confirmation_request"}
@@ -604,7 +604,7 @@ type ArchiveAck = {
 | `C-12` | 收到 `archiveRequests` 后**在后台**打包上传 `P-05`，不阻塞 poll；成功后在下一次 poll 的 `archivedRuns` 回报；失败可重试，本地 task 目录保留不删除 |
 | `C-13` | 收到 `resultSignal` 或 `confirmation` 时：为本次 attempt 建 `<stateRoot>/signals/<taskId>/<attempt>/`，以 `session/new.mcpServers` 挂载一个 `agentflow` stdio server；每个契约各对应一个工具，两个契约可在同一 server 上同时暴露。预检或挂载失败按 `signal_prepare_failed`/`signal_mount_failed` 上报失败，不降级、不回退消息。 |
 | `C-14` | `signals` 只在 `status=succeeded` 且采集到合法信号时出现，缺省不传空数组；`message + signals + JSON 开销 ≤ maxResultBytes`，`signals ≤ 16 KiB / 8 条`；整段超限时丢弃 `signals` 而不是截断 `reason`。 |
-| `C-15` | 每个契约的 `kind` 决定挂哪个工具：`review_verdict` → `mcp__agentflow__signal`，`confirmation_request` → `mcp__agentflow__confirm`。`resultSignal` 与可选的 `confirmation` 同时存在时，两个工具都要挂；`tools/list` 按契约暴露，`tools/call` 按工具名分派。采集到 `confirmation_request` 时随 `succeeded` 结果回传（含 `sessionId`）；`TaskRequest.resumeSessionId` 存在时用 `session/resume` 续跑该 session（cwd 必须与持久化一致、`mcpServers` 需重新传，不新建 session）；resume 失败按 `protocol_error` 上报，不退化为新建。 |
+| `C-15` | 每个契约的 `kind` 决定挂哪个工具：`review_verdict` → `mcp__agentflow__signal`，`confirmation_request` → `mcp__agentflow__confirm`。`resultSignal` 与可选的 `confirmation` 同时存在时，两个工具都要挂；`tools/list` 按契约暴露，`tools/call` 按工具名分派。采集到 `confirmation_request` 时随 `succeeded` 结果回传（含 `sessionId`）；`TaskRequest.resumeSessionId` 存在时（确认点、回退重跑或超时续跑）用 `session/resume` 续跑该 session（cwd 必须与持久化一致、`mcpServers` 需重新传，不新建 session）；resume 失败按 `protocol_error` 上报，不退化为新建。 |
 | `C-16` | 观测面启用时在 poll 带 `X-Observability-Url`；观测面不可用/未启用不影响任务执行与结果上报 |
 | `C-17` | 收到 `runId` 时持久化 run→workspace/task-space 映射，并在 session meta 关联 run/node/task/attempt；映射失败不阻塞任务 |
 | `C-18` | poll 带 `X-Executor-Capabilities: run-inputs`；只有该头被服务端记录后，run 才可能带初始资料下发 |
@@ -683,10 +683,10 @@ type ArchiveAck = {
 | 错误码 | `session_log_missing`、`run_not_found`、`invalid_state`、`invalid_archive` |
 | 结果 `error.code` 约定值 | `session_log_too_large`；归档超限记 `archive_too_large`（`archive_state`，不进结果体） |
 | 常量 | `maxSessionLogBytes`、`maxArchiveBytes`、`maxArchiveEntries`、`maxArchiveUncompressedBytes` |
-| 承诺 | `C-10`（task-space）、`C-11`（日志先于结果 + 空日志）、`C-12`（后台归档）、`C-13`（结果信号与 MCP 挂载）、`C-14`（signals 出现条件与预算）、`C-15`（确认点与 session 续跑）、`C-16`（观测面地址自报）、`C-17`（run 与会话关联） |
+| 承诺 | `C-10`（task-space）、`C-11`（日志先于结果 + 空日志）、`C-12`（后台归档）、`C-13`（结果信号与 MCP 挂载）、`C-14`（signals 出现条件与预算）、`C-15`（确认点、回退重跑与 session 续跑）、`C-16`（观测面地址自报）、`C-17`（run 与会话关联） |
 | `TaskRequest.resultSignal` | 可选；review 节点由 `CMP-run` 下发；调度器视为 opaque JSON 持久化并透传，纳入 `S-05` 稳定内容；上限 8 KiB（`validateDraft`） |
 | `TaskRequest.confirmation` | 可选；review 节点额外挂载 `mcp__agentflow__confirm`，`kind=confirmation_request`、`required=false`；与 `resultSignal` 一起冻结、一起透传，纳入 `S-05`；上限 8 KiB（`validateDraft`） |
-| `TaskRequest.resumeSessionId` | 可选；确认点或超时续跑：存在时 client 用 `session/resume` 续跑同一 session，不再新建 |
+| `TaskRequest.resumeSessionId` | 可选；确认点、超时续跑或回退重跑：存在时 client 用 `session/resume` 续跑同一 session，不再新建 |
 | `TaskResult.signals` | 可选；`succeeded` 且采集到合法信号时出现；与 `message` 共享 `maxResultBytes` 预算 |
 | `TaskSignal.kind` | v1 两个取值：`review_verdict`、`confirmation_request` |
 | 常量 | `maxSignalsPerResult`、`maxSignalBytes`、`maxSignalReasonBytes`、`maxSignalEvidenceItems`、`maxSignalEvidenceEntryBytes` |

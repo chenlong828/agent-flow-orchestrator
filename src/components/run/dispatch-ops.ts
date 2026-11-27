@@ -2,8 +2,8 @@ import { NotFoundError, ValidationError } from "../../core/kernel/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 import type { RunCore } from "./core.ts";
 import { startNode } from "./graph-checks.ts";
-import { resolveEntry } from "./entry.ts";
-import { composeNodePrompt, type PromptConfirmation } from "./prompt.ts";
+import { resolveEntry, resolveReentrySession } from "./entry.ts";
+import { composeNodePrompt, type PromptConfirmation, type PromptEntry, type PromptExpert } from "./prompt.ts";
 import { confirmationForNode, signalForNode } from "./signals.ts";
 import type { RunNodeRow, RunRow } from "./types.ts";
 
@@ -20,6 +20,62 @@ export type DispatchOps = {
   ): Promise<Awaited<ReturnType<RunCore["deps"]["expertRead"]["get"]>>>;
 };
 
+/** 回退重跑缺少上一轮 session：不变量破坏，节点与 run 直接失败，不新建 session。 */
+async function failMissingSession(
+  core: RunCore,
+  run: RunRow,
+  node: WorkflowNode,
+  row: RunNodeRow,
+): Promise<void> {
+  const { deps, store } = core;
+  const message = `节点 ${node.id} 回退重跑缺少上一轮 session`;
+  const error = { code: "session_missing", message };
+  await deps.db.transaction((tx) =>
+    store.settleNode(tx, {
+      runId: run.id,
+      nodeId: node.id,
+      visit: row.visit,
+      state: "failed",
+      verdict: null,
+      message,
+      error,
+      sessionId: null,
+      now: deps.clock.now(),
+    }),
+  );
+  await core.finish(run.id, "failed", error, null);
+}
+
+/** 组装派发 prompt：初始资料、进入原因、首节点诉求与人工确认都只在这一处拼接。 */
+async function composeDispatchPrompt(
+  core: RunCore,
+  run: RunRow,
+  node: WorkflowNode,
+  expert: PromptExpert,
+  extras: { entry?: PromptEntry; confirmation?: PromptConfirmation },
+): Promise<string> {
+  const { deps, store } = core;
+  const initialInputs = await store.listBoundInputs(deps.db, run.id);
+  const start = startNode(core.graphFor(run));
+  return composeNodePrompt({
+    node,
+    expert,
+    taskSpacePath: run.task_space_path,
+    ...(initialInputs.length === 0
+      ? {}
+      : {
+          inputs: initialInputs.map((item) => ({
+            name: item.name,
+            mediaType: item.media_type,
+            sizeBytes: Number(item.size_bytes),
+          })),
+        }),
+    ...(extras.entry === undefined ? {} : { entry: extras.entry }),
+    ...(start?.id === node.id ? { intentMarkdown: run.intent_markdown } : {}),
+    ...(extras.confirmation === undefined ? {} : { confirmation: extras.confirmation }),
+  });
+}
+
 /** 派发原语：组装 prompt、入队并回填 taskId；专家缺失按启动校验错误处理。 */
 async function dispatchNode(
   core: RunCore,
@@ -33,29 +89,16 @@ async function dispatchNode(
     throw new ValidationError(`graph.nodes.${node.id}.expertId`, "执行节点必须绑定专家");
   }
   const expert = await deps.expertRead.get(node.expertId);
-  const start = startNode(graphFor(run));
   const entry = await resolveEntry(store, deps.db, graphFor(run), run, row);
-  const initialInputs = await store.listBoundInputs(deps.db, run.id);
-  const prompt = composeNodePrompt({
-    node,
-    expert: {
-      name: expert.name,
-      role: expert.role,
-      persona: expert.persona,
-      duty: expert.duty,
-    },
-    taskSpacePath: run.task_space_path,
-    ...(initialInputs.length === 0
-      ? {}
-      : {
-          inputs: initialInputs.map((item) => ({
-            name: item.name,
-            mediaType: item.media_type,
-            sizeBytes: Number(item.size_bytes),
-          })),
-        }),
+  // 回退重跑续跑该节点上一轮的 session；不存在属于不变量破坏，直接让 run 失败。
+  const resumeSessionId =
+    options.resumeSessionId ?? (await resolveReentrySession(store, deps.db, run, row)) ?? undefined;
+  if (entry !== undefined && resumeSessionId === undefined) {
+    await failMissingSession(core, run, node, row);
+    return;
+  }
+  const prompt = await composeDispatchPrompt(core, run, node, expert, {
     ...(entry === undefined ? {} : { entry }),
-    ...(start?.id === node.id ? { intentMarkdown: run.intent_markdown } : {}),
     ...(options.confirmation === undefined ? {} : { confirmation: options.confirmation }),
   });
   const resultSignal = signalForNode(node.type);
@@ -77,7 +120,7 @@ async function dispatchNode(
             skillIds: expert.skillIds,
             ...(resultSignal === undefined ? {} : { resultSignal }),
             ...(confirmationSignal === undefined ? {} : { confirmation: confirmationSignal }),
-            ...(options.resumeSessionId === undefined ? {} : { resumeSessionId: options.resumeSessionId }),
+            ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
           },
         ],
       },

@@ -165,6 +165,18 @@ describe("SCN-0302 判定、回退与会话日志", () => {
       [failRun.body.runId, "n3"],
     );
     expect(failSession[0]?.session_id).toBe("session-review-fail");
+
+    const retryTask = (await nextTask(ctx, failFixture.token))!;
+    expect(retryTask.nodeId).toBe("n2");
+    const n2Session = await ctx.db.query<{ session_id: string | null }>(
+      "select session_id from run_node where run_id = $1 and node_id = $2 and visit = 1",
+      [failRun.body.runId, "n2"],
+    );
+    expect(retryTask.resumeSessionId).toBe(n2Session[0]?.session_id ?? undefined);
+    expect(retryTask.prompt).toContain(
+      "[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(retryTask.prompt).not.toContain("[专家]");
   });
 
   test("TC-RUN-007 回退轮次用尽后 run.failed(visit_limit_exceeded)，不再派发新任务", async () => {
@@ -185,7 +197,7 @@ describe("SCN-0302 判定、回退与会话日志", () => {
         reviewTask,
         "succeeded",
         `审核意见：第 ${attempt} 次不通过`,
-        { signals: reviewSignal("fail", `第 ${attempt} 次不通过`) },
+        { sessionId: `session-review-${attempt}`, signals: reviewSignal("fail", `第 ${attempt} 次不通过`) },
       );
       if ((await getRun(ctx, runId)).body.state === "done") break;
       await completeNextTask(ctx, fixture.token, `n2-${attempt}`);

@@ -21,6 +21,22 @@ function verdictOf(row: RunNodeRow | null): Record<string, unknown> | null {
 }
 
 /**
+ * 回退重跑的续跑来源：同节点上一轮行的 session_id。
+ * 只认 enter_reason 指针；上一轮没有 session 时返回 null，由调用方按不变量破坏处理。
+ */
+export async function resolveReentrySession(
+  store: RunStore,
+  db: Db,
+  run: RunRow,
+  row: RunNodeRow,
+): Promise<string | null> {
+  if (pointerOf(row.enter_reason) === null || row.visit <= 1) return null;
+  const previous = await store.findNode(db, run.id, row.node_id, row.visit - 1);
+  const sessionId = previous?.session_id ?? null;
+  return sessionId === null || sessionId === "" ? null : sessionId;
+}
+
+/**
  * 进入原因：行里只存指针，理由正文回查被驳回行的 verdict，保持单一来源。
  * 被驳回行不可变，所以这条查找永远指向同一句理由。
  */
@@ -40,6 +56,7 @@ export async function resolveEntry(
   return {
     kind: pointer.kind,
     fromName: nodeById(graph, pointer.from)?.name ?? pointer.from,
+    visit: row.visit,
     reason: typeof value === "string" ? value : "",
   };
 }

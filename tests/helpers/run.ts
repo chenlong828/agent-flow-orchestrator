@@ -218,7 +218,10 @@ export async function completeNextTask(
   if (task === null) throw new Error("没有可领取的任务");
   const log = await uploadSessionLog(ctx, token, task.taskId, task.attempt);
   expect(log.status).toBe(200);
-  const result = await reportTask(ctx, token, task, "succeeded", message);
+  // 真实 client 每次成功都会回传 sessionId；回退重跑依赖它续跑，测试替身保持一致。
+  const result = await reportTask(ctx, token, task, "succeeded", message, {
+    sessionId: `session-${task.taskId}`,
+  });
   expect(result.status).toBe(200);
   expect(result.body).toEqual({ taskId: task.taskId, accepted: true });
   return task;

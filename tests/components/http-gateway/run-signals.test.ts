@@ -125,6 +125,7 @@ describe("执行面结果信号与确认点", () => {
     const reviewTask = (await nextTask(ctx, fixture.token))!;
     await uploadSessionLog(ctx, fixture.token, reviewTask.taskId, 1);
     await reportTask(ctx, fixture.token, reviewTask, "succeeded", "signal fail", {
+      sessionId: "session-review-v1",
       signals: reviewSignal("fail", "回退原因"),
     });
     let detail = await getRun(ctx, runId);
@@ -181,6 +182,7 @@ describe("执行面结果信号与确认点", () => {
     expect(continuation.resumeSessionId).toBe("session-confirm-1");
     expect(continuation.taskId).not.toBe(agentTask.taskId);
     expect(continuation.prompt).toContain("[人工确认]");
+    expect(continuation.prompt).not.toContain("[专家]");
     expect(continuation.prompt).toContain("允许，按加法字段发布");
 
     detail = await getRun(ctx, runId);
@@ -217,6 +219,7 @@ describe("执行面结果信号与确认点", () => {
     const continuation = (await nextTask(ctx, fixture.token))!;
     expect(continuation.resumeSessionId).toBe("session-confirm-reject");
     expect(continuation.prompt).toContain("人工决定：拒绝");
+    expect(continuation.prompt).not.toContain("[专家]");
     expect(continuation.prompt).toContain("不允许删除，改用软删除");
 
     const detail = await getRun(ctx, runId);
@@ -262,6 +265,7 @@ describe("review 节点的应急确认", () => {
     expect(continuation.nodeId).toBe("n3");
     expect(continuation.resumeSessionId).toBe("session-review-confirm-pass");
     expect(continuation.prompt).toContain("[人工确认]");
+    expect(continuation.prompt).not.toContain("[专家]");
     expect(continuation.prompt).toContain("按 A 解读");
     expect(continuation.resultSignal?.kind).toBe("review_verdict");
     expect(continuation.confirmation?.kind).toBe("confirmation_request");
@@ -294,6 +298,7 @@ describe("review 节点的应急确认", () => {
     const continuation = (await nextTask(ctx, fixture.token))!;
     expect(continuation.resumeSessionId).toBe("session-review-confirm-reject");
     expect(continuation.prompt).toContain("人工决定：拒绝");
+    expect(continuation.prompt).not.toContain("[专家]");
     expect(continuation.prompt).toContain("以第二版为准");
 
     await uploadSessionLog(ctx, fixture.token, continuation.taskId, 1);

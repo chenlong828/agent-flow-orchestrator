@@ -10,10 +10,11 @@ export type PromptExpert = {
   duty: string;
 };
 
-/** 回退进入信息：节点名与驳回理由（理由正文来自被驳回行的 verdict）。 */
+/** 回退进入信息：节点名、第几次进入与驳回理由（理由正文来自被驳回行的 verdict）。 */
 export type PromptEntry = {
   kind: "review_fail" | "confirm_reject";
   fromName: string;
+  visit: number;
   reason: string;
 };
 
@@ -59,8 +60,8 @@ function expertBlock(expert: PromptExpert): string[] {
 function entryBlock(entry: PromptEntry): string[] {
   const head =
     entry.kind === "confirm_reject"
-      ? `[本次进入] 人工在「${entry.fromName}」节点驳回，本节点被回退重跑。`
-      : `[本次进入] 节点「${entry.fromName}」判定 fail，本节点被回退重跑。`;
+      ? `[本次进入] 人工在「${entry.fromName}」节点驳回，本节点第 ${entry.visit} 次进入（被回退重跑）。`
+      : `[本次进入] 节点「${entry.fromName}」判定 fail，本节点第 ${entry.visit} 次进入（被回退重跑）。`;
   const label = entry.kind === "confirm_reject" ? "驳回意见" : "驳回理由";
   const reason = entry.reason.trim() === "" ? "未提供理由" : truncate(entry.reason.trim());
   return [head, `${label}：${reason}`];
@@ -102,8 +103,10 @@ function truncate(text: string): string {
 /**
  * 节点 prompt：一段固定的任务头 + 绑定专家的身份描述。
  * 不写工作流名、节点名、目录规范或输出格式——那些要么在 DSH 的运行上下文里，要么由技能承载。
+ * 续跑已有 session 的重新进入（驳回回退 / 人工确认续跑）不再重复专家块：专家上下文已在 session 内。
  */
 export function composeNodePrompt(input: PromptInput): string {
+  const resumed = input.entry !== undefined || input.confirmation !== undefined;
   const lines = [
     "[agent-flow工作流任务]",
     `本次任务执行相关记录的 task-space：${input.taskSpacePath}`,
@@ -135,8 +138,10 @@ export function composeNodePrompt(input: PromptInput): string {
   }
   if (input.entry !== undefined) lines.push(...entryBlock(input.entry));
   if (input.confirmation !== undefined) lines.push(...confirmationBlock(input.confirmation));
-  lines.push("");
-  lines.push(...expertBlock(input.expert));
+  if (!resumed) {
+    lines.push("");
+    lines.push(...expertBlock(input.expert));
+  }
   const prompt = lines.join("\n");
   const bytes = new TextEncoder().encode(prompt).byteLength;
   if (bytes > MAX_PROMPT_BYTES) {
