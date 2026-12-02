@@ -59,7 +59,6 @@ type CatalogRead = {
 
   listExperts(query: ExpertListQuery): Promise<Page<ExpertListItem>>;
   getExpert(id: string): Promise<ExpertDetailView>;
-  listExpertsUsingTool(toolId: string): Promise<Reference[]>;
 
   listWorkflows(query: WorkflowQuery): Promise<Page<WorkflowSummary>>;
   getWorkflow(id: string): Promise<WorkflowDetail>;
@@ -168,13 +167,6 @@ type ExpertSkillSummaryView = {
   description: string;
 };
 
-type ExpertToolSummaryView = {
-  id: string;
-  name: string;
-  kind: "mcp" | "cli" | "script";
-  status: "unverified" | "available" | "unavailable";
-};
-
 type ExpertListItem = {
   id: string;
   name: string;
@@ -183,7 +175,6 @@ type ExpertListItem = {
   enabled: boolean;
   persona: string[];
   skillCount: number;
-  toolCount: number;
   refCount: number;
   skills: ExpertSkillPreviewView[];
   revision: number;
@@ -193,25 +184,14 @@ type ExpertListItem = {
 type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
   /** Markdown 职责范围。 */
   duty: string;
-  /** @deprecated 恒为空；UI 改造后移除。 */
-  skillOrder: string;
-  /** @deprecated 恒为空；UI 改造后移除。 */
-  verifyOrder: string;
-  /** @deprecated 恒为空；UI 改造后移除。 */
-  notes: string;
   skills: ExpertSkillSummaryView[];
-  /** @deprecated 恒为空数组；工具装配已停用。 */
-  tools: ExpertToolSummaryView[];
-  /** @deprecated 恒为空数组；参考知识已停用。 */
-  refs: { label: string; refType: string; path: string | null }[];
   createdAt: string;
 };
 ```
 
 - `ReferenceGuard` 的定义侧由本组件实现；未终态 run 引用由 `CMP-run` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。本组件不读 run 表。
 - 视图类型（`HarnessListItem`、`ToolListItem`、`ExpertDetailView` 等）由本组件定义；`http-gateway` 只做字段映射。
-- `ReferenceGuard.check` 对 Harness 返回引用工具，对工具/Skill 返回引用专家，对专家返回引用工作流，对工作流返回 `[]`（工作流没有定义侧引用页）；无引用返回 `[]`。未终态 run 的引用由组合根叠加。工具装配停用后，工具方向不再产生专家引用。
-- 专家详情中的 `tools` / `refs` 恒为空数组，`toolCount` 恒为 0；这是过渡期口径，UI 改造完成后删除字段。
+- `ReferenceGuard.check` 对 Harness 返回引用工具，对 Skill 返回引用专家，对工具返回 `[]`（专家工具装配已下线，工具不再有专家引用），对专家返回引用工作流，对工作流返回 `[]`（工作流没有定义侧引用页）；无引用返回 `[]`。未终态 run 的引用由组合根叠加。
 - 读投影是组件层视图；`http-gateway` 负责映射 REST DTO，不重新定义读模型语义。
 - 不存在抛 `NotFoundError`；不返回半成品对象。
 - `listToolsByHarness` / `listExpertsUsing*` 只返回引用摘要，不返回内部行。
@@ -222,8 +202,8 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 |---|---|---|---|---|---|
 | `listHarnesses` | Harness 列表 | `HarnessQuery` | `Page<HarnessListItem>` | `ValidationError` | `HarnessRead.list` + `ToolRead.listByHarness` + `SchedulerPresenceRead.presence`（派生状态） |
 | `getHarness` | Harness 详情 | `id` | `HarnessDetailView` | `NotFoundError` | `HarnessRead.get` + `ToolRead.listByHarness` + `SchedulerPresenceRead.presence`（派生状态） |
-| `listTools` | 工具列表 | `ToolQuery` | `Page<ToolListItem>` | `ValidationError` | `ToolRead.list` + `HarnessRead.get` + `ExpertRead.listExpertsUsingTool` |
-| `getTool` | 工具详情 | `id` | `ToolDetailView` | `NotFoundError` | `ToolRead.get` + `HarnessRead.get` + `ExpertRead.listExpertsUsingTool` |
+| `listTools` | 工具列表 | `ToolQuery` | `Page<ToolListItem>` | `ValidationError` | `ToolRead.list` + `HarnessRead.get`；`usedByCount` 恒为 0 |
+| `getTool` | 工具详情 | `id` | `ToolDetailView` | `NotFoundError` | `ToolRead.get` + `HarnessRead.get`；`usedByCount` 恒为 0 |
 | `listToolsByHarness` | Harness 下工具引用 | `harnessId` | `Reference[]` | 无 | `ToolRead.listByHarness` |
 | `listSkills` | Skill 列表 | `SkillQuery` | `Page<SkillListItem>` | `ValidationError` | `SkillRead.list` + `ExpertRead.listExpertsUsingSkill` |
 | `getSkill` | Skill 详情 | `id` | `SkillDetailView` | `NotFoundError`、`PackageUnavailableError` | `SkillRead.get` + `ExpertRead.listExpertsUsingSkill` |
@@ -232,8 +212,7 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 | `listSkillCategories` | 分类参考数据 | 无 | `SkillCategoryView[]` | 无 | `SkillRead.listCategories` |
 | `listExpertsUsingSkill` | Skill 的引用专家 | `skillId` | `Reference[]` | 无 | `ExpertRead.listExpertsUsingSkill` |
 | `listExperts` | 专家列表 | `ExpertListQuery` | `Page<ExpertListItem>` | `ValidationError` | `ExpertRead.list` + `SkillRead.getSummary`（前 3 个预览）+ `WorkflowRead.listExpertIdsByWorkflows`（有 `workflowIds` 时） |
-| `getExpert` | 专家详情 | `id` | `ExpertDetailView` | `NotFoundError` | `ExpertRead.get` + `SkillRead.getSummary`；工具/参考知识为常量空值 |
-| `listExpertsUsingTool` | 工具的引用专家 | `toolId` | `Reference[]` | 无 | `ExpertRead.listExpertsUsingTool` |
+| `getExpert` | 专家详情 | `id` | `ExpertDetailView` | `NotFoundError` | `ExpertRead.get` + `SkillRead.getSummary` |
 | `listWorkflows` | 工作流列表 | `WorkflowQuery` | `Page<WorkflowSummary>` | `ValidationError` | `WorkflowRead.list` |
 | `getWorkflow` | 工作流详情 | `id` | `WorkflowDetail` | `NotFoundError` | `WorkflowRead.get` |
 | `referencesForHarness` | 删除前引用页 | `id` | `ReferencePage` | `NotFoundError` | `ReferenceGuard.check` |
@@ -247,18 +226,18 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 | 投影 | 来源 |
 |---|---|
 | Harness 列表/详情 | `HarnessRead` + `ToolRead.listByHarness` + `SchedulerPresenceRead.presence`（派生 `health`/`lastHeartbeatAt`） |
-| 工具列表/详情 | `ToolRead` + `HarnessRead.get`（名称）+ `ExpertRead.listExpertsUsingTool` |
+| 工具列表/详情 | `ToolRead` + `HarnessRead.get`（名称）；`usedByCount` 恒为 0 |
 | Skill 列表/详情 | `SkillRead`（列表摘要含 `description`；详情含 `body`/`files`）+ `ExpertRead.listExpertsUsingSkill` |
 | Skill 编排文档 | `SkillRead.getDocument`（原样透传；不做跨资产组合） |
 | Skill 整包下载 | `SkillRead.getPackage`（原样透传；不解析 zip） |
-| 专家列表/详情 | `ExpertRead`（列表含 `skillIds`）+ `SkillRead.getSummary` + `ToolRead.getSummary` + `WorkflowRead.listExpertIdsByWorkflows`（按流程过滤时） |
+| 专家列表/详情 | `ExpertRead`（列表含 `skillIds`）+ `SkillRead.getSummary` + `WorkflowRead.listExpertIdsByWorkflows`（按流程过滤时） |
 | 分类列表 | `SkillRead.listCategories` |
 | 工作流列表/详情 | `WorkflowRead.list` / `WorkflowRead.get` |
-| 引用查询 | `ToolRead.listByHarness` / `ExpertRead.listExpertsUsing*` / `WorkflowRead.listByExpert` |
+| 引用查询 | `ToolRead.listByHarness` / `ExpertRead.listExpertsUsingSkill` / `WorkflowRead.listByExpert` |
 
 - 不直接 SQL；不导入任何 store。
 - 单次请求内的多次读尽量在同一数据库快照/事务中完成；是否使用只读事务在实现时定，契约不承诺强一致。
-- 计数口径：Harness `toolCount` = 引用工具数；工具/Skill `usedByCount` = 引用专家数；专家 `refCount` = 引用该专家的去重工作流数（`WorkflowRead.countByExperts`）。
+- 计数口径：Harness `toolCount` = 引用工具数；Skill `usedByCount` = 引用专家数；工具 `usedByCount` 恒为 0（专家工具装配已下线）；专家 `refCount` = 引用该专家的去重工作流数（`WorkflowRead.countByExperts`）。
 - 专家列表只为前 3 个 `skillIds` 解析名称，不把完整摘要塞进列表；Skill 列表的 `description` 由 `SkillRead` 摘要直接提供，不需要逐条详情。
 
 ## 5 依赖与边界

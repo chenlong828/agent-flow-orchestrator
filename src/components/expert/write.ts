@@ -157,7 +157,6 @@ export async function createExpert(
   const normalized = normalizeWrite(input);
   const enabled = enabledFrom(input);
   const skillIds = input.skillIds === undefined ? [] : normalizeIds(input.skillIds, "skillIds");
-  if (input.toolIds !== undefined) normalizeIds(input.toolIds, "toolIds");
   await assertSkillSlugsUnique(ctx, skillIds, "skillIds");
   const id = ctx.ids.next();
   const now = ctx.clock.now();
@@ -338,19 +337,5 @@ export async function setExpertSkills(
   return setExpertLinks(ctx, id, revision, normalized, {
     requestActor,
     replace: (tx, targetId, ids) => replaceSkills(ctx.store, tx, targetId, ids),
-  });
-}
-
-export async function setExpertTools(
-  ctx: ExpertServiceContext,
-  id: string,
-  revision: number,
-  toolIds: string[],
-  requestActor?: string,
-): Promise<{ revision: number }> {
-  // 过渡期：工具装配已停用，只接受请求并推进 revision，不落库；UI 改造后删端点。
-  return setExpertLinks(ctx, id, revision, toolIds, {
-    requestActor,
-    replace: async () => {},
   });
 }

@@ -38,8 +38,8 @@ export async function listTools(
   const items: ToolListItem[] = [];
   for (const tool of page.items) {
     const harnessName = await harnessNameFor(ctx, tool.harnessId);
-    const usedBy = await ctx.expertRead.listExpertsUsingTool(tool.id);
-    items.push(projectToolListItem(tool, harnessName, usedBy.length));
+    // 专家工具装配已下线，工具不再有专家引用，usedByCount 恒为 0。
+    items.push(projectToolListItem(tool, harnessName, 0));
   }
   return { ...page, items };
 }
@@ -47,7 +47,6 @@ export async function listTools(
 export async function getTool(ctx: CatalogDeps, id: string): Promise<ToolDetailView> {
   const tool = await ctx.toolRead.get(id);
   const harnessName = await harnessNameFor(ctx, tool.harnessId);
-  const usedBy = await ctx.expertRead.listExpertsUsingTool(id);
   return {
     id: tool.id,
     name: tool.name,
@@ -59,7 +58,7 @@ export async function getTool(ctx: CatalogDeps, id: string): Promise<ToolDetailV
     status: tool.status,
     lastDebugAt: tool.lastDebugAt,
     paramCount: tool.params.length,
-    usedByCount: usedBy.length,
+    usedByCount: 0,
     revision: tool.revision,
     updatedAt: tool.updatedAt,
     description: tool.description,

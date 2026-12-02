@@ -107,9 +107,6 @@ describe("catalog 只读组合", () => {
   test("工具投影补 harnessName/paramCount/usedByCount，详情保留参数顺序", async () => {
     const harness = await createHarness();
     const tool = await createTool(harness.id);
-    const expert = await createExpert();
-    // 工具装配已停用：接受写入但不建立引用，usedByCount 恒为 0。
-    await ctx.expertService.setTools(expert.id, 1, [tool.id]);
 
     const list = await ctx.catalog.listTools({ page: normalizePageQuery() });
     expect(list.total).toBe(1);
@@ -156,13 +153,10 @@ describe("catalog 只读组合", () => {
     });
   });
 
-  test("专家投影组合 Skill 摘要与计数，工具与参考知识恒为空", async () => {
-    const harness = await createHarness();
+  test("专家投影组合 Skill 摘要与计数", async () => {
     const skill = await createSkill("skill-a", "retrieval");
-    const tool = await createTool(harness.id);
     const expert = await createExpert("expert-a");
     await ctx.expertService.setSkills(expert.id, 1, [skill.id]);
-    await ctx.expertService.setTools(expert.id, 2, [tool.id]);
 
     const list = await ctx.catalog.listExperts({
       page: normalizePageQuery(),
@@ -172,7 +166,6 @@ describe("catalog 只读组合", () => {
       name: "expert-a",
       persona: ["全局观"],
       skillCount: 1,
-      toolCount: 0,
       refCount: 0,
       skills: [{ id: skill.id, name: "skill-a" }],
     });
@@ -187,8 +180,6 @@ describe("catalog 只读组合", () => {
         description: "skill-a 描述",
       },
     ]);
-    expect(detail.tools).toEqual([]);
-    expect(detail.refs).toEqual([]);
     expect(detail.refCount).toBe(0);
   });
 
@@ -245,7 +236,6 @@ describe("catalog 只读组合", () => {
     const skill = await createSkill();
     const expert = await createExpert();
     await ctx.expertService.setSkills(expert.id, 1, [skill.id]);
-    await ctx.expertService.setTools(expert.id, 2, [tool.id]);
 
     const harnessRefs = await ctx.catalog.referencesForHarness(harness.id);
     expect(harnessRefs).toEqual({
@@ -254,7 +244,7 @@ describe("catalog 只读组合", () => {
       items: [{ type: "tool", id: tool.id, name: "catalog-tool" }],
     });
 
-    // 工具装配已停用，工具不再有专家引用。
+    // 专家工具装配已下线，工具不再有专家引用。
     const toolRefs = await ctx.catalog.referencesForTool(tool.id);
     expect(toolRefs).toEqual({
       asset: { type: "tool", id: tool.id, name: "catalog-tool" },
@@ -285,19 +275,17 @@ describe("catalog 只读组合", () => {
     ]);
   });
 
-  test("listToolsByHarness 与 listExpertsUsing* 只返回引用摘要", async () => {
+  test("listToolsByHarness 与 listExpertsUsingSkill 只返回引用摘要", async () => {
     const harness = await createHarness();
     const tool = await createTool(harness.id, "z-tool");
     const expert = await createExpert();
-    await ctx.expertService.setTools(expert.id, 1, [tool.id]);
 
     expect(await ctx.catalog.listToolsByHarness(harness.id)).toEqual([
       { type: "tool", id: tool.id, name: "z-tool" },
     ]);
-    expect(await ctx.catalog.listExpertsUsingTool(tool.id)).toEqual([]);
 
     const skill = await createSkill();
-    await ctx.expertService.setSkills(expert.id, 2, [skill.id]);
+    await ctx.expertService.setSkills(expert.id, 1, [skill.id]);
     expect(await ctx.catalog.listExpertsUsingSkill(skill.id)).toEqual([
       { type: "expert", id: expert.id, name: "catalog-expert" },
     ]);

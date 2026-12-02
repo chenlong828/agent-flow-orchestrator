@@ -27,25 +27,9 @@ export const SKILL_SAVE_FIELDS = [
   "tags",
   "body",
 ] as const;
-/** `skillOrder` / `verifyOrder` / `notes` / `refs` 为过渡期弃用字段：接受但忽略，UI 改造后移除。 */
-export const EXPERT_WRITE_FIELDS = [
-  "name",
-  "color",
-  "role",
-  "persona",
-  "duty",
-  "skillOrder",
-  "verifyOrder",
-  "notes",
-  "refs",
-] as const;
-export const EXPERT_CREATE_FIELDS = [
-  ...EXPERT_WRITE_FIELDS,
-  "enabled",
-  "skillIds",
-  "toolIds",
-] as const;
-export const EXPERT_PATCH_FIELDS = [...EXPERT_WRITE_FIELDS, "skillIds", "toolIds"] as const;
+export const EXPERT_WRITE_FIELDS = ["name", "color", "role", "persona", "duty"] as const;
+export const EXPERT_CREATE_FIELDS = [...EXPERT_WRITE_FIELDS, "enabled", "skillIds"] as const;
+export const EXPERT_PATCH_FIELDS = [...EXPERT_WRITE_FIELDS, "skillIds"] as const;
 export const HARNESS_SORT = {
   "name:asc": "name",
   "name:desc": "-name",

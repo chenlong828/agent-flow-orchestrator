@@ -19,14 +19,6 @@ export async function listExpertsUsingSkillReferences(
   return toReferences("expert", experts);
 }
 
-export async function listExpertsUsingToolReferences(
-  ctx: CatalogDeps,
-  toolId: string,
-): Promise<Reference[]> {
-  const experts = await ctx.expertRead.listExpertsUsingTool(toolId);
-  return toReferences("expert", experts);
-}
-
 function projectExpertCore(expert: ExpertSummary, refCount: number) {
   return {
     id: expert.id,
@@ -36,7 +28,6 @@ function projectExpertCore(expert: ExpertSummary, refCount: number) {
     enabled: expert.enabled,
     persona: expert.persona,
     skillCount: expert.skillCount,
-    toolCount: expert.toolCount,
     refCount,
   };
 }
@@ -119,13 +110,7 @@ export async function getExpert(ctx: CatalogDeps, id: string): Promise<ExpertDet
     revision: expert.revision,
     updatedAt: expert.updatedAt,
     duty: expert.duty,
-    skillOrder: expert.skillOrder,
-    verifyOrder: expert.verifyOrder,
-    notes: expert.notes,
     skills,
-    // 过渡期：工具装配与参考知识已停用，接口恒返回空，UI 改造后移除。
-    tools: [],
-    refs: [],
     createdAt: expert.createdAt,
   };
 }

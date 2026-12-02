@@ -29,7 +29,7 @@ updated: 2026-10-25
 - `timeout_ms` 在 1 秒～10 分钟之间。
 - 新对象 `status=unverified`、`last_debug_at=null`；B1 客户端不可写，不提供启停。
 - 参数同工具内 `param_key` 唯一、按 `position` 连续、`param_type ∈ string / int`。
-- 有专家引用时不可删除；删除前调用 `ReferenceGuard`，非空抛 `ReferencedError`。
+- 专家工具装配已下线，`ReferenceGuard` 对工具返回空列表；删除工具不再被专家引用阻塞，保留守卫调用以兼容组合根。
 
 ## 3 公共契约
 
@@ -50,7 +50,7 @@ type ToolRead = {
 
 - 输入/输出使用领域字段；不出现 HTTP DTO、SQL 列名。
 - Harness 存在性由外键保证；store 把外键冲突翻译为 `HarnessNotFoundError`，service 映射为可读错误，不跨组件查 Harness 表。
-- `delete` 先 `ReferenceGuard.check("tool", id)`；有引用不删除。
+- `delete` 先 `ReferenceGuard.check("tool", id)`；当前该检查对工具恒为空，保留调用以便未来恢复引用保护。
 - `status` / `last_debug_at` 不在写契约中；B1 不提供调试或标记可用入口。
 
 ### 3.1 领域类型
@@ -130,7 +130,7 @@ type ToolRef = { id: string; name: string };
 ## 4 依赖与边界
 
 - 允许：`platform` 的 `Db`；`kernel` 的 `Clock`、`IdGenerator`、`ReferenceGuard` 端口与错误类型。
-- 禁止：导入 `harness` / `expert` 组件的 store/service；直接读 `harness` / `expert_skill` / `expert_tool` 表；在组件内拼 HTTP 响应。
+- 禁止：导入 `harness` / `expert` 组件的 store/service；直接读 `harness` / `expert_skill` 表；在组件内拼 HTTP 响应。
 - `ToolRead` 供 `catalog` 组合使用；不把领域实体直接暴露给 HTTP。
 
 ## 5 验证

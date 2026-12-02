@@ -4,7 +4,6 @@ export type {
   ExpertQuery,
   ExpertRead,
   ExpertReference,
-  ExpertRefInput,
   ExpertService,
   ExpertSummary,
   UpdateExpert,

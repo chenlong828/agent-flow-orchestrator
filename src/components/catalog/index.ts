@@ -12,7 +12,6 @@ import {
   getExpert,
   listExperts,
   listExpertsUsingSkillReferences,
-  listExpertsUsingToolReferences,
 } from "./expert.ts";
 import { getWorkflow, listWorkflows } from "./workflow.ts";
 import {
@@ -31,7 +30,6 @@ export type {
   ExpertListItem,
   ExpertSkillPreviewView,
   ExpertSkillSummaryView,
-  ExpertToolSummaryView,
   HarnessDetailView,
   HarnessListItem,
   ReferenceAsset,
@@ -65,8 +63,6 @@ export function createCatalog(deps: CatalogDeps): CatalogRead & ReferenceGuard {
 
     listExperts: (query) => listExperts(ctx, query),
     getExpert: (id) => getExpert(ctx, id),
-    listExpertsUsingTool: (toolId) => listExpertsUsingToolReferences(ctx, toolId),
-
     listWorkflows: (query) => listWorkflows(ctx, query),
     getWorkflow: (id) => getWorkflow(ctx, id),
 

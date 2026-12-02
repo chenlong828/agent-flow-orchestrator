@@ -4,9 +4,7 @@ import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { call, createTestContext, withRevision, type TestContext } from "../../helpers/app.ts";
 
 let ctx: TestContext;
-let harnessId: string;
 let skillIds: string[];
-let toolIds: string[];
 
 function expertBody(name = "方案设计专家") {
   return {
@@ -15,10 +13,6 @@ function expertBody(name = "方案设计专家") {
     role: "在遗留方案基础上给出变更方案",
     persona: ["全局观", "谨慎"],
     duty: "输出技术方案与任务拆分",
-    skillOrder: "先检索现状，再设计",
-    verifyOrder: "完整性对照",
-    notes: "优先复用公共能力",
-    refs: [{ label: "架构设计红线的 Brief", refType: "经验" }],
   };
 }
 
@@ -45,15 +39,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await resetBusinessData();
-  const harness = await ctx.harnessService.create({
-    name: "build-01",
-    kind: "container",
-    address: "10.0.4.11:7801",
-    accessMode: "container_registry",
-    concurrencyMax: 20,
-    queuePolicy: "fifo",
-  });
-  harnessId = harness.id;
   const skill1 = await ctx.skillService.create({
     name: "CRES 技能",
     categoryCode: "coding",
@@ -67,21 +52,6 @@ beforeEach(async () => {
     sections: { overview: "o", steps: "s", examples: "e", scripts: "sc", verification: "v" },
   });
   skillIds = [skill1.id, skill2.id];
-  const tool1 = await ctx.toolService.create({
-    name: "trace",
-    kind: "cli",
-    invocation: "trace {p}",
-    harnessId,
-    timeoutMs: 30000,
-  });
-  const tool2 = await ctx.toolService.create({
-    name: "dsl-search",
-    kind: "mcp",
-    invocation: "dsl.search",
-    harnessId,
-    timeoutMs: 60000,
-  });
-  toolIds = [tool1.id, tool2.id];
 });
 
 afterAll(async () => {
@@ -89,7 +59,7 @@ afterAll(async () => {
 });
 
 describe("专家 HTTP 契约", () => {
-  test("POST 201、Location、职责范围与人设完整返回，弃用字段为空", async () => {
+  test("POST 201、Location、职责范围与人设完整返回", async () => {
     const response = await call(ctx.app, "POST", "/api/v1/experts", {
       body: expertBody(),
       headers: { "x-actor": "bob" },
@@ -102,30 +72,23 @@ describe("专家 HTTP 契约", () => {
       enabled: true,
       persona: ["全局观", "谨慎"],
       skillCount: 0,
-      toolCount: 0,
       refCount: 0,
-      skillOrder: "",
-      verifyOrder: "",
-      notes: "",
-      refs: [],
       revision: 1,
     });
+    expect(response.body.skills).toEqual([]);
   });
 
-  test("TC-EXP-001 POST 可带有序装配，创建与装配一次返回", async () => {
+  test("TC-EXP-001 POST 可带有序 Skill 装配，创建与装配一次返回", async () => {
     const response = await call(ctx.app, "POST", "/api/v1/experts", {
       body: {
         ...expertBody("带装配专家"),
         skillIds: [...skillIds].reverse(),
-        toolIds,
       },
     });
     expect(response.status).toBe(201);
     expect(response.body.revision).toBe(1);
     expect(response.body.skills.map((skill: any) => skill.id)).toEqual([...skillIds].reverse());
-    expect(response.body.tools).toEqual([]);
     expect(response.body.skillCount).toBe(2);
-    expect(response.body.toolCount).toBe(0);
   });
 
   test("TC-EXP-004 POST 装配目标不存在返回 400，专家根回滚", async () => {
@@ -151,10 +114,10 @@ describe("专家 HTTP 契约", () => {
     expect(list.body.items[0]).toMatchObject({
       name: "expert-a",
       skillCount: 0,
-      toolCount: 0,
       persona: ["全局观", "谨慎"],
     });
     expect(list.body.items[0].skills).toEqual([]);
+    expect("toolCount" in list.body.items[0]).toBe(false);
   });
 
   test("TC-EXP-002 GET 列表返回前 3 个 Skill 预览，并可按 workflowId 过滤", async () => {
@@ -213,10 +176,9 @@ describe("专家 HTTP 契约", () => {
     expect(missing.body).toEqual({ items: [], total: 0, limit: 50, offset: 0 });
   });
 
-  test("GET 详情返回解析后的 Skill/工具摘要；不存在 404", async () => {
+  test("GET 详情返回解析后的 Skill 摘要；不存在 404", async () => {
     const created = await createExpert();
     await ctx.expertService.setSkills(created.id, 1, skillIds);
-    await ctx.expertService.setTools(created.id, 2, [toolIds[1]!]);
     const detail = await call(ctx.app, "GET", `/api/v1/experts/${created.id}`);
     expect(detail.status).toBe(200);
     expect(detail.body.skills.map((skill: any) => skill.name)).toEqual([
@@ -224,8 +186,7 @@ describe("专家 HTTP 契约", () => {
       "调用链分析",
     ]);
     expect(detail.body.skills[0].categoryLabel).toBe("编码");
-    expect(detail.body.tools).toEqual([]);
-    expect(detail.body.toolCount).toBe(0);
+    expect("tools" in detail.body).toBe(false);
 
     const missing = await call(
       ctx.app,
@@ -235,16 +196,15 @@ describe("专家 HTTP 契约", () => {
     expect(missing.status).toBe(404);
   });
 
-  test("PUT 200 并整体替换人设/引用；缺 If-Match 428；旧版本 409", async () => {
+  test("PUT 200 并整体替换人设；缺 If-Match 428；旧版本 409", async () => {
     const created = await createExpert();
     const updated = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}`, {
-      body: { ...expertBody("方案设计专家 v2"), persona: ["独立"], refs: [] },
+      body: { ...expertBody("方案设计专家 v2"), persona: ["独立"] },
       headers: withRevision(1),
     });
     expect(updated.status).toBe(200);
     expect(updated.body.name).toBe("方案设计专家 v2");
     expect(updated.body.persona).toEqual(["独立"]);
-    expect(updated.body.refs).toEqual([]);
     expect(updated.body.revision).toBe(2);
 
     const missing = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}`, {
@@ -267,7 +227,6 @@ describe("专家 HTTP 契约", () => {
       body: {
         duty: "只改职责",
         skillIds: [...skillIds].reverse(),
-        toolIds,
       },
       headers: withRevision(2),
     });
@@ -277,8 +236,6 @@ describe("专家 HTTP 契约", () => {
     expect(updated.body.duty).toBe("只改职责");
     expect(updated.body.revision).toBe(3);
     expect(updated.body.skills.map((skill: any) => skill.id)).toEqual([...skillIds].reverse());
-    expect(updated.body.tools).toEqual([]);
-    expect(updated.body.toolCount).toBe(0);
 
     const missing = await call(ctx.app, "PATCH", `/api/v1/experts/${created.id}`, {
       body: { duty: "没有版本" },
@@ -385,30 +342,13 @@ describe("专家 HTTP 契约", () => {
     expect(unchanged.body.skills.map((skill: any) => skill.id)).toEqual(skillIds);
   });
 
-  test("PUT /experts/{id}/tools 过渡期接受但恒为空；缺 If-Match 428", async () => {
+  test("PUT /experts/{id}/tools 已下线，返回 404", async () => {
     const created = await createExpert();
-    const first = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: toolIds.map((toolId) => ({ toolId })) },
+    const response = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
+      body: { items: [] },
       headers: withRevision(1),
     });
-    expect(first.status).toBe(200);
-    expect(first.body.tools).toEqual([]);
-    expect(first.body.toolCount).toBe(0);
-
-    const replace = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: [{ toolId: toolIds[1] }] },
-      headers: withRevision(2),
-    });
-    expect(replace.status).toBe(200);
-    expect(replace.body.tools).toEqual([]);
-
-    const missingPrecondition = await call(
-      ctx.app,
-      "PUT",
-      `/api/v1/experts/${created.id}/tools`,
-      { body: { items: [] } },
-    );
-    expect(missingPrecondition.status).toBe(428);
+    expect(response.status).toBe(404);
   });
 
   test("DELETE 204 并清理装配；专家无 references 端点", async () => {
@@ -425,12 +365,27 @@ describe("专家 HTTP 契约", () => {
     expect(refs.status).toBe(404);
   });
 
-  test("POST 拒绝未知字段与非法装配字段", async () => {
+  test("POST 拒绝未知字段与已下线的工具/引用字段", async () => {
     const unknown = await call(ctx.app, "POST", "/api/v1/experts", {
       body: { ...expertBody("x1"), skillCount: 3 },
     });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.code).toBe("validation_error");
+
+    for (const [name, value] of [
+      ["skillOrder", "先检索"],
+      ["verifyOrder", "完整性对照"],
+      ["notes", "备注"],
+      ["refs", []],
+      ["toolIds", []],
+    ] as const) {
+      const response = await call(ctx.app, "POST", "/api/v1/experts", {
+        body: { ...expertBody(`deprecated-${name}`), [name]: value },
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("validation_error");
+      expect(response.body.error.message).toContain(name);
+    }
 
     const created = await createExpert();
     const badItem = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/skills`, {
@@ -467,7 +422,7 @@ describe("专家 HTTP 契约", () => {
     expect(page.body.items.map((item: any) => item.name)).toEqual(["beta"]);
   });
 
-  test("API-23 详情返回职责范围与空装配，弃用字段为空", async () => {
+  test("API-23 详情返回职责范围与 Skill 装配", async () => {
     const created = await createExpert("detail-expert");
     const detail = await call(ctx.app, "GET", `/api/v1/experts/${created.id}`);
     expect(detail.status).toBe(200);
@@ -478,15 +433,9 @@ describe("专家 HTTP 契约", () => {
       enabled: true,
       persona: ["全局观", "谨慎"],
       duty: "输出技术方案与任务拆分",
-      skillOrder: "",
-      verifyOrder: "",
-      notes: "",
       skillCount: 0,
-      toolCount: 0,
       refCount: 0,
       skills: [],
-      tools: [],
-      refs: [],
       revision: 1,
     });
     expect(detail.body.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -501,12 +450,7 @@ describe("专家 HTTP 契约", () => {
       enabled: true,
       persona: [],
       duty: "",
-      skillOrder: "",
-      verifyOrder: "",
-      notes: "",
-      refs: [],
       skillCount: 0,
-      toolCount: 0,
       refCount: 0,
       revision: 1,
     });
@@ -518,26 +462,22 @@ describe("专家 HTTP 契约", () => {
     expect(disabled.body.enabled).toBe(false);
   });
 
-  test("API-25 更新五区不覆盖已装配的 Skill，工具装配不再返回", async () => {
+  test("API-25 更新职责范围不覆盖已装配的 Skill", async () => {
     const created = await createExpert("assembled-expert");
     await ctx.expertService.setSkills(created.id, 1, skillIds);
-    await ctx.expertService.setTools(created.id, 2, toolIds);
 
     const updated = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}`, {
-      body: { ...expertBody("assembled-expert-2"), persona: [], refs: [] },
-      headers: withRevision(3),
+      body: { ...expertBody("assembled-expert-2"), persona: [] },
+      headers: withRevision(2),
     });
     expect(updated.status).toBe(200);
     expect(updated.body).toMatchObject({
       name: "assembled-expert-2",
       persona: [],
-      refs: [],
       skillCount: 2,
-      toolCount: 0,
-      revision: 4,
+      revision: 3,
     });
     expect(updated.body.skills.map((skill: any) => skill.id)).toEqual(skillIds);
-    expect(updated.body.tools).toEqual([]);
   });
 
   test("API-26 可重新启用；缺少 If-Match 428；资源不存在 404", async () => {
@@ -636,54 +576,5 @@ describe("专家 HTTP 契约", () => {
       { body: { items: [] } },
     );
     expect(missingPrecondition.status).toBe(428);
-  });
-
-  test("API-29 工具装配过渡期只校验形状，不再校验目标也不落库", async () => {
-    const created = await createExpert("tool-assembly");
-    const first = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: toolIds.map((toolId) => ({ toolId })) },
-      headers: withRevision(1),
-    });
-    expect(first.status).toBe(200);
-    expect(first.body.toolCount).toBe(0);
-    expect(first.body.tools).toEqual([]);
-
-    const cleared = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: [] },
-      headers: withRevision(2),
-    });
-    expect(cleared.body.tools).toEqual([]);
-    expect(cleared.body.toolCount).toBe(0);
-
-    const duplicate = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: [{ toolId: toolIds[0] }, { toolId: toolIds[0] }] },
-      headers: withRevision(3),
-    });
-    expect(duplicate.status).toBe(400);
-    expect(duplicate.body.error.details.field).toBe("items");
-
-    // 工具装配已停用：不存在的工具也不再报错，请求被接受但不落库。
-    const missingTarget = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: [{ toolId: "0191f2f0-0000-7000-8000-000000000000" }] },
-      headers: withRevision(3),
-    });
-    expect(missingTarget.status).toBe(200);
-    expect(missingTarget.body.tools).toEqual([]);
-
-    const missingPrecondition = await call(
-      ctx.app,
-      "PUT",
-      `/api/v1/experts/${created.id}/tools`,
-      { body: { items: [] } },
-    );
-    expect(missingPrecondition.status).toBe(428);
-
-    const stale = await call(ctx.app, "PUT", `/api/v1/experts/${created.id}/tools`, {
-      body: { items: [] },
-      headers: withRevision(1),
-    });
-    expect(stale.status).toBe(409);
-    expect(stale.body.error.code).toBe("revision_conflict");
-    expect(stale.body.error.details.currentRevision).toBe(4);
   });
 });

@@ -148,7 +148,6 @@ describe("B1 公共契约", () => {
       { method: "PATCH", path: `/api/v1/experts/${expert.id}/enabled`, body: { enabled: false } },
       { method: "DELETE", path: `/api/v1/experts/${expert.id}` },
       { method: "PUT", path: `/api/v1/experts/${expert.id}/skills`, body: { items: [] } },
-      { method: "PUT", path: `/api/v1/experts/${expert.id}/tools`, body: { items: [] } },
     ];
 
     for (const item of cases) {
@@ -174,7 +173,6 @@ describe("B1 公共契约", () => {
       { method: "PATCH", path: `/api/v1/experts/${MISSING_ID}/enabled`, body: { enabled: true } },
       { method: "DELETE", path: `/api/v1/experts/${MISSING_ID}` },
       { method: "PUT", path: `/api/v1/experts/${MISSING_ID}/skills`, body: { items: [] } },
-      { method: "PUT", path: `/api/v1/experts/${MISSING_ID}/tools`, body: { items: [] } },
     ];
 
     for (const item of writes) {
@@ -319,12 +317,12 @@ describe("B1 公共契约", () => {
         field: "params[0]",
       },
       {
-        path: "/api/v1/experts",
+        path: "/api/v1/tools",
         body: {
-          ...expertBody("nested-expert"),
-          refs: [{ label: "参考", refType: "经验", extra: 1 }],
+          ...toolBody("nested-tool-2"),
+          params: [{ key: "p", type: "int", description: "x", extra: 1 }],
         },
-        field: "refs[0]",
+        field: "params[0]",
       },
     ];
 
@@ -336,8 +334,8 @@ describe("B1 公共契约", () => {
     }
 
     const expert = await post("/api/v1/experts", expertBody("assembly-extra"));
-    const assembly = await call(ctx.app, "PUT", `/api/v1/experts/${expert.id}/tools`, {
-      body: { items: [{ toolId: MISSING_ID, name: "x" }] },
+    const assembly = await call(ctx.app, "PUT", `/api/v1/experts/${expert.id}/skills`, {
+      body: { items: [{ skillId: MISSING_ID, name: "x" }] },
       headers: withRevision(1),
     });
     expect(assembly.status).toBe(400);
@@ -516,7 +514,6 @@ describe("B1 公共契约", () => {
       "role",
       "skillCount",
       "skills",
-      "toolCount",
       "updatedAt",
     ]);
     const expertDetail = await call(ctx.app, "GET", `/api/v1/experts/${expert.id}`);
@@ -527,19 +524,13 @@ describe("B1 公共契约", () => {
       "enabled",
       "id",
       "name",
-      "notes",
       "persona",
       "refCount",
-      "refs",
       "revision",
       "role",
       "skillCount",
-      "skillOrder",
       "skills",
-      "toolCount",
-      "tools",
       "updatedAt",
-      "verifyOrder",
     ]);
   });
 

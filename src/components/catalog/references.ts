@@ -1,9 +1,6 @@
 import type { Reference, ReferenceOwner } from "../../core/kernel/index.ts";
 import { referencePage, toReferences } from "./context.ts";
-import {
-  listExpertsUsingSkillReferences,
-  listExpertsUsingToolReferences,
-} from "./expert.ts";
+import { listExpertsUsingSkillReferences } from "./expert.ts";
 import type { CatalogDeps, ReferencePage } from "./types.ts";
 import { listWorkflowsByExpertReferences } from "./workflow.ts";
 
@@ -24,7 +21,8 @@ export async function checkReferences(
     case "harness":
       return listToolsByHarnessReferences(ctx, id);
     case "tool":
-      return listExpertsUsingToolReferences(ctx, id);
+      // 专家工具装配已下线，工具没有专家引用。
+      return [];
     case "skill":
       return listExpertsUsingSkillReferences(ctx, id);
     case "expert":

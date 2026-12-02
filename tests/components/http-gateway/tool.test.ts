@@ -164,15 +164,8 @@ describe("工具 HTTP 契约", () => {
     expect(missingHarness.body.error.details.field).toBe("harnessId");
   });
 
-  test("DELETE 204；重复 404；工具装配停用后专家不再阻塞删除", async () => {
+  test("DELETE 204；重复 404", async () => {
     const created = await createTool();
-    const expert = await ctx.expertService.create({
-      name: "方案设计专家",
-      color: "#7c3aed",
-      role: "设计",
-    });
-    // 过渡期工具装配接受但忽略，不再建立引用，因此不阻塞删除。
-    await ctx.expertService.setTools(expert.id, 1, [created.id]);
 
     const deleted = await call(ctx.app, "DELETE", `/api/v1/tools/${created.id}`, {
       headers: withRevision(1),
@@ -226,13 +219,7 @@ describe("工具 HTTP 契约", () => {
   });
 
   test("API-08 支持状态与所属 Harness 筛选，并返回派生计数", async () => {
-    const created = await createTool("counted");
-    const expert = await ctx.expertService.create({
-      name: "计数专家",
-      color: "#2563eb",
-      role: "计数",
-    });
-    await ctx.expertService.setTools(expert.id, 1, [created.id]);
+    await createTool("counted");
 
     const byStatus = await call(ctx.app, "GET", "/api/v1/tools?status=unverified");
     expect(byStatus.body.total).toBe(1);
@@ -246,25 +233,15 @@ describe("工具 HTTP 契约", () => {
     });
   });
 
-  test("API-09 详情 usedByCount 在工具装配停用后恒为 0", async () => {
+  test("API-09 详情 usedByCount 在专家工具装配下线后恒为 0", async () => {
     const created = await createTool("detail-tool");
-    const expert = await ctx.expertService.create({
-      name: "详情专家",
-      color: "#16a34a",
-      role: "详情",
-    });
-    await ctx.expertService.setTools(expert.id, 1, [created.id]);
 
-    const bound = await call(ctx.app, "GET", `/api/v1/tools/${created.id}`);
-    expect(bound.body.usedByCount).toBe(0);
-    expect(bound.body.params).toEqual([
+    const detail = await call(ctx.app, "GET", `/api/v1/tools/${created.id}`);
+    expect(detail.body.usedByCount).toBe(0);
+    expect(detail.body.params).toEqual([
       { key: "path", type: "string", description: "目标路径" },
       { key: "depth", type: "int", description: "" },
     ]);
-
-    await ctx.expertService.setTools(expert.id, 2, []);
-    const cleared = await call(ctx.app, "GET", `/api/v1/tools/${created.id}`);
-    expect(cleared.body.usedByCount).toBe(0);
   });
 
   test("API-10 最小创建体默认 description 为空、params 为空", async () => {
@@ -389,16 +366,8 @@ describe("工具 HTTP 契约", () => {
     expect(rows.length).toBe(0);
   });
 
-  test("API-13 工具引用页在装配停用后恒为空；资产不存在 404", async () => {
+  test("API-13 工具引用页恒为空；资产不存在 404", async () => {
     const created = await createTool("multi-ref");
-    for (const name of ["专家乙", "专家甲"]) {
-      const expert = await ctx.expertService.create({
-        name,
-        color: "#7c3aed",
-        role: "引用",
-      });
-      await ctx.expertService.setTools(expert.id, 1, [created.id]);
-    }
 
     const references = await call(ctx.app, "GET", `/api/v1/tools/${created.id}/references`);
     expect(references.status).toBe(200);

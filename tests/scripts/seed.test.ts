@@ -50,7 +50,6 @@ describe("演示种子", () => {
       skills: number;
       experts: number;
       workflows: number;
-      toolEdges: number;
       missingPackages: number;
     }>(
       `select
@@ -59,7 +58,6 @@ describe("演示种子", () => {
         (select count(*)::int from skill) as skills,
         (select count(*)::int from expert) as experts,
         (select count(*)::int from workflow) as workflows,
-        (select count(*)::int from expert_tool) as "toolEdges",
         (select count(*)::int from skill where package_key is null or package_key = '') as "missingPackages"`,
     );
     expect(counts).toEqual({
@@ -68,7 +66,6 @@ describe("演示种子", () => {
       skills: 16,
       experts: 17,
       workflows: 5,
-      toolEdges: 0,
       missingPackages: 0,
     });
 
@@ -165,8 +162,6 @@ describe("演示种子", () => {
        where s.id is null`,
     );
     expect(danglingSkill.length).toBe(0);
-    const unboundTools = await db.query("select 1 from expert_tool");
-    expect(unboundTools.length).toBe(0);
 
     const row = await db.one<{
       graph: { nodes: { id: string; expertId: string | null }[]; edges: { kind: string }[] };

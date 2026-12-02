@@ -24,16 +24,7 @@ export function normalizeToolParams(body: Record<string, unknown>): Record<strin
   return { ...body, params };
 }
 
-export function validateNestedRefs(body: Record<string, unknown>, key: string): void {
-  if (body[key] === undefined) return;
-  if (!Array.isArray(body[key])) throw new ValidationError(key, "必须是数组");
-  (body[key] as unknown[]).forEach((item, index) => {
-    const ref = requireObject(item, `${key}[${index}]`);
-    assertAllowedFields(ref, ["label", "refType", "path"], `${key}[${index}]`);
-  });
-}
-
-export function assemblyIds(body: Record<string, unknown>, key: "skillId" | "toolId"): string[] {
+export function assemblyIds(body: Record<string, unknown>, key: "skillId"): string[] {
   if (!Array.isArray(body.items)) throw new ValidationError("items", "必须是数组");
   return body.items.map((item, index) => {
     const entry = requireObject(item, `items[${index}]`);

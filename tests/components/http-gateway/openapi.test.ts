@@ -32,9 +32,9 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(49);
-    expect(operations).toHaveLength(66);
-    expect(spec.info["x-api-count"]).toBe(65);
+    expect(Object.keys(spec.paths)).toHaveLength(48);
+    expect(operations).toHaveLength(65);
+    expect(spec.info["x-api-count"]).toBe(64);
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -123,13 +123,6 @@ describe("OpenAPI 契约结构", () => {
     expect(toolParam.required).toContain("key");
     expect(toolParam.required).toContain("type");
     expect(toolParam.required).not.toContain("description");
-
-    for (const name of ["ExpertRef"]) {
-      const schema = spec.components.schemas[name];
-      expect(schema.required).toContain("label");
-      expect(schema.required).toContain("refType");
-      expect(schema.required).not.toContain("path");
-    }
   });
 
   test("工作流契约：排序、透明布局、创建必填图与 updatedBy", () => {
@@ -165,13 +158,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(9);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(97);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(94);
     expect(Object.keys(spec.components.responses)).toHaveLength(10);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(629);
+    expect(refs.length).toBe(610);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;

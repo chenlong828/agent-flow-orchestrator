@@ -18,12 +18,7 @@ function toSummary(row: ExpertRootRow, persona: string[], skillIds: string[]): E
     enabled: row.enabled,
     persona,
     duty: row.duty,
-    // 过渡期：已并入 duty / 已停用的字段恒为空，UI 改造后移除。
-    skillOrder: "",
-    verifyOrder: "",
-    notes: "",
     skillCount: row.skill_count,
-    toolCount: 0,
     refCount: 0,
     skillIds,
     revision: row.revision,
@@ -57,18 +52,12 @@ export function createExpertRead(deps: { db: Db }): ExpertRead {
       if (row === null) throw new NotFoundError("专家", id);
       return {
         ...toSummary(row, persona, skillIds),
-        toolIds: [],
-        refs: [],
         createdAt: toIso(row.created_at),
       };
     },
 
     async listExpertsUsingSkill(skillId): Promise<ExpertReference[]> {
       return expertStore.listUsingSkill(db, skillId);
-    },
-
-    async listExpertsUsingTool(toolId): Promise<ExpertReference[]> {
-      return expertStore.listUsingTool(db, toolId);
     },
 
     async statuses(expertIds): Promise<Record<string, boolean>> {

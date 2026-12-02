@@ -9,14 +9,10 @@ export type ExpertRootRow = {
   role: string;
   enabled: boolean;
   duty: string;
-  skill_order: string;
-  verify_order: string;
-  notes: string;
   revision: number;
   created_at: Date | string;
   updated_at: Date | string;
   skill_count: number;
-  tool_count: number;
 };
 
 export type ExpertRootWrite = {
@@ -54,15 +50,14 @@ const ORDER_BY: Record<string, string> = {
 
 const ROOT_SELECT = `
   select e.*,
-    (select count(*)::int from expert_skill es where es.expert_id = e.id) as skill_count,
-    (select count(*)::int from expert_tool et where et.expert_id = e.id) as tool_count
+    (select count(*)::int from expert_skill es where es.expert_id = e.id) as skill_count
   from expert e
 `;
 
 async function findRoot(tx: Db, id: string, forUpdate = false): Promise<ExpertRootRow | null> {
   if (forUpdate) {
     return tx.one<ExpertRootRow>(
-      `select e.*, 0 as skill_count, 0 as tool_count
+      `select e.*, 0 as skill_count
        from expert e where e.id = $1 for update of e`,
       [id],
     );
@@ -230,18 +225,6 @@ async function listUsingSkill(
   );
 }
 
-async function listUsingTool(
-  tx: Db,
-  toolId: string,
-): Promise<{ id: string; name: string }[]> {
-  return tx.query(
-    `select e.id, e.name from expert_tool et
-     join expert e on e.id = et.expert_id
-     where et.tool_id = $1 order by lower(e.name) asc, e.id asc`,
-    [toolId],
-  );
-}
-
 export const expertStore = {
   findRoot,
   listRoots,
@@ -257,7 +240,6 @@ export const expertStore = {
   insertSkillLink,
   skillIdsFor,
   listUsingSkill,
-  listUsingTool,
 };
 
 export type ExpertStore = typeof expertStore;

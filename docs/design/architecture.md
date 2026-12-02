@@ -54,7 +54,7 @@ updated: 2026-11-22
 | `CMP-harness` | 维护 Harness 聚合的生命周期、标签与不变量；作为执行节点目录（`client_id` 绑定、`client_token` 凭据、`NodeDirectory` 与 `ExecutorAuthenticator` 端口实现） | `harness`、`harness_tag` | `platform`、`kernel` |
 | `CMP-tool` | 维护工具聚合、参数与 Harness 归属 | `tool`、`tool_param` | `platform`、`kernel` |
 | `CMP-skill` | 维护 Skill brief、包指针、草稿生命周期、`SKILL.md` 与整包读取；实现 `SkillPackageSource` 与 `SkillSlugReader` 端口 | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | `platform`、`kernel` |
-| `CMP-expert` | 维护专家聚合、职责范围、人设与有序 Skill 装配 | `expert`、`expert_persona`、`expert_skill`（`expert_tool`/`expert_ref` 过渡保留，不再写入） | `platform`、`kernel`（`SkillSlugReader` 端口） |
+| `CMP-expert` | 维护专家聚合、职责范围、人设与有序 Skill 装配 | `expert`、`expert_persona`、`expert_skill` | `platform`、`kernel`（`SkillSlugReader` 端口） |
 | `CMP-workflow` | 维护工作流聚合、唯一当前定义、图校验与专家引用投影 | `workflow`、`workflow_definition`、`workflow_expert_ref` | `platform`、`kernel` |
 | `CMP-catalog` | 组合跨资产的列表/详情/文档/整包/引用只读投影，并实现 `ReferenceGuard` 的定义侧；Harness 节点状态按调度器 presence 派生 | 无 | 四类资产与工作流的公开读契约、`scheduler` 的 presence 读、`kernel` |
 | `CMP-scheduler` | 维护执行面任务列表（`queued`/`dispatched`/`done`）、派发裁决、重派与结果接受 | `task`、`task_attempt` | `instance`（读）、`kernel`（`SkillPackageSource` 端口）、`platform` |
@@ -147,7 +147,7 @@ config
 | `CMP-harness` | `harness`（含节点绑定 `client_id`）、`harness_tag` | Harness 服务（含 `bindClient`/`unbindClient`） |
 | `CMP-tool` | `tool`、`tool_param` | 工具服务 |
 | `CMP-skill` | `skill_category`（种子只读）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | Skill 服务 |
-| `CMP-expert` | `expert`、`expert_persona`、`expert_skill`、`expert_tool`、`expert_ref` | 专家服务 |
+| `CMP-expert` | `expert`、`expert_persona`、`expert_skill` | 专家服务 |
 | `CMP-workflow` | `workflow`、`workflow_definition`、`workflow_expert_ref` | 工作流服务 |
 | `CMP-catalog` | 无 | 无，只读组合 |
 | `CMP-scheduler` | `task`、`task_attempt` | 调度器服务 |
@@ -156,7 +156,7 @@ config
 | `CMP-http-gateway` | 无 | 无，只做协议翻译与 OpenAPI / Swagger UI 托管 |
 | `CMP-observability-client` | 无 | 无，client 观测面 HTTP 适配器 |
 
-- 引用计数、`toolCount`、`usedByCount`、`refCount` 不落可写列；工作流的 `refCount` 由 `catalog` 组合 `workflow_expert_ref` 得出。
+- 引用计数、`refCount` 不落可写列；工作流的 `refCount` 由 `catalog` 组合 `workflow_expert_ref` 得出；工具的 `usedByCount` 在专家工具装配下线后恒为 0。
 - `packages/`、`drafts/` 的字节由 `CMP-skill` 拥有业务语义，`CMP-platform` 只提供 `FileStore` 适配；其他组件不得直接读写。
 - 删除规则与不变量见各组件规格的「拥有的数据」章节；列级外键与索引在实现任务补。
 - 跨聚合引用检查：`ReferenceGuard.check(owner, id)` 返回引用方列表；领域删除服务在删除前调用，非空则抛 `ReferencedError`。终态 run 不进入引用列表：run 在 `finishRun` 已把活跃外键置空，历史展示读 run 的 `*_ref_id`/`*_name`/`graph_snapshot`。

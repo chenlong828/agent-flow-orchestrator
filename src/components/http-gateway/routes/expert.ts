@@ -4,11 +4,7 @@ import type {
   UpdateExpert,
   UpdateExpertAggregate,
 } from "../../expert/index.ts";
-import {
-  assemblyIds,
-  validateNestedRefs,
-  validateOptionalIdArray,
-} from "../dto.ts";
+import { assemblyIds, validateOptionalIdArray } from "../dto.ts";
 import {
   EXPERT_CREATE_FIELDS,
   EXPERT_PATCH_FIELDS,
@@ -39,9 +35,7 @@ async function expertCollection(ctx: RouteContext): Promise<Response> {
 
 async function createExpert(ctx: RouteContext): Promise<Response> {
   const body = await readJsonObject(ctx.request, EXPERT_CREATE_FIELDS);
-  validateNestedRefs(body, "refs");
   validateOptionalIdArray(body, "skillIds");
-  validateOptionalIdArray(body, "toolIds");
   const created = await ctx.deps.expertService.create(
     body as unknown as CreateExpert,
     actorFrom(ctx.request, ctx.deps.actor),
@@ -61,7 +55,6 @@ async function expertById(ctx: RouteContext, id: string): Promise<Response> {
 async function replaceExpert(ctx: RouteContext, id: string): Promise<Response> {
   const revision = parseIfMatch(ctx.request);
   const body = await readJsonObject(ctx.request, EXPERT_WRITE_FIELDS);
-  validateNestedRefs(body, "refs");
   await ctx.deps.expertService.update(
     id,
     revision,
@@ -74,9 +67,7 @@ async function replaceExpert(ctx: RouteContext, id: string): Promise<Response> {
 async function patchExpert(ctx: RouteContext, id: string): Promise<Response> {
   const revision = parseIfMatch(ctx.request);
   const body = await readJsonObject(ctx.request, EXPERT_PATCH_FIELDS);
-  validateNestedRefs(body, "refs");
   validateOptionalIdArray(body, "skillIds");
-  validateOptionalIdArray(body, "toolIds");
   await ctx.deps.expertService.updateAggregate(
     id,
     revision,
@@ -101,8 +92,6 @@ async function expertSubresource(
       return setExpertEnabled(ctx, id);
     case "skills":
       return replaceExpertSkills(ctx, id);
-    case "tools":
-      return replaceExpertTools(ctx, id);
     default:
       throw new NotFoundError("路径", ctx.path);
   }
@@ -130,20 +119,6 @@ async function replaceExpertSkills(ctx: RouteContext, id: string): Promise<Respo
   const body = await readJsonObject(ctx.request, ["items"]);
   const ids = assemblyIds(body, "skillId");
   await ctx.deps.expertService.setSkills(
-    id,
-    revision,
-    ids,
-    actorFrom(ctx.request, ctx.deps.actor),
-  );
-  return json(await ctx.deps.catalog.getExpert(id));
-}
-
-async function replaceExpertTools(ctx: RouteContext, id: string): Promise<Response> {
-  if (ctx.request.method !== "PUT") throw new NotFoundError("路径", ctx.path);
-  const revision = parseIfMatch(ctx.request);
-  const body = await readJsonObject(ctx.request, ["items"]);
-  const ids = assemblyIds(body, "toolId");
-  await ctx.deps.expertService.setTools(
     id,
     revision,
     ids,

@@ -5,7 +5,6 @@ import {
   deleteExpert,
   setEnabledExpert,
   setExpertSkills,
-  setExpertTools,
   updateAggregateExpert,
   updateExpert,
   type ExpertServiceContext,
@@ -28,7 +27,5 @@ export function createExpertService(deps: ExpertDeps): ExpertService {
     delete: (id, revision) => deleteExpert(ctx, id, revision),
     setSkills: (id, revision, skillIds, requestActor) =>
       setExpertSkills(ctx, id, revision, skillIds, requestActor),
-    setTools: (id, revision, toolIds, requestActor) =>
-      setExpertTools(ctx, id, revision, toolIds, requestActor),
   };
 }

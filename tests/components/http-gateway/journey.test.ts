@@ -183,10 +183,6 @@ describe("B1 全链路旅程（仅通过 HTTP）", () => {
         role: "旅程专家",
         persona: ["谨慎"],
         duty: "旅程职责",
-        skillOrder: "先技能",
-        verifyOrder: "后验证",
-        notes: "旅程备注",
-        refs: [{ label: "旅程经验", refType: "经验" }],
       },
     });
     expect(expertCreated.status).toBe(201);
@@ -200,10 +196,6 @@ describe("B1 全链路旅程（仅通过 HTTP）", () => {
         role: "旅程专家（已改造）",
         persona: [],
         duty: "旅程职责2",
-        skillOrder: "先技能2",
-        verifyOrder: "后验证2",
-        notes: "旅程备注2",
-        refs: [],
       },
       headers: withRevision(1),
     });
@@ -227,19 +219,10 @@ describe("B1 全链路旅程（仅通过 HTTP）", () => {
     expect(boundSkills.status).toBe(200);
     expect(boundSkills.body.skills.map((skill: any) => skill.id)).toEqual([skillId]);
 
-    const boundTools = await call(ctx.app, "PUT", `/api/v1/experts/${expertId}/tools`, {
-      body: { items: [{ toolId }] },
-      headers: withRevision(5),
-    });
-    expect(boundTools.status).toBe(200);
-    expect(boundTools.body.tools).toEqual([]);
-
     const expertDetail = await call(ctx.app, "GET", `/api/v1/experts/${expertId}`);
-    expect(expertDetail.body).toMatchObject({ skillCount: 1, toolCount: 0 });
+    expect(expertDetail.body).toMatchObject({ skillCount: 1 });
     expect(expertDetail.body.persona).toEqual([]);
-    expect(expertDetail.body.skillOrder).toBe("");
-    expect(expertDetail.body.verifyOrder).toBe("");
-    expect(expertDetail.body.notes).toBe("");
+    expect("tools" in expertDetail.body).toBe(false);
 
     const harnessRefs = await call(ctx.app, "GET", `/api/v1/harnesses/${harnessId}/references`);
     expect(harnessRefs.body.items).toEqual([{ type: "tool", id: toolId, name: "journey-tool" }]);
@@ -268,17 +251,12 @@ describe("B1 全链路旅程（仅通过 HTTP）", () => {
 
     const clearedSkills = await call(ctx.app, "PUT", `/api/v1/experts/${expertId}/skills`, {
       body: { items: [] },
-      headers: withRevision(6),
+      headers: withRevision(5),
     });
     expect(clearedSkills.status).toBe(200);
-    const clearedTools = await call(ctx.app, "PUT", `/api/v1/experts/${expertId}/tools`, {
-      body: { items: [] },
-      headers: withRevision(7),
-    });
-    expect(clearedTools.status).toBe(200);
 
     const expertDeleted = await call(ctx.app, "DELETE", `/api/v1/experts/${expertId}`, {
-      headers: withRevision(8),
+      headers: withRevision(6),
     });
     expect(expertDeleted.status).toBe(204);
     expect(

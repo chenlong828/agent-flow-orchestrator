@@ -9,9 +9,7 @@ const BUSINESS_TABLES = [
   "workflow_expert_ref",
   "expert",
   "expert_persona",
-  "expert_ref",
   "expert_skill",
-  "expert_tool",
   "harness",
   "harness_tag",
   "skill",
@@ -38,7 +36,7 @@ afterAll(async () => {
 });
 
 describe("数据库结构", () => {
-  test("业务表恰好 23 张，另有 schema_migrations", async () => {
+  test("业务表恰好 21 张，另有 schema_migrations", async () => {
     const rows = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables
        where table_schema = 'public' and table_type = 'BASE TABLE'
@@ -48,7 +46,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("15 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("16 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -68,6 +66,7 @@ describe("数据库结构", () => {
       "0013_run_asset_snapshot.sql",
       "0014_run_input.sql",
       "0015_expert_duty_markdown.sql",
+      "0016_drop_expert_tools_refs.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(

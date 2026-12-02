@@ -119,13 +119,6 @@ export type ExpertSkillPreviewView = {
   name: string;
 };
 
-export type ExpertToolSummaryView = {
-  id: string;
-  name: string;
-  kind: "mcp" | "cli" | "script";
-  status: "unverified" | "available" | "unavailable";
-};
-
 export type ExpertListItem = {
   id: string;
   name: string;
@@ -134,7 +127,6 @@ export type ExpertListItem = {
   enabled: boolean;
   persona: string[];
   skillCount: number;
-  toolCount: number;
   refCount: number;
   skills: ExpertSkillPreviewView[];
   revision: number;
@@ -142,13 +134,9 @@ export type ExpertListItem = {
 };
 
 export type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
+  /** 职责范围，Markdown。 */
   duty: string;
-  skillOrder: string;
-  verifyOrder: string;
-  notes: string;
   skills: ExpertSkillSummaryView[];
-  tools: ExpertToolSummaryView[];
-  refs: { label: string; refType: string; path: string | null }[];
   createdAt: string;
 };
 
@@ -174,7 +162,6 @@ export type CatalogRead = {
 
   listExperts(query: ExpertListQuery): Promise<Page<ExpertListItem>>;
   getExpert(id: string): Promise<ExpertDetailView>;
-  listExpertsUsingTool(toolId: string): Promise<Reference[]>;
 
   listWorkflows(query: WorkflowQuery): Promise<Page<WorkflowSummary>>;
   getWorkflow(id: string): Promise<WorkflowDetail>;

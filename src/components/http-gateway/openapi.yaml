@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（65 个），不含 `/healthz`；本文件共 66 个 operation、49 个 path。
+    - `x-api-count` 统计产品业务端点（64 个），不含 `/healthz`；本文件共 65 个 operation、48 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 65
+  x-api-count: 64
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -1160,7 +1160,7 @@ paths:
       operationId: createExpert
       x-api-id: API-24
       x-component-method: expert.create + catalog.getExpert
-      description: 创建时可带可选的有序 `skillIds`/`toolIds`，与专家根同事务写入；也可省略后使用 API-28/API-29。同一专家内 Skill 的系统标识（`slug`）重复时返回 400，专家根不落库。
+      description: 创建时可带可选的有序 `skillIds`，与专家根同事务写入；也可省略后使用 API-28。同一专家内 Skill 的系统标识（`slug`）重复时返回 400，专家根不落库。
       requestBody:
         required: true
         content:
@@ -1366,46 +1366,6 @@ paths:
           application/json:
             schema:
               "$ref": "#/components/schemas/ExpertSkillAssembly"
-      responses:
-        '200':
-          description: 更新后的专家详情。
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/ExpertDetail"
-        '400':
-          "$ref": "#/components/responses/BadRequest"
-        '404':
-          "$ref": "#/components/responses/NotFound"
-        '409':
-          "$ref": "#/components/responses/Conflict"
-        '428':
-          "$ref": "#/components/responses/PreconditionRequired"
-        '500':
-          "$ref": "#/components/responses/InternalError"
-        '503':
-          "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/experts/{id}/tools":
-    parameters:
-    - "$ref": "#/components/parameters/Id"
-    - "$ref": "#/components/parameters/Actor"
-    - "$ref": "#/components/parameters/RequestId"
-    put:
-      tags:
-      - Expert
-      summary: API-29 整体替换专家的有序工具
-      operationId: setExpertTools
-      x-api-id: API-29
-      x-component-method: expert.setTools + catalog.getExpert
-      description: "`items` 顺序即装配顺序；整体替换，重复目标（含 Skill 系统标识 `slug` 重复）或目标不存在返回 400，旧 revision 返回 409。"
-      parameters:
-      - "$ref": "#/components/parameters/IfMatch"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              "$ref": "#/components/schemas/ExpertToolAssembly"
       responses:
         '200':
           description: 更新后的专家详情。
@@ -2976,7 +2936,7 @@ components:
         usedByCount:
           type: integer
           minimum: 0
-          description: 引用专家数，派生
+          description: 引用专家数；专家工具装配已下线，恒为 0
         revision:
           type: integer
           minimum: 1
@@ -3162,7 +3122,7 @@ components:
         usedByCount:
           type: integer
           minimum: 0
-          description: 引用专家数，派生
+          description: 引用专家数；专家工具装配已下线，恒为 0
         revision:
           type: integer
           minimum: 1
@@ -3399,23 +3359,6 @@ components:
       - updatedAt:desc
       default: updatedAt:desc
       description: 专家列表排序字段与方向。
-    ExpertRef:
-      type: object
-      required:
-      - label
-      - refType
-      properties:
-        label:
-          type: string
-          description: 展示名称
-        refType:
-          type: string
-          description: 引用类型
-        path:
-          type: string
-          nullable: true
-          description: 引用路径；可省略或为 null
-      description: 专家引用链接；path 可省略或为 null。
     ExpertSkillSummary:
       type: object
       required:
@@ -3442,28 +3385,6 @@ components:
           type: string
           description: 路由描述
       description: 专家装配的 Skill 摘要。
-    ExpertToolSummary:
-      type: object
-      required:
-      - id
-      - name
-      - kind
-      - status
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: 工具 ID
-        name:
-          type: string
-          description: 工具名称
-        kind:
-          "$ref": "#/components/schemas/ToolKind"
-          description: 工具类型
-        status:
-          "$ref": "#/components/schemas/ToolStatus"
-          description: 运行时状态
-      description: 专家装配的工具摘要。
     ExpertSkillPreview:
       type: object
       required:
@@ -3488,7 +3409,6 @@ components:
       - enabled
       - persona
       - skillCount
-      - toolCount
       - refCount
       - revision
       - updatedAt
@@ -3523,10 +3443,6 @@ components:
           type: integer
           minimum: 0
           description: 装配 Skill 数，派生
-        toolCount:
-          type: integer
-          minimum: 0
-          description: 装配工具数，派生
         refCount:
           type: integer
           minimum: 0
@@ -3539,7 +3455,7 @@ components:
           type: string
           format: date-time
           description: 更新时间，ISO-8601 UTC
-      description: 专家列表与详情共享字段；装配计数由关系实时派生，refCount 为引用该专家的去重工作流数。
+      description: 专家列表与详情共享字段；skillCount 由 Skill 装配派生，refCount 为引用该专家的去重工作流数。
     ExpertListItem:
       allOf:
       - "$ref": "#/components/schemas/ExpertBase"
@@ -3560,49 +3476,22 @@ components:
       - type: object
         required:
         - duty
-        - skillOrder
-        - verifyOrder
-        - notes
         - skills
-        - tools
-        - refs
         - createdAt
         properties:
           duty:
             type: string
             description: 职责范围，Markdown；原职责、技能配合顺序、重点验证顺序与任务解读已合并至此
-          skillOrder:
-            type: string
-            deprecated: true
-            description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-          verifyOrder:
-            type: string
-            deprecated: true
-            description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-          notes:
-            type: string
-            deprecated: true
-            description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
           skills:
             type: array
             items:
               "$ref": "#/components/schemas/ExpertSkillSummary"
             description: 装配 Skill 摘要，完整列表
-          tools:
-            type: array
-            items:
-              "$ref": "#/components/schemas/ExpertToolSummary"
-            description: 过渡期恒为空数组；工具装配已停用，UI 改造后移除
-          refs:
-            type: array
-            items:
-              "$ref": "#/components/schemas/ExpertRef"
-            description: 过渡期恒为空数组；参考知识已停用，UI 改造后移除
           createdAt:
             type: string
             format: date-time
             description: 创建时间，ISO-8601 UTC
-      description: 专家详情；共享字段、完整 Skill 摘要与创建时间；工具与参考知识的过渡字段恒为空。
+      description: 专家详情；共享字段、完整 Skill 摘要与创建时间。
     ExpertCreate:
       type: object
       required:
@@ -3636,23 +3525,6 @@ components:
         duty:
           type: string
           description: 职责范围，Markdown；原职责、技能配合顺序、重点验证顺序与任务解读已合并至此
-        skillOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        verifyOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        notes:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        refs:
-          type: array
-          items:
-            "$ref": "#/components/schemas/ExpertRef"
-          description: 引用，有序
         skillIds:
           type: array
           uniqueItems: true
@@ -3660,14 +3532,7 @@ components:
             type: string
             format: uuid
           description: 创建时可选的有序 Skill ID；与专家根同事务写入；同一专家内 Skill 的系统标识（`slug`）必须唯一
-        toolIds:
-          type: array
-          uniqueItems: true
-          items:
-            type: string
-            format: uuid
-          description: 创建时可选的有序工具 ID；与专家根同事务写入
-      description: 创建专家请求；可带初始有序 Skill 装配。工具装配与参考知识为过渡字段，接受但忽略。
+      description: 创建专家请求；可带初始有序 Skill 装配。
     ExpertUpdate:
       type: object
       required:
@@ -3697,24 +3562,7 @@ components:
         duty:
           type: string
           description: 职责范围，Markdown；原职责、技能配合顺序、重点验证顺序与任务解读已合并至此
-        skillOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        verifyOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        notes:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        refs:
-          type: array
-          items:
-            "$ref": "#/components/schemas/ExpertRef"
-          description: 引用，有序
-      description: 全量更新专家请求；不接收 skills/tools/enabled；过渡字段接受但忽略。
+      description: 全量更新专家请求；不接收 skills/enabled。
     ExpertAggregatePatch:
       type: object
       minProperties: 1
@@ -3741,23 +3589,6 @@ components:
         duty:
           type: string
           description: 职责范围，Markdown；原职责、技能配合顺序、重点验证顺序与任务解读已合并至此
-        skillOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        verifyOrder:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        notes:
-          type: string
-          deprecated: true
-          description: 过渡期保留字段：已并入 duty，恒为空且忽略写入；UI 改造后移除
-        refs:
-          type: array
-          items:
-            "$ref": "#/components/schemas/ExpertRef"
-          description: 引用，有序；传入即整体替换
         skillIds:
           type: array
           uniqueItems: true
@@ -3765,13 +3596,6 @@ components:
             type: string
             format: uuid
           description: 有序 Skill ID；传入即整体替换，空数组清空；同一专家内 Skill 的系统标识（`slug`）必须唯一
-        toolIds:
-          type: array
-          uniqueItems: true
-          items:
-            type: string
-            format: uuid
-          description: 有序工具 ID；传入即整体替换，空数组清空
       description: 专家聚合部分更新请求；省略字段不变，数组字段传入即整体替换，空数组清空。
     ExpertSkillAssembly:
       type: object
@@ -3790,23 +3614,6 @@ components:
                 format: uuid
           description: 按顺序排列的 Skill 目标
       description: 整体替换专家 Skill 装配；items 顺序即装配顺序，同一专家内 Skill 的系统标识（`slug`）必须唯一。
-    ExpertToolAssembly:
-      type: object
-      required:
-      - items
-      properties:
-        items:
-          type: array
-          items:
-            type: object
-            required:
-            - toolId
-            properties:
-              toolId:
-                type: string
-                format: uuid
-          description: 按顺序排列的工具目标
-      description: 整体替换专家工具装配；items 顺序即装配顺序。
     ExpertList:
       type: object
       required:

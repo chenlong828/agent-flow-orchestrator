@@ -136,6 +136,7 @@ describe("platform 迁移执行", () => {
       "0013_run_asset_snapshot.sql",
       "0014_run_input.sql",
       "0015_expert_duty_markdown.sql",
+      "0016_drop_expert_tools_refs.sql",
     ]);
     const after = await db.query("select version, checksum from schema_migrations order by version");
     expect(after).toEqual(before);
