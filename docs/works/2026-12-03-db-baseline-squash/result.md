@@ -13,7 +13,7 @@ level: P1
 
 `0001`–`0016` 已折叠为单个干净的 `db/migrations/0001_baseline.sql`；折叠后的 schema 与折叠前逐项一致（21 张业务表、197 列、149 条约束、49 个索引），只存在 PostgreSQL 自动生成的 `NOT NULL` 约束名差异，无语义差异。
 
-`agentflow`（dev）与 `agentflow_local`（local）均已先备份、再清空重建，应用单基线并重跑 seed；两库都是 1 条迁移、21 张业务表、6 条 `skill_category`、17 个专家。`v0.6.7` 已打 tag、推送并部署到 local（3100），dev（3101）已重启；两端 `/healthz` 正常，`/openapi.yaml` 版本为 0.6.7。
+`agentflow`（dev）与 `agentflow_local`（local）均先备份、再清空重建，应用单基线并重跑 seed；两库都是 1 条迁移、21 张业务表、6 条 `skill_category`、17 个专家。`v0.6.7` 已打 tag、推送并部署到 local（3100），dev（3101）已重启；两端 `/healthz` 正常，`/openapi.yaml` 版本为 0.6.7。
 
 提交：`6562503 feat(db): 折叠 0001–0016 为单基线（0.6.7）`；tag `v0.6.7`。
 
@@ -69,9 +69,11 @@ orchestrator 已启动：http://127.0.0.1:3101
 /openapi.yaml：version=0.6.7
 ```
 
-## 4 备份
+## 4 备份（已按用户要求清理）
 
-| 库 | 备份 | 说明 |
+> 2026-12-03 用户要求清理全部备份库；下表名称仅作记录，数据库已 DROP。
+
+| 库 | 备份（已删除） | 说明 |
 |---|---|---|
 | `agentflow` | `agentflow_bak_20261203084755` | 重置前的 dev 数据 |
 | `agentflow_local` | `agentflow_local_bak_20261203084755` | 重置前的 local 数据 |
@@ -90,7 +92,7 @@ orchestrator 已启动：http://127.0.0.1:3101
 
 | 项 | 说明 | 去向 |
 |---|---|---|
-| 旧 release 回滚 | `0.6.6` 的迁移目录仍是 0001–0016；当前库是新基线 checksum，直接 `af rollback` 到 0.6.6 会 checksum 失败。需要回滚时应恢复备份库并使用 0.6.6 | 记录在 `review.md` Hold |
+| 旧 release 回滚 | `0.6.6` 的迁移目录仍是 0001–0016；当前库是新基线 checksum，直接 `af rollback` 到 0.6.6 会 checksum 失败。备份库已按用户要求清理，当前没有可直接恢复的旧库 | 记录在 `review.md` Hold；回滚需另建 0001–0016 旧库或从其他备份恢复 |
 | 历史工序链接 | `docs/works/2026-11-18-*`、`2026-11-26-expert-tool-refs-cleanup` 里指向 `0002`/`0016` 的链接现在指向已删除文件，历史记录未改写 | 保留为历史；如需修复另立文档工序 |
 | 测试库 | `agentflow_test_*` 仍有大量历史库，未清理 | 可用 `af db:clean-test`；本次未做 |
 | `agentflow_ui_eval` | 未纳入折叠范围 | 超出本次范围 |
