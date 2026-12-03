@@ -30,7 +30,7 @@ level: P1
 
 | 问题 | 结论 |
 |---|---|
-| 折叠粒度 | 单个 `0001_baseline.sql`，包含全部 23 张业务表与 `skill_category` 6 条参考数据 |
+| 折叠粒度 | 单个 `0001_baseline.sql`，包含全部 21 张业务表与 `skill_category` 6 条参考数据 |
 | 数据 | 先做 PostgreSQL 模板备份；两个库清空重建并重跑 seed；不迁回旧业务数据 |
 | 版本 | `0.6.7`，作为新基线后的首个 release |
 | local 部署 | 推 `v0.6.7` tag，`af deploy 0.6.7`；部署前迁移与部署后健康都验证 |
@@ -40,7 +40,7 @@ level: P1
 
 1. `db/migrations/` 只有 `0001_baseline.sql`；新库迁移后与折叠前 `agentflow` 的表、列、默认值、约束、索引完全一致。
 2. `tests/db/schema.test.ts`、`tests/components/platform/db.test.ts` 的迁移列表为单条；`bun run check` 全绿；`quality:report` 违规 0。
-3. `agentflow` 与 `agentflow_local` 均为 1 条迁移、23 张业务表、`skill_category` 6 条，seed 可执行。
+3. `agentflow` 与 `agentflow_local` 均为 1 条迁移、21 张业务表、`skill_category` 6 条，seed 可执行。
 4. 备份库存在且可查询（`agentflow_bak_*`、`agentflow_local_bak_*`）。
 5. `v0.6.7` 已发布并部署到 3100；3101 已重启；两者 `/healthz` 正常且 `/openapi.yaml` 版本为 0.6.7。
 6. 工序记录补齐 brief / result / review；commit 绑定本工序。
@@ -49,14 +49,14 @@ level: P1
 
 | ID | 类型 | 组件 | 内容 | 状态 |
 |---|---|---|---|---|
-| `T-SQSH-01` | change | db | 从当前 schema 生成并校验新 `0001_baseline.sql` | 待开始 |
-| `T-SQSH-02` | change | db | 删除 `0002`–`0016`，只保留单基线 | 待开始 |
-| `T-SQSH-03` | change | test | 迁移列表/表数量测试改为单迁移 | 待开始 |
-| `T-SQSH-04` | docs | design | README、platform/skill 规格中的迁移计数与迁移引用同步 | 待开始 |
-| `T-SQSH-05` | release | global | 版本 0.6.7、tag、push | 待开始 |
-| `T-SQSH-06` | ops | db | 备份 + 重建 `agentflow` / `agentflow_local` + seed | 待开始 |
-| `T-SQSH-07` | ops | global | `af deploy 0.6.7`、重启 3101、健康校验 | 待开始 |
-| `T-SQSH-08` | docs | works | result / review 与 roadmap 收口 | 待开始 |
+| `T-SQSH-01` | change | db | 从当前 schema 生成并校验新 `0001_baseline.sql` | 完成 |
+| `T-SQSH-02` | change | db | 删除 `0002`–`0016`，只保留单基线 | 完成 |
+| `T-SQSH-03` | change | test | 迁移列表/表数量测试改为单迁移 | 完成 |
+| `T-SQSH-04` | docs | design | README、platform/skill 规格中的迁移计数与迁移引用同步 | 完成 |
+| `T-SQSH-05` | release | global | 版本 0.6.7、tag、push | 完成 |
+| `T-SQSH-06` | ops | db | 备份 + 重建 `agentflow` / `agentflow_local` + seed | 完成 |
+| `T-SQSH-07` | ops | global | `af deploy 0.6.7`、重启 3101、健康校验 | 完成 |
+| `T-SQSH-08` | docs | works | result / review 与 roadmap 收口 | 完成 |
 
 ## 6 装载清单
 
