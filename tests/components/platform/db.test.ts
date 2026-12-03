@@ -120,24 +120,7 @@ describe("platform 迁移执行", () => {
     const migrator = createMigrator({ db, directory: MIGRATIONS });
     const result = await migrator.up();
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual([
-      "0001_baseline.sql",
-      "0002_workflow_run.sql",
-      "0003_task_space.sql",
-      "0004_archive_state_backfill.sql",
-      "0005_workflow_run_width.sql",
-      "0006_skill_slug.sql",
-      "0007_drop_instance_blocked.sql",
-      "0008_skill_category_flow.sql",
-      "0009_run_node_enter_reason.sql",
-      "0010_run_node_session_id.sql",
-      "0011_task_signal_continuation.sql",
-      "0012_run_timeout_resume.sql",
-      "0013_run_asset_snapshot.sql",
-      "0014_run_input.sql",
-      "0015_expert_duty_markdown.sql",
-      "0016_drop_expert_tools_refs.sql",
-    ]);
+    expect(result.skipped).toEqual(["0001_baseline.sql"]);
     const after = await db.query("select version, checksum from schema_migrations order by version");
     expect(after).toEqual(before);
   });

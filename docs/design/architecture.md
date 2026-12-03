@@ -199,7 +199,7 @@ config
 
 ## 10 实施状态
 
-- 当前 13 个已实现组件、23 张表、14 个只向前迁移；REST 65 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
+- 当前 13 个已实现组件、21 张表、1 个只向前迁移；REST 65 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
 - B1 资产注册中心与 B3 工作流定义已实现并通过验证；节点目录（`API-41` + `client_id`/`client_token` + `NodeDirectory`/`ExecutorAuthenticator` + 派生 `health`/`lastHeartbeatAt`）、执行面调度层（`P-01`–`P-03` + `S-01`–`S-08`）与 B4 运行编排（`API-42`–`API-53`、`P-04`/`P-05`、DSL 7 类节点）与 client 观测面代理（文件 + session）已实现；B2 Key/工作区、看板与 ACP 执行模型未实现。
 - Skill 包形态 v2 已落地：草稿/保存/下载与 `GET /skills/{id}/document`；不再提供 `POST /skills`、`PUT /skills/{id}`。
 - `ReferenceGuard` 按端口方案实现：端口在 `kernel`，定义侧由 `catalog` 实现、未终态 run 由 `CMP-run` 实现，组合根合成后注入领域删除服务。

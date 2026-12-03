@@ -13,7 +13,7 @@ AgentFlow 研发智能体工作流编排服务的编排侧工程：目标是把�
 控制面 **B1 资产注册中心**（Harness、工具、Skill、专家）与 **B3 工作流定义**已实现并通过验证：
 
 - Bun 1.4.4 + PostgreSQL 18.4；模块化单体，10 个组件。
-- 16 张表（含 `skill_category` 字典表）；1 个只向前基线迁移（`0001_baseline.sql`）。
+- 21 张表（含 `skill_category` 字典表）；1 个只向前基线迁移（`0001_baseline.sql`，2026-12-03 折叠 0001–0016）。
 - 47 个业务端点（B1 37 + B3 10）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
 - Skill 包形态：内容是一个 zip（根 `SKILL.md`，可选 `scripts/`、`references/`），数据库只存 brief 与包指针；创建/更新走草稿保存，15 个 Skill 端点，`GET /skills/{id}/document` 输出全文。见 [`result.md`](docs/history/works/2026-10-28-skill-package/result.md)。
 - 开发者 API 文档：`/docs`（Swagger UI）与 `/openapi.yaml`，Swagger UI 资源已 vendor 到仓库，可离线使用。

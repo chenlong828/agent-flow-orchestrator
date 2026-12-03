@@ -46,28 +46,11 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("16 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("1 个基线迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
-    expect(migrations.map((row) => row.version)).toEqual([
-      "0001_baseline.sql",
-      "0002_workflow_run.sql",
-      "0003_task_space.sql",
-      "0004_archive_state_backfill.sql",
-      "0005_workflow_run_width.sql",
-      "0006_skill_slug.sql",
-      "0007_drop_instance_blocked.sql",
-      "0008_skill_category_flow.sql",
-      "0009_run_node_enter_reason.sql",
-      "0010_run_node_session_id.sql",
-      "0011_task_signal_continuation.sql",
-      "0012_run_timeout_resume.sql",
-      "0013_run_asset_snapshot.sql",
-      "0014_run_input.sql",
-      "0015_expert_duty_markdown.sql",
-      "0016_drop_expert_tools_refs.sql",
-    ]);
+    expect(migrations.map((row) => row.version)).toEqual(["0001_baseline.sql"]);
 
     const categories = await db.query<{ code: string; position: number }>(
       "select code, position from skill_category order by position",
