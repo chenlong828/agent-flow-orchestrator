@@ -58,7 +58,19 @@ curl http://127.0.0.1:3100/healthz
 
 ## 常驻启动（自动拉起）
 
-本机联调可用托管脚本：服务被 `kill` 后由监督进程自动拉起，日志与 pid 在 `.local/`：
+dev 环境（orchaster + client + UI）用统一入口：
+
+```bash
+./scripts/dev-env.sh start
+./scripts/dev-env.sh status
+./scripts/dev-env.sh health
+./scripts/dev-env.sh logs ui --follow
+./scripts/dev-env.sh stop
+```
+
+`start` 会先确保共享 PG（调用 local 的 `af start pg`），再按 orchaster `3101` → UI `3001` → client `17891` 启动；UI 由脚本内置 supervisor 托管。`stop` 默认不停共享 PG。
+
+只托管 orchaster 时仍可用：
 
 ```bash
 ./scripts/start-dev.sh start
@@ -68,10 +80,10 @@ curl http://127.0.0.1:3100/healthz
 ./scripts/start-dev.sh stop
 ```
 
-默认健康检查 `http://127.0.0.1:3100`。如果 3100 已有不受本脚本托管的服务，`start` 会拒绝启动，先停掉旧进程；换端口测试时：
+默认健康检查 `http://127.0.0.1:3101`。换端口测试时用 `START_DEV_URL` 或显式 `--url`：
 
 ```bash
-PORT=3101 ./scripts/start-dev.sh start --url http://127.0.0.1:3101
+PORT=3102 START_DEV_URL=http://127.0.0.1:3102 ./scripts/start-dev.sh start
 ```
 
 运行文件：`.local/run/orchestrator.pid`、`.local/logs/orchestrator.out`、`.local/logs/supervise.out`。
