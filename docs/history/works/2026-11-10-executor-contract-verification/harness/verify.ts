@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
-const CLIENT_ROOT = process.env.AFC_ROOT ?? "~/harness/agent-flow-client";
+const CLIENT_ROOT = process.env.AFC_ROOT ?? new URL("../../../../../../agent-flow-client", import.meta.url).pathname;
 const FAKE_ACP = join(CLIENT_ROOT, "tests/fixtures/fake-acp.mjs");
 const TOKEN = "verify-token";
 const POLL_HOLD_MS = 150;
