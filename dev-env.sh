@@ -2,19 +2,19 @@
 # dev 环境统一入口：共享 PG → orchaster(3101) → UI(3001) → client(17891)。
 #
 # 用法（在系统 Terminal 执行）：
-#   ./scripts/dev-env.sh start
-#   ./scripts/dev-env.sh stop
-#   ./scripts/dev-env.sh restart
-#   ./scripts/dev-env.sh status
-#   ./scripts/dev-env.sh health
-#   ./scripts/dev-env.sh logs [orchaster|client|ui] [--follow] [--lines n]
+#   ./dev-env.sh start
+#   ./dev-env.sh stop
+#   ./dev-env.sh restart
+#   ./dev-env.sh status
+#   ./dev-env.sh health
+#   ./dev-env.sh logs [orchaster|client|ui] [--follow] [--lines n]
 #
 # PG 是 dev 与 local 共用的实例（127.0.0.1:54330），stop 默认不停 PG。
 # UI 由本脚本内的小型 supervisor 托管，异常退出会自动拉起。
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-ORCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ORCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HARNESS_ROOT="$(cd "${ORCH_ROOT}/.." && pwd)"
 CLIENT_ROOT="${HARNESS_ROOT}/agent-flow-client"
 UI_ROOT="${HARNESS_ROOT}/agent-flow-ui"
@@ -40,9 +40,19 @@ fi
 log() { printf '%s\n' "$*"; }
 fail() { echo "dev-env: $*" >&2; exit 1; }
 
+# DSH 会话的 DSH_* 会被 client 拉起的 DSH 子进程继承（client 以 {...process.env} 起 DSH），
+# 起停前统一清掉；守卫仍按进入时的 DSH_SESSION_ID 判断。
+clear_dsh_env() {
+  for name in DSH_SESSION_ID DSH_HOME DSH_PROFILE DSH_PROFILE_DIR DSH_WEB_URL DSH_INSTALL_DIR DSH_NODE_EXECUTABLE DSH_SHELL; do
+    unset "${name}" 2>/dev/null || true
+  done
+}
+
 assert_terminal() {
-  if [ -n "${DSH_SESSION_ID:-}" ]; then
-    fail "请在系统 Terminal 执行 start/stop/restart；DSH 会话会继承文件沙箱。status/health/logs 不受限。"
+  local dsh_session="${DSH_SESSION_ID:-}"
+  clear_dsh_env
+  if [ -n "${dsh_session}" ]; then
+    fail "请在系统 Terminal 执行 start/stop/restart；DSH 会话会继承文件沙箱与 DSH_* 变量。status/health/logs 不受限。"
   fi
 }
 
@@ -120,6 +130,11 @@ ui_child_pid() {
 }
 
 ui_supervise() {
+  # 在自己的会话里运行，避免随调用方进程组一起被回收；exec 保留 pid，pid 文件继续有效。
+  if [ "${AF_UI_SUPERVISE_DETACHED:-}" != "1" ] && command -v perl >/dev/null 2>&1; then
+    export AF_UI_SUPERVISE_DETACHED=1
+    exec perl -e 'use POSIX (); eval { POSIX::setsid(); }; exec @ARGV or exit 127;' "$0" "__ui-supervise"
+  fi
   mkdir -p "${STATE_DIR}"
   rm -f "${UI_STOP}"
   local child=""
@@ -255,12 +270,12 @@ help() {
 dev 环境统一入口
 
 用法：
-  ./scripts/dev-env.sh start       # PG → orchaster(3101) → UI(3001) → client(17891)
-  ./scripts/dev-env.sh stop        # 停 UI/orchaster/client，默认不停共享 PG
-  ./scripts/dev-env.sh restart
-  ./scripts/dev-env.sh status
-  ./scripts/dev-env.sh health
-  ./scripts/dev-env.sh logs [orchaster|client|ui] [--follow] [--lines n]
+  ./dev-env.sh start       # PG → orchaster(3101) → UI(3001) → client(17891)
+  ./dev-env.sh stop        # 停 UI/orchaster/client，默认不停共享 PG
+  ./dev-env.sh restart
+  ./dev-env.sh status
+  ./dev-env.sh health
+  ./dev-env.sh logs [orchaster|client|ui] [--follow] [--lines n]
 
 start/stop/restart 必须在系统 Terminal 执行；status/health/logs 只读。
 共享 PG 由 local 的 af 管理；dev 单独运行时本脚本会调用 `af start pg`。

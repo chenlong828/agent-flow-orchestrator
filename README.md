@@ -58,14 +58,14 @@ curl http://127.0.0.1:3100/healthz
 
 ## 常驻启动（自动拉起）
 
-dev 环境（orchaster + client + UI）用统一入口：
+dev 环境（orchaster + client + UI）用仓库根目录的统一入口：
 
 ```bash
-./scripts/dev-env.sh start
-./scripts/dev-env.sh status
-./scripts/dev-env.sh health
-./scripts/dev-env.sh logs ui --follow
-./scripts/dev-env.sh stop
+./dev-env.sh start
+./dev-env.sh status
+./dev-env.sh health
+./dev-env.sh logs ui --follow
+./dev-env.sh stop
 ```
 
 `start` 会先确保共享 PG（调用 local 的 `af start pg`），再按 orchaster `3101` → UI `3001` → client `17891` 启动；UI 由脚本内置 supervisor 托管。`stop` 默认不停共享 PG。
