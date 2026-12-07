@@ -36,13 +36,13 @@ afterAll(async () => {
 });
 
 describe("演示种子", () => {
-  test("首轮写入 16 个 Skill / 17 个专家 / 5 条流程与 65 条技能装配边，不预置 Harness 与工具", async () => {
+  test("首轮写入 19 个 Skill / 22 个专家 / 7 条流程与 86 条技能装配边，不预置 Harness 与工具", async () => {
     const result = await seedAll(db, store);
     expect(result).toEqual({
-      skills: 16,
-      experts: 17,
-      workflows: 5,
-      expertSkills: 65,
+      skills: 19,
+      experts: 22,
+      workflows: 7,
+      expertSkills: 86,
     });
     const counts = await db.one<{
       harnesses: number;
@@ -63,13 +63,13 @@ describe("演示种子", () => {
     expect(counts).toEqual({
       harnesses: 0,
       tools: 0,
-      skills: 16,
-      experts: 17,
-      workflows: 5,
+      skills: 19,
+      experts: 22,
+      workflows: 7,
       missingPackages: 0,
     });
 
-    expect(await store.list("packages/")).toHaveLength(16);
+    expect(await store.list("packages/")).toHaveLength(19);
     const arch = await db.one<{ package_key: string }>(
       "select package_key from skill where slug = 'arch-design-spec'",
     );
@@ -104,8 +104,8 @@ describe("演示种子", () => {
         (select count(*)::int from workflow) as workflows,
         (select count(*)::int from expert_skill) as "skillEdges"`,
     );
-    expect(counts).toEqual({ skills: 16, experts: 17, workflows: 5, skillEdges: 65 });
-    expect(await store.list("packages/")).toHaveLength(16);
+    expect(counts).toEqual({ skills: 19, experts: 22, workflows: 7, skillEdges: 86 });
+    expect(await store.list("packages/")).toHaveLength(19);
 
     const requirements = await db.one<{ version: string; tags: number }>(
       `select s.version,
@@ -151,9 +151,9 @@ describe("演示种子", () => {
     expect(categories).toEqual([
       { category_code: "coding", count: 1 },
       { category_code: "docs", count: 1 },
-      { category_code: "process", count: 9 },
-      { category_code: "review", count: 3 },
-      { category_code: "testing", count: 2 },
+      { category_code: "process", count: 10 },
+      { category_code: "review", count: 4 },
+      { category_code: "testing", count: 3 },
     ]);
 
     const danglingSkill = await db.query(
@@ -275,5 +275,75 @@ describe("演示种子", () => {
        where w.name = '设计流程'`,
     );
     expect(designRefs).toHaveLength(3);
+
+    const requirement = await db.one<{
+      graph: {
+        nodes: { id: string; type: string; expertId: string | null }[];
+        edges: { from: string; to: string; kind: string }[];
+      };
+    }>(
+      `select d.graph from workflow_definition d
+       join workflow w on w.id = d.workflow_id
+       where w.name = '需求分析流程'`,
+    );
+    expect(requirement).not.toBeNull();
+    expect(requirement!.graph.nodes.map((node) => node.type)).toEqual([
+      "start",
+      "agent",
+      "confirm",
+      "agent",
+      "confirm",
+      "agent",
+      "confirm",
+      "end",
+    ]);
+    expect(requirement!.graph.nodes).toHaveLength(8);
+    expect(requirement!.graph.nodes.filter((node) => node.expertId === null).map((node) => node.id)).toEqual([
+      "n3",
+      "n5",
+      "n7",
+    ]);
+    expect(
+      requirement!.graph.edges.filter((edge) => edge.kind === "rollback").map((edge) => `${edge.from}->${edge.to}`),
+    ).toEqual(["n3->n2", "n5->n4", "n7->n6"]);
+
+    const requirementRefs = await db.query(
+      `select 1 from workflow_expert_ref r
+       join workflow w on w.id = r.workflow_id
+       where w.name = '需求分析流程'`,
+    );
+    expect(requirementRefs).toHaveLength(5);
+
+    const singleTask = await db.one<{
+      graph: {
+        nodes: { id: string; type: string; expertId: string | null }[];
+        edges: { from: string; to: string; kind: string }[];
+      };
+    }>(
+      `select d.graph from workflow_definition d
+       join workflow w on w.id = d.workflow_id
+       where w.name = '单一任务开发流程'`,
+    );
+    expect(singleTask).not.toBeNull();
+    expect(singleTask!.graph.nodes.map((node) => node.type)).toEqual([
+      "start",
+      "agent",
+      "review",
+      "agent",
+      "review",
+      "end",
+    ]);
+    expect(singleTask!.graph.nodes).toHaveLength(6);
+    expect(singleTask!.graph.nodes.filter((node) => node.type === "confirm")).toHaveLength(0);
+    expect(
+      singleTask!.graph.edges.filter((edge) => edge.kind === "rollback").map((edge) => `${edge.from}->${edge.to}`),
+    ).toEqual(["n3->n2", "n5->n2"]);
+
+    const singleTaskRefs = await db.query(
+      `select 1 from workflow_expert_ref r
+       join workflow w on w.id = r.workflow_id
+       where w.name = '单一任务开发流程'`,
+    );
+    expect(singleTaskRefs).toHaveLength(6);
   });
 });
