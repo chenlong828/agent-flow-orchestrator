@@ -51,7 +51,7 @@ async function composeDispatchPrompt(
   core: RunCore,
   run: RunRow,
   node: WorkflowNode,
-  expert: PromptExpert,
+  expert: PromptExpert & { skillIds: readonly string[] },
   extras: { entry?: PromptEntry; confirmation?: PromptConfirmation },
 ): Promise<string> {
   const { deps, store } = core;
@@ -61,6 +61,7 @@ async function composeDispatchPrompt(
     node,
     expert,
     taskSpacePath: run.task_space_path,
+    hasSkills: expert.skillIds.length > 0,
     ...(initialInputs.length === 0
       ? {}
       : {

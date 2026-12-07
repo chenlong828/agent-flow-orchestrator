@@ -35,6 +35,8 @@ export type PromptInput = {
   node: WorkflowNode;
   expert: PromptExpert;
   taskSpacePath: string;
+  /** 节点专家是否绑定技能；空技能集不输出「跟随 Skill」引导。 */
+  hasSkills: boolean;
   entry?: PromptEntry;
   intentMarkdown?: string;
   inputs?: PromptInitialInput[];
@@ -43,7 +45,7 @@ export type PromptInput = {
 
 const ENTRY_REASON_LIMIT = 300;
 
-/** 专家块：只写身份、性格与职责边界；具体做法由技能承载，空字段整行省略。 */
+/** 专家块：只写身份、性格与职责边界；具体做法由技能（若有）与职责承载，空字段整行省略。 */
 function expertBlock(expert: PromptExpert): string[] {
   const lines = ["[专家]", `名称：${expert.name}`];
   const role = expert.role.trim();
@@ -102,7 +104,7 @@ function truncate(text: string): string {
 
 /**
  * 节点 prompt：一段固定的任务头 + 绑定专家的身份描述。
- * 不写工作流名、节点名、目录规范或输出格式——那些要么在 DSH 的运行上下文里，要么由技能承载。
+ * 不写工作流名、节点名、目录规范或输出格式——那些要么在 DSH 的运行上下文里，要么由技能（若有）或专家职责承载。
  * 续跑已有 session 的重新进入（驳回回退 / 人工确认续跑）不再重复专家块：专家上下文已在 session 内。
  */
 export function composeNodePrompt(input: PromptInput): string {
@@ -122,7 +124,8 @@ export function composeNodePrompt(input: PromptInput): string {
       "读取 <task-space>/intent.md 作为本系列任务运行的目标与约束，方便后续其他任务了解情况。",
     );
   }
-  lines.push("[输出要求] 无特别要求，跟随Skill执行。");
+  // 空技能集不要把模型推向 skill 工具：DSH 注入的空目录已明确要求不要推断技能。
+  lines.push(input.hasSkills ? "[输出要求] 无特别要求，跟随Skill执行。" : "[输出要求] 无特别要求。");
   if (input.inputs !== undefined && input.inputs.length > 0) {
     lines.push(...initialInputsBlock(input.inputs, input.node.type === "start"));
   }

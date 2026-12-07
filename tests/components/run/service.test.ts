@@ -156,12 +156,14 @@ async function makeHarness(
   graphOf: (expertId: string) => WorkflowGraph,
   workspacePath = "/work/run",
   schedulerOptions: FakeSchedulerOptions = {},
+  expertSkillIds: string[] = [],
 ) {
   const expertName = `流程专家-${Math.random().toString(16).slice(2, 8)}`;
   const expert = await ctx.expertService.create({
     name: expertName,
     color: "#336699",
     role: "执行",
+    ...(expertSkillIds.length === 0 ? {} : { skillIds: expertSkillIds }),
   });
   const harnessName = `节点-${Math.random().toString(16).slice(2, 8)}`;
   const harness = await ctx.harnessService.create({
@@ -376,6 +378,40 @@ describe("CMP-run 启动与推进", () => {
       actor: null,
       }),
     ).rejects.toMatchObject({ code: "run_conflict" });
+  });
+});
+
+describe("CMP-run prompt 的技能引导", () => {
+  async function startLinear(h: Awaited<ReturnType<typeof makeHarness>>, workspacePath: string) {
+    return h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath,
+      intentMarkdown: "x",
+      actor: null,
+    });
+  }
+
+  test("节点专家无技能时 prompt 不要求跟随 Skill", async () => {
+    const h = await makeHarness(graphLinear);
+    await startLinear(h, "/work/prompt-no-skill");
+    const prompt = h.scheduler.enqueued[0]!.tasks[0]!.prompt;
+    expect(prompt).toContain("[输出要求] 无特别要求。");
+    expect(prompt).not.toContain("跟随Skill");
+    expect(prompt).not.toContain("Skill");
+  });
+
+  test("节点专家绑定技能时 prompt 保留跟随 Skill 的引导", async () => {
+    const skill = await ctx.skillService.create({
+      name: "prompt 技能引导",
+      categoryCode: "coding",
+      description: "用于验证节点 prompt 的技能引导",
+    });
+    const h = await makeHarness(graphLinear, "/work/prompt-with-skill", {}, [skill.id]);
+    await startLinear(h, "/work/prompt-with-skill");
+    expect(h.scheduler.enqueued[0]!.tasks[0]!.prompt).toContain(
+      "[输出要求] 无特别要求，跟随Skill执行。",
+    );
   });
 });
 

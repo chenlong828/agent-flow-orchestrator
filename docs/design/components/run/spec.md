@@ -3,7 +3,7 @@ layer: design
 module: run
 status: active
 component: CMP-run
-updated: 2026-11-27
+updated: 2026-12-07
 ---
 
 # `CMP-run` 组件规格
@@ -362,7 +362,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 [agent-flow工作流任务]
 本次任务执行相关记录的 task-space：<taskSpacePath>
 读取 <task-space>/intent.md 作为本系列任务运行的目标与约束，方便后续其他任务了解情况。
-[输出要求] 无特别要求，跟随Skill执行。
+[输出要求] 无特别要求，跟随Skill执行。   （仅节点专家有绑定技能时）
 [初始资料] 本次启动带 <N> 个图片文件，位于 <task-space>/inputs/：
 - <name>（<mediaType>，<sizeBytes> 字节）
 需要查看时用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。
@@ -382,11 +382,12 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 
 - start 节点把中间那句换成「把下面的诉求原文写入 `<taskSpacePath>/intent.md`，再开始执行」，并追加 `[启动诉求原文]`（受 `maxPromptBytes` 约束）。
 - `[初始资料]` 只在 run 有绑定图片时出现；所有节点都带同一份清单，首节点额外要求写入 `intent.md`。
-- 不写工作流名、节点名、工作目录与目录规范：工作目录由 DSH 的运行上下文提供，产物归属与判定标准由技能承载。
+- 节点专家没有绑定技能（`skillIds` 为空）时，`[输出要求]` 降为 `无特别要求。`，不输出「跟随Skill执行」：DSH 对空技能目录已明确要求「不要从空目录推断技能」，prompt 不能再把模型推向 skill 工具。
+- 不写工作流名、节点名、工作目录与目录规范：工作目录由 DSH 的运行上下文提供，产物归属与判定标准由技能（若有）与专家职责承载。
 - `[确认通道]` 按节点类型输出，两段文案互斥：
   - `agent`：`仅严重场景调用 mcp__agentflow__confirm：契约变更、规则突破、不可逆/外部副作用、P0/P1、用户意图冲突、关键信息缺失；普通决策按 auto-confirm §2 默认确认，不打断人。`
   - `review`：`评审节点仅在「必须澄清已 accepted 需求/契约口径，且该口径直接决定 verdict」时调用 mcp__agentflow__confirm；不得把评审判断本身交给人，不得用 confirm 代替 review_verdict；一次一个问题；回答后仍须自行提交 verdict。`
-- 专家块空字段整行省略；`职责范围` 单独起行后原样输出 Markdown，不再拆成「职责 / 验证顺序 / 注意事项」三行。技能清单与使用顺序不进 prompt（清单由 DSH 技能目录注入，顺序只作人工查看）。
+- 专家块空字段整行省略；`职责范围` 单独起行后原样输出 Markdown，不再拆成「职责 / 验证顺序 / 注意事项」三行。技能清单与使用顺序不进 prompt（清单由 DSH 技能目录注入，顺序只作人工查看）；prompt 只用节点专家的 `skillIds` 是否为空决定要不要输出「跟随Skill执行」，不列技能名。
 - `[本次进入]` 块只在回退重跑时出现：`run_node.enter_reason` 只存指针 `{kind, from, fromVisit}`，理由正文按指针回查被驳回行的 `verdict`，不复制第二份；head 写明「本节点第 <visit> 次进入」；confirm 驳回渲染成「人工在「<节点>」节点驳回」+「驳回意见」。
 - **专家块只在首次进入输出**。回退重跑（`entry` 存在）与人工确认续跑（`confirmation` 存在）复用该节点上一轮 session，专家上下文已在 session 内；prompt 只保留任务头与本次增量块，不再拼专家块。Skill 集仍按节点专家的 `skillIds` 随任务下发。
 - 回退重跑取同节点 `visit-1` 行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空属于不变量破坏 → 当前节点 `failed(session_missing)`、run 失败，不新建 session 降级。

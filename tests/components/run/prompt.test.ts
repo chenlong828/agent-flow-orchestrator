@@ -13,11 +13,11 @@ function node(type: WorkflowNode["type"]): WorkflowNode {
   return { id: "n1", type, name: "节点", stageId: "s1", expertId: "e1" };
 }
 
-function promptFor(type: WorkflowNode["type"]): string {
-  return composeNodePrompt({ node: node(type), expert, taskSpacePath: "/work/task-space" });
+function promptFor(type: WorkflowNode["type"], hasSkills = false): string {
+  return composeNodePrompt({ node: node(type), expert, taskSpacePath: "/work/task-space", hasSkills });
 }
 
-describe("节点 prompt 的确认通道", () => {
+describe("节点 prompt 组成", () => {
   test("agent 列出六类严重场景，并指向 auto-confirm 默认确认", () => {
     const prompt = promptFor("agent");
     expect(prompt).toContain(
@@ -51,6 +51,19 @@ describe("节点 prompt 的确认通道", () => {
     expect(prompt).toContain("名称：执行专家");
   });
 
+  test("空技能集不引导模型跟随 Skill", () => {
+    const prompt = promptFor("agent");
+    expect(prompt).toContain("[输出要求] 无特别要求。");
+    expect(prompt).not.toContain("跟随Skill");
+    expect(prompt).not.toContain("跟随 Skill");
+    expect(prompt).not.toContain("Skill");
+  });
+
+  test("有技能集时保留跟随 Skill 的输出要求", () => {
+    const prompt = promptFor("agent", true);
+    expect(prompt).toContain("[输出要求] 无特别要求，跟随Skill执行。");
+  });
+
   test("专家块输出 Markdown 职责范围，不再输出已并入的旧标签", () => {
     const prompt = promptFor("agent");
     expect(prompt).toContain("角色：实现");
@@ -66,6 +79,7 @@ describe("节点 prompt 的确认通道", () => {
       node: node("agent"),
       expert,
       taskSpacePath: "/work/task-space",
+      hasSkills: false,
       entry: { kind: "review_fail", fromName: "审核", visit: 2, reason: "再改" },
     });
     expect(prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
@@ -79,6 +93,7 @@ describe("节点 prompt 的确认通道", () => {
       node: node("review"),
       expert,
       taskSpacePath: "/work/task-space",
+      hasSkills: false,
       confirmation: { question: "口径按 A 还是 B？", decision: "pass", comment: "按 A" },
     });
     expect(prompt).toContain("[人工确认]");
