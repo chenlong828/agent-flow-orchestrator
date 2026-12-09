@@ -1,4 +1,10 @@
-import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
+import {
+  NotFoundError,
+  PayloadTooLargeError,
+  UnsupportedMediaTypeError,
+  ValidationError,
+} from "../../../core/kernel/index.ts";
+import { MAX_BUNDLE_BYTES } from "../../bundle/index.ts";
 import type {
   CopyWorkflow,
   CreateWorkflow,
@@ -30,6 +36,7 @@ export async function handleWorkflow(ctx: RouteContext): Promise<Response> {
   const { segments } = ctx;
   if (segments.length === 1) return workflowCollection(ctx);
   if (segments.length === 2 && segments[1] === "import") return importWorkflow(ctx);
+  if (segments.length === 2 && segments[1] === "import-bundle") return importWorkflowBundle(ctx);
   const id = assertUuid(segments[1], "id");
   if (segments.length === 2) return workflowById(ctx, id);
   if (segments.length === 3) return workflowSubresource(ctx, id, segments[2]);
@@ -112,6 +119,8 @@ async function workflowSubresource(
       return validateWorkflow(ctx, id);
     case "dsl":
       return exportWorkflowDsl(ctx, id);
+    case "bundle":
+      return exportWorkflowBundle(ctx, id);
     default:
       throw new NotFoundError("路径", ctx.path);
   }
@@ -166,6 +175,52 @@ async function exportWorkflowDsl(ctx: RouteContext, id: string): Promise<Respons
     headers: {
       "content-type": "application/yaml; charset=utf-8",
       "content-disposition": `attachment; filename="workflow-${id}.yaml"`,
+    },
+  });
+}
+
+async function importWorkflowBundle(ctx: RouteContext): Promise<Response> {
+  if (ctx.request.method !== "POST") throw new NotFoundError("路径", ctx.path);
+  const contentType = ctx.request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
+    throw new UnsupportedMediaTypeError();
+  }
+  const declared = Number(ctx.request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_BUNDLE_BYTES) {
+    throw new PayloadTooLargeError("bundle_bytes", MAX_BUNDLE_BYTES, declared);
+  }
+  const form = await ctx.request.formData();
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    throw new ValidationError("file", "缺少 file 字段");
+  }
+  if (file.size > MAX_BUNDLE_BYTES) {
+    throw new PayloadTooLargeError("bundle_bytes", MAX_BUNDLE_BYTES, file.size);
+  }
+  const data = new Uint8Array(await file.arrayBuffer());
+  const imported = await ctx.deps.bundleService.importBundle(
+    data,
+    actorFrom(ctx.request, ctx.deps.actor),
+  );
+  const workflow = await ctx.deps.catalog.getWorkflow(imported.workflowId);
+  return json(
+    { workflow, created: imported.created, warnings: imported.warnings },
+    201,
+    { Location: `/api/v1/workflows/${imported.workflowId}` },
+  );
+}
+
+async function exportWorkflowBundle(ctx: RouteContext, id: string): Promise<Response> {
+  if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
+  const bundle = await ctx.deps.bundleService.exportBundle(id);
+  return new Response(bundle.data as unknown as BodyInit, {
+    status: 200,
+    headers: {
+      "content-type": "application/zip",
+      "content-length": String(bundle.data.byteLength),
+      "content-disposition": `attachment; filename="${bundle.fileName}"`,
+      "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
     },
   });
 }

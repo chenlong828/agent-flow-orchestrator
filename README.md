@@ -12,10 +12,11 @@ AgentFlow 研发智能体工作流编排服务的编排侧工程：目标是把�
 
 控制面 **B1 资产注册中心**（Harness、工具、Skill、专家）与 **B3 工作流定义**已实现并通过验证：
 
-- Bun 1.4.4 + PostgreSQL 18.4；模块化单体，10 个组件。
+- Bun 1.4.4 + PostgreSQL 18.4；模块化单体，15 个组件。
 - 21 张表（含 `skill_category` 字典表）；1 个只向前基线迁移（`0001_baseline.sql`，2026-12-03 折叠 0001–0016）。
-- 47 个业务端点（B1 37 + B3 10）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
+- 66 个业务端点（B1 37 + B3 10 + 运行编排 17 + 工作流整体包 2）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
 - Skill 包形态：内容是一个 zip（根 `SKILL.md`，可选 `scripts/`、`references/`），数据库只存 brief 与包指针；创建/更新走草稿保存，15 个 Skill 端点，`GET /skills/{id}/document` 输出全文。见 [`result.md`](docs/history/works/2026-10-28-skill-package/result.md)。
+- 工作流整体导出/导入：`GET /workflows/{id}/bundle`、`POST /workflows/import-bundle`，按工作流打包图、专家与 Skill 原包；见 [`workflow-bundle/result.md`](docs/works/2026-12-08-workflow-bundle/result.md)。
 - 开发者 API 文档：`/docs`（Swagger UI）与 `/openapi.yaml`，Swagger UI 资源已 vendor 到仓库，可离线使用。
 - 演示种子：15 Skill / 13 专家 / 3 条流程（`TRUN-DEV-01`、`TRUN-DEV-02`、`WORKSPACE-01`），专家技能装配边 52 条；技能内容在 `scripts/seed-skills/`。不预置 Harness 与工具，Harness 由 client 首次 poll 自注册。
 - 实现结果与验证记录：[`result.md`](docs/history/works/2026-10-24-db-backend-infra/result.md)。

@@ -161,7 +161,10 @@ export class PayloadTooLargeError extends AppError {
       | "archive_bytes"
       | "run_input_file_bytes"
       | "run_input_bytes"
-      | "run_input_count",
+      | "run_input_count"
+      | "bundle_bytes"
+      | "bundle_experts"
+      | "bundle_skills",
     limitValue: number,
     actualValue: number,
   ) {

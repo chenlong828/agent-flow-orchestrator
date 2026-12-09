@@ -5,14 +5,14 @@ info:
   version: 0.6.7
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
-    工作流定义、运行编排、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
+    工作流定义、工作流整体包、运行编排、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
 
     本文件是 `CMP-http-gateway` 的运行时 OpenAPI 资产，由 `spec.md` 派生，供外部 HTTP 客户端与接口调试工具对照使用。
     本仓库只提供 HTTP API，不提供产品 UI、CLI 或库；Swagger UI 是开发者文档，不是产品 UI。
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（64 个），不含 `/healthz`；本文件共 65 个 operation、48 个 path。
+    - `x-api-count` 统计产品业务端点（66 个），不含 `/healthz`；本文件共 67 个 operation、50 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 64
+  x-api-count: 66
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -1499,6 +1499,55 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/workflows/import-bundle":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    post:
+      tags:
+      - Workflow
+      summary: API-60 导入工作流整体包
+      operationId: importWorkflowBundle
+      x-api-id: API-60
+      x-component-method: bundle.importBundle + catalog.getWorkflow
+      description: 上传工作流整体包 zip；按 Skill → 专家 → 工作流顺序新建，名称/系统标识冲突自动加后缀；导入失败不回滚，已创建资产保留。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 工作流整体包 zip，含 manifest.json 与 skills/<key>.zip。
+      responses:
+        '201':
+          description: 导入成功；返回新工作流、已创建资产与重命名警告。
+          headers:
+            Location:
+              description: 新工作流资源地址。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/WorkflowBundleImportResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '413':
+          "$ref": "#/components/responses/PayloadTooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
   "/api/v1/workflows/{id}":
     parameters:
     - "$ref": "#/components/parameters/Actor"
@@ -1737,6 +1786,44 @@ paths:
             application/yaml:
               schema:
                 type: string
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/workflows/{id}/bundle":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    - "$ref": "#/components/parameters/Id"
+    get:
+      tags:
+      - Workflow
+      summary: API-59 导出工作流整体包
+      operationId: exportWorkflowBundle
+      x-api-id: API-59
+      x-component-method: bundle.exportBundle
+      description: 导出工作流图、节点绑定的专家与专家装配的 Skill 原包为 zip；图非法或专家缺失返回 400，Skill 包缺失返回 500。
+      responses:
+        '200':
+          description: 工作流整体包。
+          headers:
+            Content-Disposition:
+              description: 附件文件名。
+              schema:
+                type: string
+            Content-Length:
+              description: zip 字节数。
+              schema:
+                type: integer
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -4138,6 +4225,79 @@ components:
             "$ref": "#/components/schemas/ValidationIssue"
           description: 缺失/停用专家等警告。
       description: 导入 DSL 响应。
+    WorkflowBundleCreatedSkill:
+      type: object
+      required:
+      - key
+      - id
+      - name
+      - slug
+      properties:
+        key:
+          type: string
+          description: 包内 Skill 键。
+        id:
+          type: string
+          format: uuid
+          description: 新建 Skill 的 ID。
+        name:
+          type: string
+          description: 最终展示名；冲突时可能带后缀。
+        slug:
+          type: string
+          description: 最终系统标识；冲突时可能带后缀。
+      description: 整体包导入后新建的 Skill。
+    WorkflowBundleCreatedExpert:
+      type: object
+      required:
+      - key
+      - id
+      - name
+      properties:
+        key:
+          type: string
+          description: 包内专家键。
+        id:
+          type: string
+          format: uuid
+          description: 新建专家的 ID。
+        name:
+          type: string
+          description: 最终专家名称；冲突时可能带后缀。
+      description: 整体包导入后新建的专家。
+    WorkflowBundleImportResult:
+      type: object
+      required:
+      - workflow
+      - created
+      - warnings
+      properties:
+        workflow:
+          "$ref": "#/components/schemas/WorkflowDetail"
+          description: 新建的工作流详情。
+        created:
+          type: object
+          required:
+          - skills
+          - experts
+          properties:
+            skills:
+              type: array
+              items:
+                "$ref": "#/components/schemas/WorkflowBundleCreatedSkill"
+              description: 新建的 Skill。
+            experts:
+              type: array
+              items:
+                "$ref": "#/components/schemas/WorkflowBundleCreatedExpert"
+              description: 新建的专家。
+          description: 本次新建的资产。
+        warnings:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ValidationIssue"
+          description: 重命名与停用专家等非阻断警告。
+      description: 工作流整体包导入响应。
     RunState:
       type: string
       enum:

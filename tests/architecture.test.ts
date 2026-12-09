@@ -5,11 +5,21 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 const SRC = join(import.meta.dir, "../src");
 const COMPONENTS = join(SRC, "components");
 const KERNEL = join(SRC, "core", "kernel");
-const DOMAIN_COMPONENTS = ["harness", "tool", "skill", "expert", "workflow", "instance", "scheduler"] as const;
+const DOMAIN_COMPONENTS = [
+  "harness",
+  "tool",
+  "skill",
+  "expert",
+  "workflow",
+  "instance",
+  "scheduler",
+  "bundle",
+] as const;
 const ALLOWED_DOMAIN_TARGETS = new Set(["core/kernel", "core/platform"]);
 /** 组合层组件的额外允许依赖：scheduler 编排实例（只读），其余仍只允许 kernel/platform。 */
 const EXTRA_ALLOWED_TARGETS: Record<string, ReadonlySet<string>> = {
   scheduler: new Set(["instance"]),
+  bundle: new Set(["workflow", "expert", "skill"]),
 };
 
 function walk(directory: string): string[] {

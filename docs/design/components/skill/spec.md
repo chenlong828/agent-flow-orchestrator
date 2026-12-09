@@ -3,7 +3,7 @@ layer: design
 module: skill
 status: current
 component: CMP-skill
-updated: 2026-11-12
+updated: 2026-12-08
 ---
 
 # `CMP-skill` 组件规格
@@ -49,6 +49,8 @@ Skill 有两种消费方式：
 - 删除 Skill 前调用 `ReferenceGuard`；有专家引用则抛 `ReferencedError`；通过后删 brief、当前包与草稿。
 - 读列表不读 zip；详情只读 zip 中央目录与 `SKILL.md`，不读附件内容；文档与下载只读 zip。
 - 停用 Skill 仍可读、可下载、可建草稿；启停不改变包与 `SKILL.md`。
+- `importPackage` 保留包内 `version`（不走 `nextVersion`），`enabled` 随输入写入；包内 slug 未变时原样保存字节，slug 被改写时按原 version/body/description/attachments 重建包。
+- `importPackage` 的名称/`slug` 冲突沿用 `NameConflictError`（`field` 区分 `name` / `slug`）；导入不修改已有 Skill。
 - 数据结构由单基线 `0001_baseline.sql` 落成；`skill.slug` 已在基线内，不再有增量迁移。
 
 ## 3 公共契约
@@ -75,6 +77,11 @@ type SkillDraftService = {
   ): Promise<{ id: string; revision: number }>;
   delete(id: string, revision: number): Promise<void>;
   gc(graceMs?: number): Promise<{ packages: number; drafts: number }>;
+};
+
+type SkillImportService = {
+  inspectPackage(data: Uint8Array): Promise<SkillPackageInfo>;
+  importPackage(input: ImportSkillPackage, actor?: string | null): Promise<ImportSkillResult>;
 };
 
 type SkillRead = {
@@ -189,6 +196,35 @@ type SkillCategory = {
   position: number;
 };
 
+type SkillPackageFileInfo = {
+  path: string;
+  size: number;
+};
+
+type SkillPackageInfo = {
+  slug: string;              // 包内 SKILL.md 的 name
+  description: string;
+  version: string;
+  files: SkillPackageFileInfo[];
+};
+
+type ImportSkillPackage = {
+  package: Uint8Array;       // 原 zip 字节
+  name: string;              // 展示名
+  slug?: string;             // 覆盖包内 slug；不同则按新 slug 重建包
+  categoryCode: string;
+  tags?: string[];
+  enabled?: boolean;
+};
+
+type ImportSkillResult = {
+  id: string;
+  revision: number;
+  name: string;
+  slug: string;
+  version: string;
+};
+
 type SkillQuery = {
   q?: string;
   category?: string;
@@ -220,8 +256,10 @@ type SkillQuery = {
 | `get` | 详情 | `id` | `SkillDetail` | `NotFoundError`、`PackageUnavailableError` | 读中央目录 + `SKILL.md`；不读附件 |
 | `getSummary` | 摘要，供 catalog 使用 | `id` | `SkillSummary` | `NotFoundError` | 读 brief |
 | `getDocument` | `SKILL.md` 原文 | `id` | `SkillDocument` | `NotFoundError`、`PackageUnavailableError` | 读 zip；不缓存、不落库 |
-| `getPackage` | 整包下载 | `id` | `SkillPackage` | `NotFoundError`、`PackageUnavailableError` | 返回存储流；不读入内存 |
+| `getPackage` | 整包下载 | `id` | `SkillPackage` | `NotFoundError`、`PackageUnavailableError` | 读取并校验当前包；返回字节 |
 | `listCategories` | 分类参考数据 | 无 | `SkillCategory[]` | 无 | 读 |
+| `inspectPackage` | 校验既有包并返回元数据 | `Uint8Array` | `SkillPackageInfo` | `ValidationError`、`PayloadTooLargeError`、`SkillMdTooLargeError` | 只读，不落库 |
+| `importPackage` | 按既有包新建 Skill | `ImportSkillPackage`、`actor?` | `ImportSkillResult` | `ValidationError`、`NameConflictError`、`PayloadTooLargeError`、`SkillMdTooLargeError` | 单事务插入 brief 与标签；先写包，失败清理新包 |
 
 `saveDraft` 的失败边界：
 
@@ -266,7 +304,8 @@ type SkillSlugReader = {
 
 ## 4 依赖与边界
 
-- 允许：`platform` 的 `Db` 与 `FileStore` 实现；`kernel` 的 `Clock`、`IdGenerator`、`ReferenceGuard`、`SkillSlugReader`、`FileData`/`FileStore` 端口与错误类型。
+- 允许：`platform` 的 `Db` 与 `FileStore` 实现；`kernel` 的 `Clock`、`IdGenerator`、`ReferenceGuard`、`SkillSlugReader`、`FileData`/`FileStore` 端口与错误类型；`fflate` 的 zip 编解码。
+- zip 容器由 `fflate` 处理；包路径、`SKILL.md`、frontmatter、文件数/大小与分类规则仍由本组件校验。
 - 禁止：导入 `expert` 组件的 store/service；直接读 `expert_skill` 表；直接使用 Bun 文件 API；在组件内拼 HTTP 响应；解析 multipart。
 - `skill_category` 只读；种子写入，Skill 服务不提供分类 CRUD。
 - 存储键由本组件按 `packages/<package_key>`、`drafts/<draft_id>/...` 生成；`FileStore` 只接受相对键，拒绝绝对路径与 `..`。
@@ -276,6 +315,7 @@ type SkillSlugReader = {
 ## 5 验证
 
 - 规则：名称唯一、分类存在、描述 1–400、版本进位、标签去重、`SKILL.md` 16 KiB、文件数/大小/路径限额。
+- 导入：`inspectPackage` 元数据与文件清单；`importPackage` 保留版本与启停、slug 覆盖时重建包、名称/分类冲突、原包字节可下载。
 - 构建：`SKILL.md` frontmatter 三键（`name` 取 `slug`）、正文归一化、最终一个换行；zip 根只有 `SKILL.md`，附件在 `scripts/`/`references/`，无目录条目/符号链接。
 - 草稿：新建空草稿、已有 Skill 复制完整包、附件上传/覆盖/改名/删除、`SKILL.md` 保留、TTL 过期、取消、多个草稿并存。
 - 保存：新建/更新、版本、`If-Match`/baseRevision、名称冲突、并发保存、成功后草稿 404、失败保留草稿、数据库失败清理新包。
@@ -292,6 +332,7 @@ type SkillSlugReader = {
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 15 KB。
 - 单独验证命令：`bun test tests/components/skill`。
 - 当前状态：`current`；契约 v1 已由 T-SKP-08～T-SKP-15 实现，历史验证记录见 [工序 result.md](../../../history/works/2026-10-28-skill-package/result.md)（归档件，仅作追溯）；更早实现见 [`result.md`](../../../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
+- 2026-12-08：zip 编解码改为 `fflate`；新增 `inspectPackage` / `importPackage` 供工作流整体包导入，验证见 [`2026-12-08-workflow-bundle/result.md`](../../../works/2026-12-08-workflow-bundle/result.md)。
 
 ## 7 B1 实现口径
 

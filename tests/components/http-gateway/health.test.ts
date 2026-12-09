@@ -15,7 +15,8 @@ function appWith(health: ReturnType<typeof createHealth>) {
     toolService: ctx.toolService,
     skillDraftService: ctx.skillDraftService,
     expertService: ctx.expertService,
-    workflowService: ctx.workflowService,
+      workflowService: ctx.workflowService,
+      bundleService: ctx.bundleService,
     health,
     actor: "tester",
   });
@@ -54,7 +55,8 @@ describe("健康检查与 503 映射", () => {
       toolService: ctx.toolService,
       skillDraftService: ctx.skillDraftService,
       expertService: ctx.expertService,
-      workflowService: ctx.workflowService,
+        workflowService: ctx.workflowService,
+      bundleService: ctx.bundleService,
       health: createHealth(downDb),
       actor: "tester",
     });
@@ -79,7 +81,8 @@ describe("健康检查与 503 映射", () => {
       toolService: ctx.toolService,
       skillDraftService: ctx.skillDraftService,
       expertService: ctx.expertService,
-      workflowService: ctx.workflowService,
+        workflowService: ctx.workflowService,
+      bundleService: ctx.bundleService,
       health: createHealth(downDb),
       actor: "tester",
     });

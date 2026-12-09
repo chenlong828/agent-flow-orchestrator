@@ -19,6 +19,7 @@ import { createSkillRead } from "../../src/components/skill/read.ts";
 import { createSkillDraftService } from "../../src/components/skill/draft-service.ts";
 import { createSkillPackageSource } from "../../src/components/skill/package-source.ts";
 import { createSkillSlugReader } from "../../src/components/skill/slug-reader.ts";
+import { createSkillImportService } from "../../src/components/skill/import.ts";
 import { createInstanceService } from "../../src/components/instance/index.ts";
 import { createScheduler } from "../../src/components/scheduler/index.ts";
 import { createRunReferenceReader, createRunService } from "../../src/components/run/index.ts";
@@ -29,6 +30,7 @@ import {
   createWorkflowService,
 } from "../../src/components/workflow/index.ts";
 import { createCatalog } from "../../src/components/catalog/index.ts";
+import { createWorkflowBundleService } from "../../src/components/bundle/index.ts";
 import { createHttpApp } from "../../src/components/http-gateway/index.ts";
 import { getTestDb } from "./test-db.ts";
 
@@ -47,6 +49,7 @@ export type TestContext = {
   expertService: ReturnType<typeof createExpertService>;
   workflowRead: ReturnType<typeof createWorkflowRead>;
   workflowService: ReturnType<typeof createWorkflowService>;
+  bundleService: ReturnType<typeof createWorkflowBundleService>;
   instanceService: ReturnType<typeof createInstanceService>;
   packages: ReturnType<typeof createSkillPackageSource>;
   scheduler: ReturnType<typeof createScheduler>;
@@ -187,6 +190,21 @@ export async function createTestContext(
     expertStatus: expertRead,
     guard,
   });
+  const bundleService = createWorkflowBundleService({
+    workflow: workflowService,
+    experts: expertRead,
+    expertService,
+    skills: catalogSkillRead,
+    skillImport: createSkillImportService({
+      db,
+      store: skillStore,
+      clock: systemClock,
+      ids: uuidv7Ids,
+      actor: "tester",
+    }),
+    clock: systemClock,
+    actor: "tester",
+  });
 
   const backend = createExecutorBackend({ scheduler, packages, authenticator, run: runService });
   const app = createHttpApp({
@@ -202,6 +220,7 @@ export async function createTestContext(
     skillDraftService,
     expertService,
     workflowService,
+    bundleService,
     runService,
     health: createHealth(db),
     actor: "tester",
@@ -222,6 +241,7 @@ export async function createTestContext(
     expertService,
     workflowRead,
     workflowService,
+    bundleService,
     instanceService,
     packages,
     scheduler,

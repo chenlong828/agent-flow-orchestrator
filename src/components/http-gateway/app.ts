@@ -35,6 +35,7 @@ export type HttpDeps = {
   skillDraftService: SkillDraftService;
   expertService: ExpertService;
   workflowService: WorkflowService;
+  bundleService: RouteDeps["bundleService"];
   runService?: RouteDeps["runService"];
   health: Health;
   actor: string;
@@ -71,6 +72,7 @@ function toRouteDeps(deps: HttpDeps): RouteDeps {
     skillDraftService: deps.skillDraftService,
     expertService: deps.expertService,
     workflowService: deps.workflowService,
+    bundleService: deps.bundleService,
     runService: deps.runService,
     actor: deps.actor,
   };
@@ -158,7 +160,7 @@ async function handleSkillCategories(
 
 function assertIdSegment(segments: string[]): void {
   if (segments[1] === undefined) return;
-  if (segments[0] === "workflows" && segments[1] === "import") return;
+  if (segments[0] === "workflows" && (segments[1] === "import" || segments[1] === "import-bundle")) return;
   assertUuid(segments[1], "id");
 }
 

@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-11-22
+updated: 2026-12-08
 ---
 
 # B1+B3 架构与契约边界
@@ -12,11 +12,11 @@ updated: 2026-11-22
 
 ## 1 结论
 
-1. 一个 Bun 进程、一个 PostgreSQL 数据库、14 个组件：共享契约、启动配置、运行时平台、四类资产、工作流定义、只读目录、HTTP 网关，以及执行面的运行编排、调度器、实例登记与 client 观测适配器（运行编排、调度器与实例均 `active`，见 §3）。
+1. 一个 Bun 进程、一个 PostgreSQL 数据库、15 个组件：共享契约、启动配置、运行时平台、四类资产、工作流定义、整体包编排、只读目录、HTTP 网关，以及执行面的运行编排、调度器、实例登记与 client 观测适配器（运行编排、调度器、实例与整体包编排均 `active`，见 §3）。
 2. 外部契约只有 **REST API `/api/v1`**；本仓库不提供 CLI、库或产品 UI。UI 是独立项目，若接入只按契约调用；双方互不进入对方项目改代码。Swagger UI 仅作为开发者文档，不是产品界面。
 3. 内部契约按同一原则逐层收窄：函数/类 → 组件 → 模块 → 进程/项目；每层只通过公开契约交互，不越过边界读写对方内部。
 4. 每个组件只有一个主目标；数据只有一个写入口；读模型通过公开读契约组合。
-5. 38 个 B1 业务端点 + 10 个 B3 工作流端点 + 17 个运行编排端点 = 65 个已实现产品业务端点。执行面另有 7 个已实现端点（`/api/v1/executor/*`），不计入产品端点；另有 `/healthz` 与开发者文档端点 `/docs`、`/docs/*`、`/openapi.yaml`，不计入业务端点。
+5. 37 个 B1 业务端点 + 10 个 B3 工作流端点 + 17 个运行编排端点 + 2 个工作流整体包端点 = 66 个已实现产品业务端点。执行面另有 7 个已实现端点（`/api/v1/executor/*`），不计入产品端点；另有 `/healthz` 与开发者文档端点 `/docs`、`/docs/*`、`/openapi.yaml`，不计入业务端点。
 
 ## 2 契约边界原则
 
@@ -56,6 +56,7 @@ updated: 2026-11-22
 | `CMP-skill` | 维护 Skill brief、包指针、草稿生命周期、`SKILL.md` 与整包读取；实现 `SkillPackageSource` 与 `SkillSlugReader` 端口 | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | `platform`、`kernel` |
 | `CMP-expert` | 维护专家聚合、职责范围、人设与有序 Skill 装配 | `expert`、`expert_persona`、`expert_skill` | `platform`、`kernel`（`SkillSlugReader` 端口） |
 | `CMP-workflow` | 维护工作流聚合、唯一当前定义、图校验与专家引用投影 | `workflow`、`workflow_definition`、`workflow_expert_ref` | `platform`、`kernel` |
+| `CMP-bundle` | 把工作流图、节点绑定专家与专家装配的 Skill 原包打成整体包，并按包重建资产 | 无 | `workflow`（读/写）、`expert`（读/写）、`skill`（读/写）、`kernel`、`fflate` |
 | `CMP-catalog` | 组合跨资产的列表/详情/文档/整包/引用只读投影，并实现 `ReferenceGuard` 的定义侧；Harness 节点状态按调度器 presence 派生 | 无 | 四类资产与工作流的公开读契约、`scheduler` 的 presence 读、`kernel` |
 | `CMP-scheduler` | 维护执行面任务列表（`queued`/`dispatched`/`done`）、派发裁决、重派与结果接受 | `task`、`task_attempt` | `instance`（读）、`kernel`（`SkillPackageSource` 端口）、`platform` |
 | `CMP-instance` | 维护执行实例：工作区路径、client 绑定与可用性状态 | `instance` | `platform`、`kernel` |
@@ -63,7 +64,7 @@ updated: 2026-11-22
 | `CMP-observability-client` | client 观测面的 HTTP 客户端适配器：URL/token/SSRF/超时/流式与 DTO 映射 | 无 | `kernel`（端口）、`platform`（内存地址目录）、`harness`（client token 读）、fetch |
 | `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由 | 无 | `catalog`、四类资产与工作流写服务、`run`、`scheduler`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
 
-- `CMP-scheduler`、`CMP-instance` 与 `CMP-run` 是执行面组件，状态 `active`（调度器/实例 2026-11-11、运行编排 2026-11-12 实现）；其余 11 个组件状态 `current`。
+- `CMP-scheduler`、`CMP-instance`、`CMP-run` 与 `CMP-bundle` 是 `active` 组件（前两者 2026-11-11、运行编排 2026-11-12、整体包 2026-12-08 实现）；其余 11 个组件状态 `current`。
 - 执行面端点 `EXE-01`–`EXE-07` 由 `CMP-http-gateway` 承载，运行编排端点 `API-42`–`API-58` 由 `CMP-run` 承载；契约权威分别是 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md) 与 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4.1.1。组件落点见 [`components/scheduler/spec.md`](components/scheduler/spec.md)、[`components/instance/spec.md`](components/instance/spec.md) 与 [`components/run/spec.md`](components/run/spec.md)。
 - 节点目录（Harness 绑定 `clientId`、`NodeDirectory` 端口、Harness 派生在线状态）见 [`components/harness/spec.md`](components/harness/spec.md) §3.3、[`components/catalog/spec.md`](components/catalog/spec.md) §4。
 
@@ -79,6 +80,7 @@ main / scripts
 http-gateway
   ├── catalog                   （读）
   ├── harness / tool / skill / expert / workflow（写）
+  ├── bundle                    （整体包导出/导入）
   ├── scheduler                 （执行面 poll / 结果接受）
   ├── platform                  （健康检查）
   └── kernel                    （错误类型、SkillPackageSource 端口）
@@ -100,6 +102,13 @@ run
 instance
   ├── platform                  （Db、Clock、ID 实现）
   └── kernel                    （错误类型）
+
+bundle
+  ├── workflow                  （exportDsl / validate / importDsl）
+  ├── expert                    （get / create）
+  ├── skill                     （getSummary / getPackage / listCategories / inspectPackage / importPackage）
+  ├── kernel                    （错误类型、ValidationIssue）
+  └── fflate                    （zip 读写）
 
 catalog
   ├── harness / tool / skill / expert / workflow（公开读）
@@ -124,7 +133,7 @@ config
   └── 无外部依赖（Bun TOML/文件 API）
 ```
 
-- 依赖方向只能向下：`http-gateway` → `catalog`/领域写服务/`run`/`scheduler`/`platform`（健康检查）/`kernel`；`run` → `workflow`/`expert`/`harness`（读）/`instance`/`scheduler`/`platform`/`kernel`；`scheduler` → `instance`（读契约）/`platform`/`kernel`；`instance` → `platform`/`kernel`；`catalog` → 领域读契约/`scheduler`（presence 读）/`kernel`；领域 → `platform`/`kernel`；`platform` → `kernel`；`main`/脚本 → `config`/`platform`；`config`/`kernel` → 无外部依赖。
+- 依赖方向只能向下：`http-gateway` → `catalog`/领域写服务/`bundle`/`run`/`scheduler`/`platform`（健康检查）/`kernel`；`bundle` → `workflow`/`expert`/`skill`（读/写）/`kernel`；`run` → `workflow`/`expert`/`harness`（读）/`instance`/`scheduler`/`platform`/`kernel`；`scheduler` → `instance`（读契约）/`platform`/`kernel`；`instance` → `platform`/`kernel`；`catalog` → 领域读契约/`scheduler`（presence 读）/`kernel`；领域 → `platform`/`kernel`；`platform` → `kernel`；`main`/脚本 → `config`/`platform`；`config`/`kernel` → 无外部依赖。
 - 禁止：领域组件互相导入写服务或 store；`http-gateway` 直接导入 store 或 `FileStore`；`catalog` 直接写表；循环依赖；同层横向写调用；`scheduler`/`instance` 互相写对方表；`instance` 导入 `scheduler`；`scheduler` 依赖 `workflow`/`run`；`run` 直接读写 `task` 表。
 - `scheduler` 只在读侧依赖 `instance`：取 `workspacePath`、判定可派发、实例失败时 `block`；`instance` 不知道任务与派发。
 - `run` 是编排层：只通过 `workflow`/`expert`/`harness` 的读契约取快照与装配，通过 `scheduler` 的公开方法入队/取消/对账；它不拥有 `task` 表，也不被 `scheduler` 感知（`scheduler → run` 是禁止边）。
@@ -149,6 +158,7 @@ config
 | `CMP-skill` | `skill_category`（种子只读）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | Skill 服务 |
 | `CMP-expert` | `expert`、`expert_persona`、`expert_skill` | 专家服务 |
 | `CMP-workflow` | `workflow`、`workflow_definition`、`workflow_expert_ref` | 工作流服务 |
+| `CMP-bundle` | 无 | 无，只做包格式与导入编排 |
 | `CMP-catalog` | 无 | 无，只读组合 |
 | `CMP-scheduler` | `task`、`task_attempt` | 调度器服务 |
 | `CMP-instance` | `instance` | 实例服务 |
@@ -164,7 +174,7 @@ config
 ## 6 外部 REST 契约
 
 - 基础路径：`/api/v1`；健康检查：`/healthz`（不在 `/api/v1` 下）。
-- 65 个已实现的产品业务端点：B1 38 个（Harness 8、工具 6、Skill 15、专家 9）+ B3 工作流 10 个 + 运行编排 17 个（`API-42`–`API-58`）。执行面另有 7 个已实现端点（`EXE-01`–`EXE-07`），不计入产品端点；语义权威为 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
+- 66 个已实现的产品业务端点：B1 37 个（Harness 8、工具 6、Skill 15、专家 8）+ B3 工作流 10 个 + 运行编排 17 个（`API-42`–`API-58`）+ 工作流整体包 2 个（`API-59`–`API-60`）。执行面另有 7 个已实现端点（`EXE-01`–`EXE-07`），不计入产品端点；语义权威为 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
 - 开发者文档：Swagger UI `/docs`、静态资源 `/docs/*`、OpenAPI `/openapi.yaml`；OpenAPI 资产由 `CMP-http-gateway` 直接提供，不在 `docs/` 维护设计副本；不计入业务端点，不写入 OpenAPI `paths`。
 - 契约明细：方法、路径、查询参数、请求/响应 DTO、错误码、并发头、删除引用列表，全部在 [`components/http-gateway/spec.md`](components/http-gateway/spec.md)。
 - 外部 UI 页面映射（参考）：Harness 页、工具页、Skill 页、专家页、工作流页；本仓库无 Key/工作区/实例/看板端点。
@@ -190,7 +200,7 @@ config
 
 ## 9 验证
 
-- **架构测试**：领域组件只依赖 `kernel`/`platform`，互调检查先把相对导入解析成绝对路径再判归属，并含“合成违规导入必须被抓到”的自测；`scheduler` 对 `instance` 的读依赖、`http-gateway` 对 `scheduler`/`run` 的依赖、`run` 对 `workflow`/`expert`/`harness`（读）/`instance`/`scheduler` 的依赖在实现工序加入白名单（当前代码未落，测试不需改）；无跨组件 store 导入；`Bun.sql` 只在 `platform/db`；Bun 文件 API 只出现在 `config`（读 TOML）、`http-gateway`（读文档静态资源）与 `platform`（存储适配器）；`FileStore` 只由 `skill` 与 `run` 依赖、由 `platform` 实现；无循环依赖；`http-gateway` 不碰 store、不碰 `FileStore`；`catalog` 无写操作；`kernel` 不导入运行时组件；`config` 只被入口/脚本/测试引用。
+- **架构测试**：领域组件只依赖 `kernel`/`platform`，互调检查先把相对导入解析成绝对路径再判归属，并含“合成违规导入必须被抓到”的自测；`scheduler` 对 `instance` 的读依赖、`http-gateway` 对 `scheduler`/`run`/`bundle` 的依赖、`run` 对 `workflow`/`expert`/`harness`（读）/`instance`/`scheduler` 的依赖、`bundle` 对 `workflow`/`expert`/`skill` 的依赖在实现工序加入白名单；无跨组件 store 导入；`Bun.sql` 只在 `platform/db`；Bun 文件 API 只出现在 `config`（读 TOML）、`http-gateway`（读文档静态资源）与 `platform`（存储适配器）；`FileStore` 只由 `skill` 与 `run` 依赖、由 `platform` 实现；无循环依赖；`http-gateway` 不碰 store、不碰 `FileStore`；`catalog` 无写操作；`kernel` 不导入运行时组件；`config` 只被入口/脚本/测试引用。
 - **字段白名单测试**：`http-gateway` 的请求字段白名单与 `openapi.yaml` 的请求体 schema 逐项对齐，避免网关 DTO 与契约漂移。
 - **组件测试**：每个组件能只加载自身源码 + 规格 + 测试运行验证命令。
 - **契约测试**：HTTP 端点按 `http-gateway/spec.md` 的 3 正 1 反验证；错误码、字段、分页、`If-Match`、引用列表、multipart、下载头；文档端点验证 HTML、静态资源与 OpenAPI 结构。
@@ -199,11 +209,12 @@ config
 
 ## 10 实施状态
 
-- 当前 13 个已实现组件、21 张表、1 个只向前迁移；REST 65 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
+- 当前 15 个已实现组件、21 张表、1 个只向前迁移；REST 66 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
 - B1 资产注册中心与 B3 工作流定义已实现并通过验证；节点目录（`API-41` + `client_id`/`client_token` + `NodeDirectory`/`ExecutorAuthenticator` + 派生 `health`/`lastHeartbeatAt`）、执行面调度层（`P-01`–`P-03` + `S-01`–`S-08`）与 B4 运行编排（`API-42`–`API-53`、`P-04`/`P-05`、DSL 7 类节点）与 client 观测面代理（文件 + session）已实现；B2 Key/工作区、看板与 ACP 执行模型未实现。
 - Skill 包形态 v2 已落地：草稿/保存/下载与 `GET /skills/{id}/document`；不再提供 `POST /skills`、`PUT /skills/{id}`。
 - `ReferenceGuard` 按端口方案实现：端口在 `kernel`，定义侧由 `catalog` 实现、未终态 run 由 `CMP-run` 实现，组合根合成后注入领域删除服务。
-- 组件状态：11 个 `current` + `CMP-scheduler`/`CMP-instance`/`CMP-run` 三个 `active`；历史实现见 [`result.md`](../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
+- 组件状态：11 个 `current` + `CMP-scheduler`/`CMP-instance`/`CMP-run`/`CMP-bundle` 四个 `active`；历史实现见 [`result.md`](../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
+- 2026-12-08：新增 `CMP-bundle`，实现工作流整体包导出/导入；Skill zip 编解码改为 `fflate` 并新增包导入契约；见 [`workflow-bundle/result.md`](../works/2026-12-08-workflow-bundle/result.md)。
 - 2026-10-29：`CMP-workflow` P1 冻结，10 个端点与三张表已实现；B4 运行不在本批。
 - 2026-11-11：节点类型收敛为 7 类（删 `fanin`），运行编排与执行面 v3 设计冻结；见 [`decisions/2026-11-11-workflow-run-orchestration.md`](../history/decisions/2026-11-11-workflow-run-orchestration.md)。
 - 2026-11-12：运行编排服务与 6 个产品端点、执行面 `P-04`/`P-05` 落地；`workflow_run` 表由 `0005` 收敛到 20 列（`final_message`/`error` 合入 `result`，去掉冗余的 `started_at`/`updated_by`）。

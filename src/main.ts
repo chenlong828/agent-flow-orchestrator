@@ -19,6 +19,7 @@ import {
 import { createToolRead, createToolService } from "./components/tool/index.ts";
 import {
   createSkillDraftService,
+  createSkillImportService,
   createSkillPackageSource,
   createSkillRead,
   createSkillSlugReader,
@@ -37,6 +38,7 @@ import {
   createWorkflowService,
 } from "./components/workflow/index.ts";
 import { createCatalog } from "./components/catalog/index.ts";
+import { createWorkflowBundleService } from "./components/bundle/index.ts";
 import { createApiDocs, createHttpApp } from "./components/http-gateway/index.ts";
 import type { ReferenceGuard } from "./core/kernel/index.ts";
 
@@ -176,6 +178,21 @@ const workflowService = createWorkflowService({
   expertStatus: expertRead,
   guard,
 });
+const bundleService = createWorkflowBundleService({
+  workflow: workflowService,
+  experts: expertRead,
+  expertService,
+  skills: skillRead,
+  skillImport: createSkillImportService({
+    db,
+    store: skillStore,
+    clock: systemClock,
+    ids: uuidv7Ids,
+    actor: config.actor,
+  }),
+  clock: systemClock,
+  actor: config.actor,
+});
 
 const health = createHealth(db);
 
@@ -205,6 +222,7 @@ const app = createHttpApp({
   skillDraftService,
   expertService,
   workflowService,
+  bundleService,
   health,
   actor: config.actor,
   docs,

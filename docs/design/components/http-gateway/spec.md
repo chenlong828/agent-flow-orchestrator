@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-11-22
+updated: 2026-12-08
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -39,6 +39,8 @@ updated: 2026-11-22
 - 例外 1：`GET /skills/{id}/document` 返回 `text/markdown; charset=utf-8`，带 `ETag: "<revision>"`；请求带相同 `If-None-Match` 时返回 304、无响应体。该端点不做 `enabled` 过滤。
 - 例外 2：`GET /skills/{id}/download` 返回 `application/zip`，带 `ETag`、`Content-Length`、`Content-Disposition: attachment`、`Cache-Control: no-cache` 与 `X-Content-Type-Options: nosniff`；`If-None-Match` 命中返回 304。
 - 例外 3：`POST /skill-drafts/{id}/files` 请求为 `multipart/form-data`，字段 `path`（文本）与 `file`（二进制）；一次只传一个文件。
+- 例外 4：`POST /workflows/import-bundle` 请求为 `multipart/form-data`，字段 `file`（zip）；上限 512 MiB，超出 413。
+- 例外 5：`GET /workflows/{id}/bundle` 返回 `application/zip`，带 `Content-Length`、`Content-Disposition: attachment`、`Cache-Control: no-cache` 与 `X-Content-Type-Options: nosniff`。
 - ID 为 UUIDv7 字符串；时间为 ISO-8601 UTC 字符串；金额不涉及。
 - 创建：Harness/工具/专家 `POST` 成功 201，返回资源详情，`Location: /api/v1/<resource>/<id>`；Skill 新建走 `POST /skill-drafts/{id}/save`，成功 201 返回 `SaveSkillResult`，`Location: /api/v1/skills/{id}`。
 - 更新：Harness/工具/专家 `PUT` 成功 200，返回资源详情；Skill 更新走 `POST /skill-drafts/{id}/save`，成功 200 返回 `SaveSkillResult`；已移除 `POST /skills` 与 `PUT /skills/{id}`，调用按 404 `not_found` 处理。
@@ -63,7 +65,7 @@ updated: 2026-11-22
 
 ### 3.2 并发与幂等
 
-- Harness/工具/专家/工作流的更新、删除，专家装配，工作流保存定义，以及 Skill 的启停、删除，必须带 `If-Match: "<revision>"`；`revision` 从 1 开始，每次写 +1。工作流复制、校验、导入不需要 `If-Match`。
+- Harness/工具/专家/工作流的更新、删除，专家装配，工作流保存定义，以及 Skill 的启停、删除，必须带 `If-Match: "<revision>"`；`revision` 从 1 开始，每次写 +1。工作流复制、校验、导入（含整体包导入）不需要 `If-Match`。
 - 已有 Skill 草稿保存必须带 `If-Match: "<baseRevision>"`；新建草稿保存不带 `If-Match`，带了返回 400。
 - 缺少 `If-Match`：428 `precondition_required`；格式非法 400 `validation_error`。
 - 版本不匹配：409 `revision_conflict`，`details.currentRevision` 返回当前值；草稿保存不消费草稿。
@@ -116,7 +118,7 @@ updated: 2026-11-22
 
 ## 4 端点总表
 
-64 个已实现的产品业务端点，`openapi.yaml` 的 `x-api-count` 为 64。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+66 个已实现的产品业务端点，`openapi.yaml` 的 `x-api-count` 为 66。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -169,6 +171,8 @@ updated: 2026-11-22
 | `API-38` | POST | `/workflows/{id}/validate` | `UC-B3-02` | 只校验图，不写入 | 200 `ValidationReport` |
 | `API-39` | GET | `/workflows/{id}/dsl` | `UC-B3-03` | 导出 JSON/YAML DSL | 200 文件 |
 | `API-40` | POST | `/workflows/import` | `UC-B3-03` | 从严导入 DSL；允许空专家绑定，新建工作流 | 201 `{workflow,idMap,warnings}` |
+| `API-59` | GET | `/workflows/{id}/bundle` | `UC-B3-03` | 导出整体包：工作流图 + 节点绑定专家 + Skill 原包 | 200 zip |
+| `API-60` | POST | `/workflows/import-bundle` | `UC-B3-03` | 导入整体包；按 Skill → 专家 → 工作流新建，冲突加后缀 | 201 `{workflow,created,warnings}` + Location |
 
 ### 4.1.1 运行编排端点
 
@@ -619,6 +623,10 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 
 **`WorkflowDsl`**：`{dslVersion:1,metadata:{name,type,description},stages,nodes,edges,layout?}`；导入只接受 JSON，导出支持 `?format=json|yaml`。导入允许空专家绑定，缺失专家清空并 warning；导出允许空绑定，拒绝缺失/禁止绑定。
 
+**整体包 `WorkflowBundleImportResult`**：`{workflow,created:{skills:[{key,id,name,slug}],experts:[{key,id,name}]},warnings}`；名称或 Skill `slug` 冲突时自动加后缀，`warnings` 以 `code=renamed` 报告最终名称。导入失败不回滚，已创建资产保留。
+
+**整体包 manifest**：`{bundleVersion:1,exportedAt,workflow:{name,type,description,graph},experts[],skills[]}`；图节点用 `expertKey`，Skill 用 `package:"skills/<key>.zip"`；不写 `expertId`、digest 或 Skill 版本/描述（以包内 `SKILL.md` 为准）。
+
 多字段图校验 400 使用 `error.details.issues:[{code,path,message}]`，并保留 `error.details.fieldErrors:[{field,reason}]` 兼容；路径统一数组下标。
 
 ### 5.7 端点 → 组件方法
@@ -683,12 +691,14 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-38` | `catalog.getWorkflow`（存在性）+ `workflow.validate` |
 | `API-39` | `workflow.exportDsl` |
 | `API-40` | `workflow.importDsl` + `catalog.getWorkflow` |
+| `API-59` | `bundle.exportBundle` |
+| `API-60` | `bundle.importBundle` + `catalog.getWorkflow` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
 | `EXE-03` | `SkillPackageSource.describe` + `SkillPackageSource.open` |
 
-- 写端点由 `http-gateway` 调用领域写方法，再用 `catalog` 回读详情；路由层不拼字段。`SKP-15` 例外：保存返回 `SaveSkillResult`，不回读整包。
+- 写端点由 `http-gateway` 调用领域写方法，再用 `catalog` 回读详情；路由层不拼字段。`SKP-15` 例外：保存返回 `SaveSkillResult`，不回读整包。`API-60` 例外：领域层返回 `created` 摘要，网关只回读工作流详情。
 - `API-28` 的请求体只表达 Skill 装配顺序；`API-30` 的请求体可同时表达职责范围、人设与 Skill 装配顺序；`catalog` 负责把 `skillIds` 解析为摘要。
 - 领域方法表见各组件规格的「方法契约」章节。
 
@@ -751,7 +761,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`），`x-api-count` 同步为 64。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`），`x-api-count` 同步为 66。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -796,12 +806,13 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 契约快照：响应字段集合与 DTO 表一致；新增字段必须更新本文。
 - 执行面（§4.3）：协议版本闸门、Bearer → `clientId`、未知字段 400、`maxResultBytes` 413、`P-03` 的 ETag/304/`X-Checksum-Sha256`/404/500；三个已实现端点各自 3 正 1 反，断言见场景 `SCN-0201`–`SCN-0205`。
 - 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、run 详情/列表、取消幂等、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`。
+- 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界
 
-- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
+- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
 - 禁止：导入任何 store；执行 SQL；直接使用 `FileStore` 或 Bun 文件 API 读写包/草稿；在路由层实现名称唯一、引用保护、版本递增、路径校验等业务规则；直接序列化领域实体；文档子模块接触数据库或领域服务。
 - 执行面路由分工：`poll` 直连 `scheduler` 并合并 `run` 的归档电平；`result` 先经 `run`（无 run 归属时委托调度器）；`session-log`/`archive` 直接经 `run` 透传流；网关不做 verdict/task.db/解包等业务解析。
 - 校验分工：HTTP 校验 multipart/JSON 形状、必填、类型、简单范围、未知字段、请求体大小；领域校验路径、文件数/总量、唯一性、引用、状态与事务不变量。
@@ -811,11 +822,11 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 64 个产品业务 operation 与 `/healthz`（共 65 个 operation、48 个 path），`x-api-count=64`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 66 个产品业务 operation 与 `/healthz`（共 67 个 operation、50 个 path），`x-api-count=66`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3 与运行编排端点均已实现，运行时 OpenAPI 为 48 个 path、65 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 当前状态：`current`；B1/B3 与运行编排端点均已实现，运行时 OpenAPI 为 50 个 path、67 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
 - 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）设计冻结于 2026-11-11，尚未实现；实现后需重启 `3100` 服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题

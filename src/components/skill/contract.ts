@@ -127,3 +127,40 @@ export type SkillDraftService = {
   delete(id: string, revision: number): Promise<void>;
   gc(graceMs?: number): Promise<{ packages: number; drafts: number }>;
 };
+
+export type SkillPackageFileInfo = {
+  path: string;
+  size: number;
+};
+
+export type SkillPackageInfo = {
+  /** 包内 SKILL.md 的系统标识。 */
+  slug: string;
+  description: string;
+  version: string;
+  files: SkillPackageFileInfo[];
+};
+
+export type ImportSkillPackage = {
+  package: Uint8Array;
+  /** 展示名。 */
+  name: string;
+  /** 覆盖包内 slug；与包内不同时按新 slug 重建包。 */
+  slug?: string;
+  categoryCode: string;
+  tags?: string[];
+  enabled?: boolean;
+};
+
+export type ImportSkillResult = {
+  id: string;
+  revision: number;
+  name: string;
+  slug: string;
+  version: string;
+};
+
+export type SkillImportService = {
+  inspectPackage(data: Uint8Array): Promise<SkillPackageInfo>;
+  importPackage(input: ImportSkillPackage, actor?: string | null): Promise<ImportSkillResult>;
+};
