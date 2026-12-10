@@ -14,14 +14,14 @@ level: P2
 用户 2026-12-10 提供「运行实例」页面截图：列表已有 15 条运行，全部是「单一任务处理流程 r4」的完成/demo 记录。用户要求：
 
 1. 流程列表页面支持隐藏（执行完了、demo 测试的，加隐藏标记后可以不显示）；
-2. 支持翻页；
+2. 支持翻页（后端提供分页契约；UI 是否接入由 UI 的 `OQ-9` 裁定，未裁定前 UI 仍取 200 条）；
 3. 完成后提交给 UI 的 handoff 资料。
 
 当前后端事实（已核对）：
 
 - `GET /api/v1/runs` 已返回 `{items,total,limit,offset}`，`limit` 默认 50、上限 200，排序 `created_at desc, id desc`，支持 `workflowId` 与单值 `state`。
 - UI `assets/js/pages/instances.js` 固定 `runs.list({ limit: 200 })` 一次拉全量，页面内按状态分组计数；没有翻页器。
-- UI 工作流列表已按 `limit=20&offset=...` 接分页，可作为参考基线。
+- UI 工作流列表已按 `limit=20&offset=...` 接分页，可作为参考基线；运行实例页的服务端分页仍受 UI `OQ-9` 未裁定约束，本轮不把 UI 分页实现作为验收项。
 - 后端没有运行级 `hidden` 字段，也没有批量可见性写入口；`state` 只能传一个值，无法表达「进行中 = created + running」。
 
 需求卡见 [`REQ-0007`](../../requirements/REQ-0007-run-visibility-and-pagination.md)。
@@ -35,7 +35,7 @@ level: P2
 | 新增批量设置可见性端点（隐藏/取消隐藏） | 单条专用端点、按用户隔离 |
 | `RunSummary`/`RunDetail` 返回 `hidden` | 改运行状态机、确认、续跑、取消、归档 |
 | OpenAPI、HTTP 规格、run 规格、场景、测试 | 新增依赖、改 UI 代码 |
-| 给 UI 的隐藏 + 分页 handoff | 工作流列表/其它资产列表的分页 |
+| 给 UI 的隐藏 handoff + 分页候选方案 | UI 分页器实现（`OQ-9` 未裁定） |
 
 ## 3 定级
 
@@ -52,7 +52,7 @@ level: P2
 5. 未知 runId 返回 `404 not_found`；非法 `hidden`/`state`/`runIds` 返回 `400 validation_error`。
 6. 隐藏不改变 `state`、`outcome`、`archive_state`、节点、会话日志与归档；隐藏运行仍可按 ID 查看详情。
 7. OpenAPI、HTTP 规格、run 规格与实现一致；`bun run typecheck`、`bun test --max-concurrency=1`、`bun run docs:check`、`bun run quality:report` 通过。
-8. 交付 [`ui-handoff.md`](ui-handoff.md)，覆盖字段、查询参数、端点、错误、交互与分页/Tab 计数做法。
+8. 交付 [`ui-handoff.md`](ui-handoff.md)：隐藏交互为当前实现口径；服务端分页章节标注为 `OQ-9` 裁定后的候选方案，不声明 UI 已实现。
 
 ## 5 任务表
 
