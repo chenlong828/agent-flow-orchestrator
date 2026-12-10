@@ -46,11 +46,14 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("1 个基线迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("2 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
-    expect(migrations.map((row) => row.version)).toEqual(["0001_baseline.sql"]);
+    expect(migrations.map((row) => row.version)).toEqual([
+      "0001_baseline.sql",
+      "0002_run_hidden.sql",
+    ]);
 
     const categories = await db.query<{ code: string; position: number }>(
       "select code, position from skill_category order by position",
@@ -171,6 +174,23 @@ describe("数据库结构", () => {
       "state",
       "task_space_path",
     ]);
+
+    const hidden = await db.query<{ column_name: string; is_nullable: string; column_default: string }>(
+      `select column_name, is_nullable, column_default
+       from information_schema.columns
+       where table_schema = 'public' and table_name = 'workflow_run'
+         and column_name = 'hidden'`,
+    );
+    expect(hidden).toEqual([
+      { column_name: "hidden", is_nullable: "NO", column_default: "false" },
+    ]);
+
+    const hiddenIndex = await db.query<{ indexdef: string }>(
+      `select indexdef from pg_indexes
+       where schemaname = 'public' and indexname = 'workflow_run_hidden_created_at_idx'`,
+    );
+    expect(hiddenIndex).toHaveLength(1);
+    expect(hiddenIndex[0]?.indexdef).toContain("(hidden, created_at DESC, id DESC)");
 
     const nodeColumns = await db.query<{ column_name: string; is_nullable: string }>(
       `select column_name, is_nullable

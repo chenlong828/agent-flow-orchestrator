@@ -1,11 +1,11 @@
-import type { EnterReason, RunArtifactKind, RunNodeState, RunRow, RunState } from "./types.ts";
+import type { EnterReason, RunArtifactKind, RunNodeState, RunRow, RunState, RunVisibility } from "./types.ts";
 
 export const RUN_COLUMNS = `
   id, workflow_id, workflow_ref_id, workflow_name, workflow_revision, graph_snapshot,
   intent_markdown, harness_id, harness_ref_id, harness_name,
   client_id, instance_id, workspace_path, task_space_path, auto_confirm, state,
   outcome, current_node_id, result->>'finalMessage' as final_message,
-  result->'error' as error, archive_state, created_at as started_at,
+  result->'error' as error, archive_state, hidden, created_at as started_at,
   finished_at, created_at, updated_at`;
 
 export const NODE_COLUMNS = `
@@ -75,7 +75,8 @@ export type ArchiveRow = {
 
 export type RunListQuery = {
   workflowId?: string;
-  state?: RunState;
+  states?: RunState[];
+  hidden?: RunVisibility;
   limit: number;
   offset: number;
 };

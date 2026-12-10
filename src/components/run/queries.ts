@@ -87,9 +87,13 @@ export function createQueries(runtime: RunRuntime) {
 
     async list(query: RunQuery): Promise<Page<RunSummary>> {
       const page = normalizePageQuery(query.page.limit, query.page.offset);
+      if (query.states !== undefined && query.states.length === 0) {
+        return { items: [], total: 0, limit: page.limit, offset: page.offset };
+      }
       const { rows, total } = await runtime.store.listRuns(runtime.deps.db, {
         ...(query.workflowId === undefined ? {} : { workflowId: query.workflowId }),
-        ...(query.state === undefined ? {} : { state: query.state }),
+        ...(query.states === undefined ? {} : { states: query.states }),
+        hidden: query.hidden ?? "visible",
         limit: page.limit,
         offset: page.offset,
       });

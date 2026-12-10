@@ -35,6 +35,7 @@ export function createRunService(deps: RunDeps): RunService {
     cancel: commands.cancel,
     get: queries.get,
     list: queries.list,
+    setVisibility: commands.setVisibility,
     readSessionLog: artifacts.readSessionLog,
     resumePending: queries.resumePending,
     listFiles: clientObservability.listFiles,

@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（66 个），不含 `/healthz`；本文件共 67 个 operation、50 个 path。
+    - `x-api-count` 统计产品业务端点（67 个），不含 `/healthz`；本文件共 68 个 operation、50 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 66
+  x-api-count: 67
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -1884,7 +1884,7 @@ paths:
       operationId: listRuns
       x-api-id: API-44
       x-component-method: run.list
-      description: 按工作流与运行状态筛选；返回分页摘要，不含节点明细。
+      description: 按工作流、运行状态与可见性筛选；返回分页摘要，不含节点明细。缺省只返回未隐藏的运行。
       parameters:
       - name: workflowId
         in: query
@@ -1896,9 +1896,24 @@ paths:
       - name: state
         in: query
         required: false
-        description: 运行状态精确匹配。
+        description: 运行状态；可重复传入取并集，例如 `state=created&state=running`。不传返回全部状态。
+        style: form
+        explode: true
         schema:
-          "$ref": "#/components/schemas/RunState"
+          type: array
+          items:
+            "$ref": "#/components/schemas/RunState"
+      - name: hidden
+        in: query
+        required: false
+        description: 可见性过滤；`false`（默认）只返回未隐藏，`true` 只返回已隐藏，`all` 返回两者。
+        schema:
+          type: string
+          enum:
+          - "true"
+          - "false"
+          - all
+          default: "false"
       - "$ref": "#/components/parameters/Limit"
       - "$ref": "#/components/parameters/Offset"
       responses:
@@ -1910,6 +1925,37 @@ paths:
                 "$ref": "#/components/schemas/RunList"
         '400':
           "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    patch:
+      tags:
+      - Run
+      summary: API-61 批量设置运行可见性
+      operationId: patchRunVisibility
+      x-api-id: API-61
+      x-component-method: run.setVisibility
+      description: 批量隐藏或取消隐藏运行，用于从默认列表排除已结束/demo 运行。隐藏只允许 `done` 运行，整批原子且幂等；`updated` 为实际变化行数。隐藏不改变运行状态、节点、会话日志与归档。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RunVisibilityPatch"
+      responses:
+        '200':
+          description: 可见性设置结果。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RunVisibilityResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
         '500':
           "$ref": "#/components/responses/InternalError"
         '503':
@@ -4520,6 +4566,7 @@ components:
       - outcome
       - currentNodeId
       - archiveState
+      - hidden
       - createdAt
       - startedAt
       - finishedAt
@@ -4566,6 +4613,9 @@ components:
           description: 当前推进到的节点 ID。
         archiveState:
           "$ref": "#/components/schemas/RunArchiveState"
+        hidden:
+          type: boolean
+          description: 是否已从默认运行列表隐藏；不改变运行状态、节点、会话日志与归档。
         createdAt:
           type: string
           format: date-time
@@ -4870,6 +4920,39 @@ components:
           type: string
           description: 可选决策备注；confirm 节点写入节点消息，确认点作为人工回答/意见注入续跑 prompt。
       description: confirm 节点或 confirmation_request 确认点决策请求。
+    RunVisibilityPatch:
+      type: object
+      required:
+      - runIds
+      - hidden
+      properties:
+        runIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: 要设置可见性的运行 ID；一次 1–200 个且不得重复。
+        hidden:
+          type: boolean
+          description: true 隐藏、false 取消隐藏；隐藏只允许已结束（done）运行。
+      description: 批量设置运行列表可见性请求。
+    RunVisibilityResult:
+      type: object
+      required:
+      - hidden
+      - updated
+      properties:
+        hidden:
+          type: boolean
+          description: 本次设置的目标值。
+        updated:
+          type: integer
+          minimum: 0
+          description: 实际发生变化的运行行数；重复设置同一值为 0。
+      description: 运行列表可见性设置结果。
   responses:
     BadRequest:
       description: 请求形状/字段/枚举/范围错误，或请求体引用的目标不存在。多字段图校验的 `error.details.issues` 为 `{code,path,message}`，并保留 `fieldErrors` 兼容；路径使用数组下标。

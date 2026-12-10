@@ -21,6 +21,7 @@ export function toRunSummary(row: RunRow): RunSummary {
     outcome: row.outcome,
     currentNodeId: row.current_node_id,
     archiveState: row.archive_state,
+    hidden: row.hidden,
     createdAt: toIso(row.created_at),
     startedAt: toIsoOrNull(row.started_at),
     finishedAt: toIsoOrNull(row.finished_at),

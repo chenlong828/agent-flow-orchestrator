@@ -82,7 +82,24 @@ async function finishRun(tx: Db, runId: string, input: FinishInput): Promise<voi
   );
 }
 
+/** 可见性写入：只改 hidden 与 updated_at，返回实际变化行数。 */
+async function setRunVisibility(
+  tx: Db,
+  runIds: string[],
+  hidden: boolean,
+  now: Date,
+): Promise<number> {
+  const rows = await tx.query<{ id: string }>(
+    `update workflow_run
+        set hidden = $2, updated_at = $3
+      where id = any($1::uuid[]) and hidden <> $2
+      returning id`,
+    [runIds, hidden, now],
+  );
+  return rows.length;
+}
+
 /** 运行行的写入：建 run、推进游标、结算终态。 */
 export function createRunWrites() {
-  return { insertRun, setRunProgress, setCurrentNode, finishRun };
+  return { insertRun, setRunProgress, setCurrentNode, finishRun, setRunVisibility };
 }

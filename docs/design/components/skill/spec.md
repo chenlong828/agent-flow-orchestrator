@@ -322,7 +322,7 @@ type SkillSlugReader = {
 - 读：列表不读 zip；详情 `body` 与 `files` 顺序；文档与 `SKILL.md` 逐字一致；下载 zip 可解压、文件名合规；停用可读。
 - 持久化：原子写、fsync、包指针切换、旧包/草稿清理、GC 对账；包缺失/损坏返回 `package_unavailable`。
 - 删除：引用保护、包/草稿清理、GC。
-- 重建：单基线 `0001_baseline.sql` 后 21 张业务表、1 个迁移；种子 12 个 Skill 各有合法包与 23 条专家装配边。
+- 重建：`0001_baseline.sql` + `0002_run_hidden.sql` 后 21 张业务表、2 个迁移；种子 12 个 Skill 各有合法包与 23 条专家装配边。
 - 契约：对应 REST 端点 3 正 1 反在 `http-gateway` 规格中列明。
 - 制品供给（设计已定、未实现）：`packageId` 不可变、`digest`/`etag` 由字节派生、旧版本 404、包损坏 500；与 `CMP-scheduler` 的冻结口径一致。
 - 系统标识读取：按 id 返回 `id → slug`；未知 id 不出现；空输入返回空对象。

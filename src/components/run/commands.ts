@@ -6,7 +6,17 @@ import {
   ValidationError,
 } from "../../core/kernel/index.ts";
 import { isForeignKeyViolation, violationConstraint } from "../../core/platform/index.ts";
-import type { DecideInput, ResumeNodeInput, RunDetail, RunInputStaged, RunInputUpload, StartRun } from "./types.ts";
+import type {
+  DecideInput,
+  ResumeNodeInput,
+  RunDetail,
+  RunInputStaged,
+  RunInputUpload,
+  RunState,
+  RunVisibilityPatch,
+  RunVisibilityResult,
+  StartRun,
+} from "./types.ts";
 import { advanceLocked } from "./advance.ts";
 import { assertRunnableGraph, nodeById, startNode } from "./graph-checks.ts";
 import type { RunRuntime } from "./runtime.ts";
@@ -296,6 +306,32 @@ async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, ac
   return deps.get(run.id);
 }
 
+/** 批量设置列表可见性：先锁全部目标行，任一缺失或非 done 则整批不写。 */
+async function setVisibility(
+  input: RunVisibilityPatch,
+  runtime: RunRuntime,
+): Promise<RunVisibilityResult> {
+  const now = runtime.deps.clock.now();
+  return runtime.deps.db.transaction(async (tx) => {
+    const rows = await tx.query<{ id: string; state: RunState; hidden: boolean }>(
+      `select id, state, hidden from workflow_run
+        where id = any($1::uuid[])
+        for update`,
+      [input.runIds],
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    let notDone = false;
+    for (const runId of input.runIds) {
+      const row = byId.get(runId);
+      if (row === undefined) throw new NotFoundError("运行", runId);
+      if (input.hidden && row.state !== "done") notDone = true;
+    }
+    if (notDone) throw new InvalidStateError("run_not_done");
+    const updated = await runtime.store.setRunVisibility(tx, input.runIds, input.hidden, now);
+    return { hidden: input.hidden, updated };
+  });
+}
+
 export function createCommands(runtime: RunRuntime, deps: CommandsDeps) {
   return {
     start: (input: StartRun) => start(input, runtime, deps),
@@ -304,5 +340,6 @@ export function createCommands(runtime: RunRuntime, deps: CommandsDeps) {
     decide: (input: DecideInput) => decide(input, runtime, deps),
     resumeNode: (input: ResumeNodeInput) => resumeNode(input, runtime, deps),
     cancel: (runId: string, actor?: string) => cancel(runId, runtime, deps, actor),
+    setVisibility: (input: RunVisibilityPatch) => setVisibility(input, runtime),
   };
 }

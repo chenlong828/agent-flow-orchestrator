@@ -118,7 +118,7 @@ updated: 2026-12-08
 
 ## 4 端点总表
 
-66 个已实现的产品业务端点，`openapi.yaml` 的 `x-api-count` 为 66。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+67 个已实现的产品业务端点，`openapi.yaml` 的 `x-api-count` 为 67。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -182,7 +182,7 @@ updated: 2026-12-08
 |---|---|---|---|---|
 | `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、推进首节点 | 201 `{runId}` + Location |
 | `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态） | 200 `RunDetail` |
-| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、`state` 过滤 | 200 `Page<RunSummary>` |
+| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`hidden` 过滤，`limit/offset` 分页 | 200 `Page<RunSummary>` |
 | `API-45` | POST | `/runs/{id}/cancel` | 取消 run；幂等 | 200 `RunDetail` |
 | `API-46` | POST | `/runs/{id}/nodes/{nodeId}/decision` | `confirm` 或 `confirmation_request` 确认点决策 `pass` / `reject` | 200 `RunDetail` |
 | `API-47` | GET | `/runs/{id}/nodes/{nodeId}/session-log` | 下载会话日志（gzip JSONL） | 200 + `Content-Encoding: gzip` |
@@ -197,8 +197,10 @@ updated: 2026-12-08
 | `API-56` | GET | `/runs/{id}/inputs/{inputId}/content` | 读取初始资料原图 | 200 二进制 |
 | `API-57` | POST | `/run-inputs` | 暂存单张图片（multipart，字段 `file`） | 201 `RunInputView` |
 | `API-58` | DELETE | `/run-inputs/{inputId}` | 删除未绑定的暂存项 | 204 |
+| `API-61` | PATCH | `/runs` | 批量设置运行可见性（隐藏/取消隐藏）；隐藏只允许 `done`，整批原子且幂等 | 200 `{hidden,updated}` |
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；同工作区已有活跃 run → `409 run_conflict`；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
+- `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
@@ -744,13 +746,15 @@ type PollRequest = {
 
 **`RunInputView`**（`API-55`/`API-57`）：`{inputId, name, mediaType, sizeBytes, sha256, createdAt}`；`API-56` 返回二进制原图。
 
-**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, createdAt, startedAt, finishedAt}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名。
+**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, hidden, createdAt, startedAt, finishedAt}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名；`hidden` 表示已从默认列表隐藏，不改变运行状态与产物。
 
 **`RunDetail`**（`API-42`/`API-43`/`API-45`/`API-46`/`API-54` 响应）：`RunSummary` + `{graph, workspacePath, taskSpacePath, autoConfirm, finalMessage, error, nodes: RunNodeView[]}`；`graph` 是启动时冻结的 `WorkflowGraph`，工作流删除后仍可展示。
 
 **`RunNodeView`**：`{nodeId, nodeType, visit, state, taskId, verdict, message, error, expertName, dispatchedAt, finishedAt}`；`expertName` 是启动时冻结名（`confirm` 为 null），专家删除后仍保留；`attempt` 归执行面任务，不在 run 视图重复；`state` 闭集 `queued/dispatched/waiting_confirm/waiting_resume/succeeded/rejected/failed`。
 
 **`DecisionRequest`**（`API-46`）：`{decision: "pass" | "reject", comment?: string}`；`confirm` 或 `confirmation_request` 确认点的 `waiting_confirm` 可接受，同决策重复提交幂等；确认点的 `comment` 作为人工回答注入续跑 prompt。
+
+**`RunVisibilityPatch` / `RunVisibilityResult`**（`API-61`）：请求 `{runIds: string[], hidden: boolean}`，`runIds` 1–200 且不重复；响应 `{hidden, updated}`，`updated` 是实际变化行数，重复设置为 0。
 
 **`ArchiveRequest`**（`EXE-01` 响应内）：`{runId, instanceId, workspacePath, taskSpacePath}`。
 
@@ -761,7 +765,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`），`x-api-count` 同步为 66。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`），`x-api-count` 同步为 67。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -822,11 +826,11 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 66 个产品业务 operation 与 `/healthz`（共 67 个 operation、50 个 path），`x-api-count=66`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 67 个产品业务 operation 与 `/healthz`（共 68 个 operation、50 个 path），`x-api-count=67`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3 与运行编排端点均已实现，运行时 OpenAPI 为 50 个 path、67 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 当前状态：`current`；B1/B3 与运行编排端点均已实现，运行时 OpenAPI 为 50 个 path、68 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
 - 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）设计冻结于 2026-11-11，尚未实现；实现后需重启 `3100` 服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题

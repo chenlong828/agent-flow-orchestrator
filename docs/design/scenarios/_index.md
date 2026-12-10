@@ -3,14 +3,14 @@ layer: design
 module: global
 status: current
 generated: true
-updated: 2026-12-08
+updated: 2026-12-10
 ---
 
 # 业务场景索引
 
 > 生成物，不手改。修改场景后运行 `bun run docs:index`；校验运行 `bun run docs:check`。
 
-共 19 个场景。
+共 20 个场景。
 
 ## 智能体能力资产
 
@@ -59,3 +59,4 @@ updated: 2026-12-08
 | [SCN-0304 运行归档](workflow-orchestration/workflow-execution/run-archive/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-archive/scenario.md#3-运行序) | `CMP-run src/components/run/service.ts#createRunService`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-scheduler src/components/scheduler/service.ts#createScheduler` | [docs/design/components/run/spec.md#4 状态机与不变量](../components/run/spec.md#4-状态机与不变量)<br>[docs/design/contracts/executor-http-v3.md#4.5 `P-05` 上传运行归档](../contracts/executor-http-v3.md#45-p-05-上传运行归档)<br>[docs/design/components/run/spec.md#4.7 归档](../components/run/spec.md#47-归档) | `R1 TC-RUN-013` 终态下发 archiveRequests，上传后 archivedRuns 确认并停止下发<br>`R2 TC-RUN-014` 归档落到 history/<instanceId>/<runId>/，含 task-space.tar.gz 与各节点日志副本<br>`R3 TC-RUN-015` 重复上传按后到覆盖，stored 区分 created/replaced/unchanged<br>`N1 TC-RUN-016` 未知 run/非本 client 404、损坏包 400、超限 413，均不落盘不改状态 |  |
 | [SCN-0306 超时节点继续跑](workflow-orchestration/workflow-execution/timeout-resume/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/timeout-resume/scenario.md#3-运行序) | `CMP-run src/components/run/service.ts#createRunService`<br>`CMP-scheduler src/components/scheduler/service.ts#createScheduler`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp` | [docs/design/components/run/spec.md#3 公共契约](../components/run/spec.md#3-公共契约)<br>[docs/design/components/run/spec.md#4 状态机与不变量](../components/run/spec.md#4-状态机与不变量)<br>[docs/design/components/scheduler/spec.md#3 公共契约](../components/scheduler/spec.md#3-公共契约)<br>[docs/design/components/scheduler/spec.md#4 状态机与不变量](../components/scheduler/spec.md#4-状态机与不变量) | `R1 TC-RUN-017` timeout 带 session 进入 waiting_resume；resumeNode 重开同一 task 并继续<br>`R2 TC-RUN-018` agent 超时进入 waiting_resume；resume 用同一 taskId 的下一 attempt 继续<br>`R3 TC-RUN-019` waiting_resume 可取消<br>`N1 TC-RUN-020` timeout 无 session 仍按现状失败 |  |
 | [SCN-0307 运行初始资料（图片）](workflow-orchestration/workflow-execution/run-start-inputs/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-start-inputs/scenario.md#3-运行序) | `CMP-run src/components/run/service.ts#createRunService`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-scheduler src/components/scheduler/service.ts#createScheduler` | [docs/design/components/run/spec.md#3 公共契约](../components/run/spec.md#3-公共契约)<br>[docs/design/components/run/spec.md#4.4 prompt 组成](../components/run/spec.md#44-prompt-组成)<br>[docs/design/components/http-gateway/spec.md#4.1 业务端点](../components/http-gateway/spec.md#41-业务端点)<br>[docs/design/components/scheduler/spec.md#3 公共契约](../components/scheduler/spec.md#3-公共契约)<br>[docs/design/contracts/executor-http-v3.md#4.6 `EXE-06` 列出初始资料](../contracts/executor-http-v3.md#46-exe-06-列出初始资料) | `R1 TC-RUN-021` 暂存、启动绑定、prompt 清单与执行面读取<br>`R2 TC-RUN-022` 不带图片启动：prompt 无初始资料块<br>`R3 TC-RUN-023` 已绑定项不可删除；未绑定项可删除<br>`N1 TC-RUN-024` client 未声明 run-inputs 时启动被拒，暂存项保留 |  |
+| [SCN-0308 运行列表可见性与分页](workflow-orchestration/workflow-execution/run-list-visibility-and-pagination/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-list-visibility-and-pagination/scenario.md#3-运行序) | `CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-run src/components/run/commands.ts#createCommands` | [docs/design/components/run/spec.md#3 公共契约](../components/run/spec.md#3-公共契约)<br>[docs/design/components/run/spec.md#4 状态机与不变量](../components/run/spec.md#4-状态机与不变量)<br>[docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点)<br>[docs/design/components/http-gateway/spec.md#5.9 运行编排 DTO](../components/http-gateway/spec.md#59-运行编排-dto) | `R1 TC-RUN-029` 默认列表排除隐藏运行；hidden=true/all 可分别查看；详情仍可访问<br>`R2 TC-RUN-030` 批量隐藏/取消隐藏幂等，updated 只统计实际变化行<br>`R3 TC-RUN-031` state 可重复取并集，分页 total/offset 与隐藏过滤叠加生效<br>`N1 TC-RUN-032` 隐藏未结束运行 409 且整批不写；非法参数、未知 run 被拒绝 |  |

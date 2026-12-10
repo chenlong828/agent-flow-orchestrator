@@ -1,17 +1,23 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
-import type { RunFileRoot, RunService, RunState } from "../../run/index.ts";
-import { RUN_START_FIELDS, RUN_DECISION_FIELDS } from "../fields.ts";
+import type {
+  RunFileRoot,
+  RunService,
+  RunState,
+  RunVisibility,
+} from "../../run/index.ts";
+import { RUN_START_FIELDS, RUN_DECISION_FIELDS, RUN_VISIBILITY_FIELDS } from "../fields.ts";
 import { pagePayload } from "../queries.ts";
 import { image, json } from "../respond.ts";
 import { actorFrom, assertAllowedFields, assertNodeId, assertUuid, parsePageQuery, queryValue, readJsonObject } from "../validation.ts";
 import type { RouteContext } from "./types.ts";
 
 const RUN_STATES: RunState[] = ["created", "running", "waiting_confirm", "waiting_resume", "done"];
+const MAX_VISIBILITY_RUNS = 200;
 
 export async function handleRun(ctx: RouteContext): Promise<Response> {
   const { segments } = ctx;
   const runService = requireRun(ctx);
-  if (segments.length === 1) return listRuns(ctx, runService);
+  if (segments.length === 1) return routeRunCollection(ctx, runService);
   const id = assertUuid(segments[1], "id");
   if (segments.length === 2) {
     if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
@@ -24,6 +30,12 @@ export async function handleRun(ctx: RouteContext): Promise<Response> {
   }
   if (segments.length >= 3 && segments[2] === "nodes") return routeNodeResource(ctx, runService, id, segments);
   if (segments.length >= 3 && segments[2] === "files") return routeFileResource(ctx, runService, id, segments);
+  throw new NotFoundError("路径", ctx.path);
+}
+
+function routeRunCollection(ctx: RouteContext, runService: RunService): Promise<Response> {
+  if (ctx.request.method === "GET") return listRuns(ctx, runService);
+  if (ctx.request.method === "PATCH") return patchRunVisibility(ctx, runService);
   throw new NotFoundError("路径", ctx.path);
 }
 
@@ -139,20 +151,64 @@ function requireRun(ctx: RouteContext): RunService {
   return ctx.deps.runService;
 }
 
+function parseRunStates(url: URL): RunState[] | undefined {
+  const values = url.searchParams.getAll("state");
+  if (values.length === 0) return undefined;
+  const states: RunState[] = [];
+  for (const value of values) {
+    if (!RUN_STATES.includes(value as RunState)) {
+      throw new ValidationError("state", `必须是 ${RUN_STATES.join(" / ")} 之一`);
+    }
+    if (!states.includes(value as RunState)) states.push(value as RunState);
+  }
+  return states;
+}
+
+function parseRunVisibility(url: URL): RunVisibility {
+  const raw = queryValue(url, "hidden");
+  if (raw === undefined || raw === "false") return "visible";
+  if (raw === "true") return "hidden";
+  if (raw === "all") return "all";
+  throw new ValidationError("hidden", "必须是 true、false 或 all");
+}
+
+function parseVisibilityRunIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ValidationError("runIds", "必须是非空数组");
+  }
+  if (value.length > MAX_VISIBILITY_RUNS) {
+    throw new ValidationError("runIds", `一次最多 ${MAX_VISIBILITY_RUNS} 条`);
+  }
+  const runIds = value.map((item, index) =>
+    assertUuid(typeof item === "string" ? item : undefined, `runIds[${index}]`),
+  );
+  if (new Set(runIds).size !== runIds.length) {
+    throw new ValidationError("runIds", "不能重复");
+  }
+  return runIds;
+}
+
 async function listRuns(ctx: RouteContext, runService: RunService): Promise<Response> {
   if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
-  const state = queryValue(ctx.url, "state");
-  if (state !== undefined && !RUN_STATES.includes(state as RunState)) {
-    throw new ValidationError("state", `必须是 ${RUN_STATES.join(" / ")} 之一`);
-  }
+  const states = parseRunStates(ctx.url);
   const workflowId = queryValue(ctx.url, "workflowId");
   if (workflowId !== undefined) assertUuid(workflowId, "workflowId");
   const page = await runService.list({
     ...(workflowId === undefined ? {} : { workflowId }),
-    ...(state === undefined ? {} : { state: state as RunState }),
+    ...(states === undefined ? {} : { states }),
+    hidden: parseRunVisibility(ctx.url),
     page: parsePageQuery(ctx.url),
   });
   return json(pagePayload(page));
+}
+
+async function patchRunVisibility(ctx: RouteContext, runService: RunService): Promise<Response> {
+  const body = await readJsonObject(ctx.request, RUN_VISIBILITY_FIELDS);
+  const runIds = parseVisibilityRunIds(body.runIds);
+  if (typeof body.hidden !== "boolean") {
+    throw new ValidationError("hidden", "必须是布尔值");
+  }
+  return json(await runService.setVisibility({ runIds, hidden: body.hidden }));
 }
 
 async function cancelRun(ctx: RouteContext, runService: RunService, runId: string): Promise<Response> {

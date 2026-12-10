@@ -16,6 +16,7 @@ import {
   WORKFLOW_WRITE_FIELDS,
   RUN_DECISION_FIELDS,
   RUN_START_FIELDS,
+  RUN_VISIBILITY_FIELDS,
 } from "../../../src/components/http-gateway/fields.ts";
 
 const specification = Bun.YAML.parse(
@@ -50,6 +51,7 @@ const CASES: [string, readonly string[]][] = [
   ["WorkflowDsl", WORKFLOW_IMPORT_FIELDS],
   ["RunStartRequest", RUN_START_FIELDS],
   ["DecisionRequest", RUN_DECISION_FIELDS],
+  ["RunVisibilityPatch", RUN_VISIBILITY_FIELDS],
 ];
 
 describe("HTTP 字段白名单与 OpenAPI 请求体一致", () => {

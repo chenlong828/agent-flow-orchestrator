@@ -24,9 +24,14 @@ export function createRunReads() {
         params.push(query.workflowId);
         where.push(`workflow_ref_id = $${params.length}`);
       }
-      if (query.state !== undefined) {
-        params.push(query.state);
-        where.push(`state = $${params.length}`);
+      if (query.states !== undefined && query.states.length > 0) {
+        params.push(query.states);
+        where.push(`state = any($${params.length}::text[])`);
+      }
+      if (query.hidden === "visible") {
+        where.push(`hidden = false`);
+      } else if (query.hidden === "hidden") {
+        where.push(`hidden = true`);
       }
       const clause = where.length === 0 ? "" : `where ${where.join(" and ")}`;
       const countRow = await db.one<{ total: number }>(

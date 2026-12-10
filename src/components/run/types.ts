@@ -4,6 +4,8 @@ import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
 
 export type RunState = "created" | "running" | "waiting_confirm" | "waiting_resume" | "done";
 export type RunOutcome = "succeeded" | "failed" | "cancelled";
+/** 列表可见性过滤：visible=只看未隐藏，hidden=只看已隐藏，all=两者都返回。 */
+export type RunVisibility = "visible" | "hidden" | "all";
 export type RunNodeState =
   | "queued"
   | "dispatched"
@@ -93,6 +95,8 @@ export type RunSummary = {
   outcome: RunOutcome | null;
   currentNodeId: string | null;
   archiveState: ArchiveState;
+  /** 是否已从默认运行列表隐藏；不改变运行状态与产物。 */
+  hidden: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -109,7 +113,25 @@ export type RunDetail = RunSummary & {
   nodes: RunNodeView[];
 };
 
-export type RunQuery = { workflowId?: string; state?: RunState; page: PageQuery };
+export type RunQuery = {
+  workflowId?: string;
+  /** 多个状态取并集；缺省不按状态过滤。 */
+  states?: RunState[];
+  /** 缺省 visible，只返回未隐藏的运行。 */
+  hidden?: RunVisibility;
+  page: PageQuery;
+};
+
+export type RunVisibilityPatch = {
+  runIds: string[];
+  hidden: boolean;
+};
+
+export type RunVisibilityResult = {
+  hidden: boolean;
+  /** 实际发生变化的行数；重复隐藏/取消隐藏为 0。 */
+  updated: number;
+};
 
 export type ArchiveRequest = {
   runId: string;
@@ -237,6 +259,8 @@ export type RunService = {
   cancel(runId: string, actor?: string): Promise<RunDetail>;
   get(runId: string): Promise<RunDetail>;
   list(query: RunQuery): Promise<Page<RunSummary>>;
+  /** 批量设置列表可见性；隐藏只允许 done，整批原子且幂等。 */
+  setVisibility(input: RunVisibilityPatch): Promise<RunVisibilityResult>;
   readSessionLog(input: {
     runId: string;
     nodeId: string;
@@ -290,6 +314,7 @@ export type RunRow = {
   final_message: string | null;
   error: { code: string; message: string } | string | null;
   archive_state: ArchiveState;
+  hidden: boolean;
   started_at: Date | string | null;
   finished_at: Date | string | null;
   created_at: Date | string;
