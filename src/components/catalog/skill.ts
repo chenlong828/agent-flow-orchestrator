@@ -53,11 +53,12 @@ export async function listSkills(
     ctx.skillRead.listCategories(),
   ]);
   const labels = categoryMap(categories);
-  const items: SkillListItem[] = [];
-  for (const skill of page.items) {
-    const usedBy = await ctx.expertRead.listExpertsUsingSkill(skill.id);
-    items.push(projectSkillSummary(skill, labels, usedBy.length));
-  }
+  const usedBy = await ctx.expertRead.listExpertsUsingSkills(
+    page.items.map((skill) => skill.id),
+  );
+  const items = page.items.map((skill) =>
+    projectSkillSummary(skill, labels, (usedBy.get(skill.id) ?? []).length),
+  );
   return { ...page, items };
 }
 

@@ -1,4 +1,4 @@
-import type { Page, Reference } from "../../core/kernel/index.ts";
+import { NotFoundError, type Page, type Reference } from "../../core/kernel/index.ts";
 import type { ExpertSummary } from "../expert/index.ts";
 import { toReferences } from "./context.ts";
 import type {
@@ -32,16 +32,28 @@ function projectExpertCore(expert: ExpertSummary, refCount: number) {
   };
 }
 
-async function skillPreviews(
-  ctx: CatalogDeps,
-  skillIds: string[],
-): Promise<ExpertSkillPreviewView[]> {
-  const skills: ExpertSkillPreviewView[] = [];
-  for (const skillId of skillIds.slice(0, 3)) {
-    const skill = await ctx.skillRead.getSummary(skillId);
-    skills.push({ id: skill.id, name: skill.name });
+function previewSkillIds(experts: ExpertSummary[]): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const expert of experts) {
+    for (const skillId of expert.skillIds.slice(0, 3)) {
+      if (seen.has(skillId)) continue;
+      seen.add(skillId);
+      ids.push(skillId);
+    }
   }
-  return skills;
+  return ids;
+}
+
+function skillPreviews(
+  skillIds: string[],
+  summaries: Map<string, { id: string; name: string }>,
+): ExpertSkillPreviewView[] {
+  return skillIds.slice(0, 3).map((skillId) => {
+    const skill = summaries.get(skillId);
+    if (skill === undefined) throw new NotFoundError("Skill", skillId);
+    return { id: skill.id, name: skill.name };
+  });
 }
 
 async function skillSummaries(
@@ -49,18 +61,14 @@ async function skillSummaries(
   labels: Map<string, string>,
   skillIds: string[],
 ): Promise<ExpertSkillSummaryView[]> {
-  const skills: ExpertSkillSummaryView[] = [];
-  for (const skillId of skillIds) {
-    const skill = await ctx.skillRead.getSummary(skillId);
-    skills.push({
-      id: skill.id,
-      name: skill.name,
-      categoryCode: skill.categoryCode,
-      categoryLabel: requireCategoryLabel(labels, skill.categoryCode),
-      description: skill.description,
-    });
-  }
-  return skills;
+  const skills = await ctx.skillRead.getSummaries(skillIds);
+  return skills.map((skill) => ({
+    id: skill.id,
+    name: skill.name,
+    categoryCode: skill.categoryCode,
+    categoryLabel: requireCategoryLabel(labels, skill.categoryCode),
+    description: skill.description,
+  }));
 }
 
 export async function listExperts(
@@ -83,17 +91,17 @@ export async function listExperts(
   const page = await ctx.expertRead.list(
     expertIds === undefined ? filters : { ...filters, ids: expertIds },
   );
-  const counts = await ctx.workflowRead.countByExperts(page.items.map((expert) => expert.id));
-  const items: ExpertListItem[] = [];
-  for (const expert of page.items) {
-    const skills = await skillPreviews(ctx, expert.skillIds);
-    items.push({
-      ...projectExpertCore(expert, counts[expert.id] ?? 0),
-      skills,
-      revision: expert.revision,
-      updatedAt: expert.updatedAt,
-    });
-  }
+  const [counts, previews] = await Promise.all([
+    ctx.workflowRead.countByExperts(page.items.map((expert) => expert.id)),
+    ctx.skillRead.getSummaries(previewSkillIds(page.items)),
+  ]);
+  const previewById = new Map(previews.map((skill) => [skill.id, skill]));
+  const items: ExpertListItem[] = page.items.map((expert) => ({
+    ...projectExpertCore(expert, counts[expert.id] ?? 0),
+    skills: skillPreviews(expert.skillIds, previewById),
+    revision: expert.revision,
+    updatedAt: expert.updatedAt,
+  }));
   return { ...page, items };
 }
 

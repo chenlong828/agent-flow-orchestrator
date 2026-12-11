@@ -122,6 +122,7 @@ export function createSkillRead(db: Db, store: FileStore): SkillRead {
     list: (query) => listSkills(ctx, query),
     get: (id) => getSkill(ctx, id),
     getSummary: (id) => getSkillSummary(ctx, id),
+    getSummaries: (ids) => getSkillSummaries(ctx, ids),
     getDocument: (id) => getSkillDocument(ctx, id),
     getPackage: (id) => getSkillPackage(ctx, id),
     listCategories: () => listCategories(ctx),
@@ -137,15 +138,23 @@ async function findRow(ctx: SkillReadContext, id: string): Promise<SkillRow | nu
   );
 }
 
-async function tagsFor(ctx: SkillReadContext, id: string): Promise<string[]> {
-  const rows = await ctx.db.query<{ tag: string }>(
-    "select tag from skill_tag where skill_id = $1 order by position asc",
-    [id],
+async function tagsBySkillId(
+  ctx: SkillReadContext,
+  skillIds: string[],
+): Promise<Map<string, string[]>> {
+  if (skillIds.length === 0) return new Map();
+  const rows = await ctx.db.query<{ skill_id: string; tag: string }>(
+    "select skill_id, tag from skill_tag where skill_id = any($1::uuid[]) order by skill_id, position asc",
+    [skillIds],
   );
-  return rows.map((row) => row.tag);
+  const tags = new Map<string, string[]>();
+  for (const row of rows) {
+    tags.set(row.skill_id, [...(tags.get(row.skill_id) ?? []), row.tag]);
+  }
+  return tags;
 }
 
-async function toSummary(ctx: SkillReadContext, row: SkillRow): Promise<SkillSummary> {
+function toSummary(row: SkillRow, tags: string[]): SkillSummary {
   return {
     id: row.id,
     name: row.name,
@@ -154,10 +163,21 @@ async function toSummary(ctx: SkillReadContext, row: SkillRow): Promise<SkillSum
     description: row.description,
     version: row.version,
     enabled: row.enabled,
-    tags: await tagsFor(ctx, row.id),
+    tags,
     revision: row.revision,
     updatedAt: toIso(row.updated_at),
   };
+}
+
+async function summariesFor(
+  ctx: SkillReadContext,
+  rows: SkillRow[],
+): Promise<SkillSummary[]> {
+  const tags = await tagsBySkillId(
+    ctx,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => toSummary(row, tags.get(row.id) ?? []));
 }
 
 async function readPackage(
@@ -196,7 +216,7 @@ async function listSkills(
     [...params, query.page.limit, query.page.offset],
   );
   return {
-    items: await Promise.all(rows.map((row) => toSummary(ctx, row))),
+    items: await summariesFor(ctx, rows),
     total: countRow?.total ?? 0,
     limit: query.page.limit,
     offset: query.page.offset,
@@ -213,7 +233,7 @@ function decodeMarkdown(contents: PackageContents): string {
 
 async function getSkill(ctx: SkillReadContext, id: string): Promise<SkillDetail> {
   const row = await requireRow(ctx, id);
-  const summary = await toSummary(ctx, row);
+  const summary = await summaryOf(ctx, row);
   const contents = await readPackage(ctx, row);
   let body: string;
   try {
@@ -229,11 +249,37 @@ async function getSkill(ctx: SkillReadContext, id: string): Promise<SkillDetail>
   };
 }
 
+async function summaryOf(ctx: SkillReadContext, row: SkillRow): Promise<SkillSummary> {
+  const tags = await tagsBySkillId(ctx, [row.id]);
+  return toSummary(row, tags.get(row.id) ?? []);
+}
+
 async function getSkillSummary(
   ctx: SkillReadContext,
   id: string,
 ): Promise<SkillSummary> {
-  return toSummary(ctx, await requireRow(ctx, id));
+  return summaryOf(ctx, await requireRow(ctx, id));
+}
+
+async function getSkillSummaries(
+  ctx: SkillReadContext,
+  ids: string[],
+): Promise<SkillSummary[]> {
+  if (ids.length === 0) return [];
+  const rows = await ctx.db.query<SkillRow>(
+    `select id, name, slug, category_code, description, package_key, version,
+            enabled, revision, created_at, updated_at
+     from skill where id = any($1::uuid[])`,
+    [ids],
+  );
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
+  const orderedRows: SkillRow[] = [];
+  for (const id of ids) {
+    const row = rowsById.get(id);
+    if (row === undefined) throw new NotFoundError("Skill", id);
+    orderedRows.push(row);
+  }
+  return summariesFor(ctx, orderedRows);
 }
 
 async function getSkillDocument(

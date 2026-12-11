@@ -73,6 +73,8 @@ export type SkillRead = {
   list(query: SkillQuery): Promise<Page<SkillSummary>>;
   get(id: string): Promise<SkillDetail>;
   getSummary(id: string): Promise<SkillSummary>;
+  /** 按输入顺序返回等长摘要；重复 id 不去重，未知 id 抛 `NotFoundError`。 */
+  getSummaries(ids: string[]): Promise<SkillSummary[]>;
   getDocument(id: string): Promise<SkillDocument>;
   getPackage(id: string): Promise<SkillPackage>;
   listCategories(): Promise<SkillCategory[]>;

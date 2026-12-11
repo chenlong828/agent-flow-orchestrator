@@ -189,6 +189,23 @@ async function personaFor(tx: Db, expertId: string): Promise<string[]> {
   return rows.map((row) => row.value);
 }
 
+async function personaForExperts(
+  tx: Db,
+  expertIds: string[],
+): Promise<Map<string, string[]>> {
+  if (expertIds.length === 0) return new Map();
+  const rows = await tx.query<{ expert_id: string; value: string }>(
+    `select expert_id, value from expert_persona
+     where expert_id = any($1::uuid[]) order by expert_id, position asc`,
+    [expertIds],
+  );
+  const persona = new Map<string, string[]>();
+  for (const row of rows) {
+    persona.set(row.expert_id, [...(persona.get(row.expert_id) ?? []), row.value]);
+  }
+  return persona;
+}
+
 async function clearSkillLinks(tx: Db, expertId: string): Promise<void> {
   await tx.query("delete from expert_skill where expert_id = $1", [expertId]);
 }
@@ -213,6 +230,23 @@ async function skillIdsFor(tx: Db, expertId: string): Promise<string[]> {
   return rows.map((row) => row.skill_id);
 }
 
+async function skillIdsForExperts(
+  tx: Db,
+  expertIds: string[],
+): Promise<Map<string, string[]>> {
+  if (expertIds.length === 0) return new Map();
+  const rows = await tx.query<{ expert_id: string; skill_id: string }>(
+    `select expert_id, skill_id from expert_skill
+     where expert_id = any($1::uuid[]) order by expert_id, position asc`,
+    [expertIds],
+  );
+  const skillIds = new Map<string, string[]>();
+  for (const row of rows) {
+    skillIds.set(row.expert_id, [...(skillIds.get(row.expert_id) ?? []), row.skill_id]);
+  }
+  return skillIds;
+}
+
 async function listUsingSkill(
   tx: Db,
   skillId: string,
@@ -223,6 +257,27 @@ async function listUsingSkill(
      where es.skill_id = $1 order by lower(e.name) asc, e.id asc`,
     [skillId],
   );
+}
+
+async function listUsingSkills(
+  tx: Db,
+  skillIds: string[],
+): Promise<Map<string, { id: string; name: string }[]>> {
+  const grouped = new Map<string, { id: string; name: string }[]>(
+    skillIds.map((skillId) => [skillId, []]),
+  );
+  if (skillIds.length === 0) return grouped;
+  const rows = await tx.query<{ skill_id: string; id: string; name: string }>(
+    `select es.skill_id, e.id, e.name from expert_skill es
+     join expert e on e.id = es.expert_id
+     where es.skill_id = any($1::uuid[])
+     order by es.skill_id, lower(e.name) asc, e.id asc`,
+    [skillIds],
+  );
+  for (const row of rows) {
+    grouped.get(row.skill_id)?.push({ id: row.id, name: row.name });
+  }
+  return grouped;
 }
 
 export const expertStore = {
@@ -236,10 +291,13 @@ export const expertStore = {
   bumpRevision,
   replacePersona,
   personaFor,
+  personaForExperts,
   clearSkillLinks,
   insertSkillLink,
   skillIdsFor,
+  skillIdsForExperts,
   listUsingSkill,
+  listUsingSkills,
 };
 
 export type ExpertStore = typeof expertStore;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { closeTestDb, getTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { createFileStore } from "../../../src/core/platform/index.ts";
 import type { FileStore } from "../../../src/core/kernel/index.ts";
-import { PackageUnavailableError } from "../../../src/core/kernel/index.ts";
+import { PackageUnavailableError, NotFoundError } from "../../../src/core/kernel/index.ts";
 import { createSkillRead } from "../../../src/components/skill/read.ts";
 import { createSkillSlugReader } from "../../../src/components/skill/slug-reader.ts";
 import { parseSkillMarkdown, readSkillPackage } from "../../../src/components/skill/package.ts";
@@ -107,6 +107,45 @@ describe("Skill 读路径", () => {
       expect(error).toBeInstanceOf(PackageUnavailableError);
       expect(error.details).toEqual({ skillId: row!.id });
     }
+  });
+
+  test("批量摘要按输入顺序返回且不去重，标签按 position", async () => {
+    const reader = createSkillRead(db, store);
+    const page = await reader.list({ page: { limit: 50, offset: 0 } });
+    const arch = page.items.find((item) => item.name === "架构设计规格")!;
+    const req = page.items.find((item) => item.name === "需求到场景")!;
+    const ids = [arch.id, req.id, arch.id];
+
+    const summaries = await reader.getSummaries(ids);
+    expect(summaries).toHaveLength(ids.length);
+    expect(summaries.map((item) => item.id)).toEqual(ids);
+    expect(summaries[0]).toEqual(await reader.getSummary(arch.id));
+    expect(summaries[0]!.tags).toEqual(["架构", "契约", "定级"]);
+    expect(summaries[1]!.tags).toEqual(["需求", "场景", "验收"]);
+    expect(await reader.getSummaries([])).toEqual([]);
+  });
+
+  test("批量摘要按输入顺序报第一个缺失 id", async () => {
+    const reader = createSkillRead(db, store);
+    const first = (await reader.list({ page: { limit: 1, offset: 0 } })).items[0]!;
+    const missingA = "0191f2f0-aaaa-7000-8000-000000000000";
+    const missingB = "0191f2f0-bbbb-7000-8000-000000000000";
+
+    const error = await reader
+      .getSummaries([first.id, missingA, missingB])
+      .catch((caught) => caught);
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect(error.details).toEqual({ resource: "Skill", id: missingA });
+
+    const duplicateError = await reader
+      .getSummaries([first.id, first.id, missingB])
+      .catch((caught) => caught);
+    expect(duplicateError.details.id).toBe(missingB);
+
+    const reversed = await reader
+      .getSummaries([missingB, missingA])
+      .catch((caught) => caught);
+    expect(reversed.details.id).toBe(missingB);
   });
 
   test("未知 Skill 返回 not_found，分类按 position 返回", async () => {

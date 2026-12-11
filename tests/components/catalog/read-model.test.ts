@@ -153,6 +153,27 @@ describe("catalog 只读组合", () => {
     });
   });
 
+  test("Skill 列表批量计算多个 Skill 的 usedByCount", async () => {
+    const alpha = await createSkill("skill-alpha", "coding");
+    const beta = await createSkill("skill-beta", "docs");
+    const unused = await createSkill("skill-unused", "testing");
+    const first = await createExpert("expert-one");
+    const second = await createExpert("expert-two");
+    await ctx.expertService.setSkills(first.id, 1, [alpha.id, beta.id]);
+    await ctx.expertService.setSkills(second.id, 1, [alpha.id]);
+
+    const list = await ctx.catalog.listSkills({
+      page: normalizePageQuery(),
+      sort: "name",
+    });
+    expect(list.items.map((item) => [item.name, item.usedByCount])).toEqual([
+      ["skill-alpha", 2],
+      ["skill-beta", 1],
+      ["skill-unused", 0],
+    ]);
+    expect(list.total).toBe(3);
+  });
+
   test("专家投影组合 Skill 摘要与计数", async () => {
     const skill = await createSkill("skill-a", "retrieval");
     const expert = await createExpert("expert-a");
@@ -181,6 +202,37 @@ describe("catalog 只读组合", () => {
       },
     ]);
     expect(detail.refCount).toBe(0);
+  });
+
+  test("专家列表预览批量取前 3 个且保持装配顺序", async () => {
+    const skills = [];
+    for (const name of ["preview-a", "preview-b", "preview-c", "preview-d"]) {
+      skills.push(await createSkill(name, "coding"));
+    }
+    const withFour = await createExpert("expert-b");
+    const withTwo = await createExpert("expert-a");
+    await ctx.expertService.setSkills(withFour.id, 1, [
+      skills[0]!.id,
+      skills[1]!.id,
+      skills[2]!.id,
+      skills[3]!.id,
+    ]);
+    await ctx.expertService.setSkills(withTwo.id, 1, [skills[3]!.id, skills[1]!.id]);
+
+    const list = await ctx.catalog.listExperts({
+      page: normalizePageQuery(),
+      sort: "name",
+    });
+    expect(list.items.map((item) => item.name)).toEqual(["expert-a", "expert-b"]);
+    expect(list.items[0]!.skills).toEqual([
+      { id: skills[3]!.id, name: "preview-d" },
+      { id: skills[1]!.id, name: "preview-b" },
+    ]);
+    expect(list.items[1]!.skills).toEqual([
+      { id: skills[0]!.id, name: "preview-a" },
+      { id: skills[1]!.id, name: "preview-b" },
+      { id: skills[2]!.id, name: "preview-c" },
+    ]);
   });
 
   test("专家列表按工作流过滤：单个、并集、未绑定专家与空集", async () => {

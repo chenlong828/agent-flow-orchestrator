@@ -32,15 +32,24 @@ export function createExpertRead(deps: { db: Db }): ExpertRead {
   return {
     async list(query: ExpertQuery): Promise<Page<ExpertSummary>> {
       const { rows, total } = await expertStore.listRoots(db, query);
-      const items: ExpertSummary[] = [];
-      for (const row of rows) {
-        const [persona, skillIds] = await Promise.all([
-          expertStore.personaFor(db, row.id),
-          expertStore.skillIdsFor(db, row.id),
-        ]);
-        items.push(toSummary(row, persona, skillIds));
-      }
-      return { items, total, limit: query.page.limit, offset: query.page.offset };
+      const [persona, skillIds] = await Promise.all([
+        expertStore.personaForExperts(
+          db,
+          rows.map((row) => row.id),
+        ),
+        expertStore.skillIdsForExperts(
+          db,
+          rows.map((row) => row.id),
+        ),
+      ]);
+      return {
+        items: rows.map((row) =>
+          toSummary(row, persona.get(row.id) ?? [], skillIds.get(row.id) ?? []),
+        ),
+        total,
+        limit: query.page.limit,
+        offset: query.page.offset,
+      };
     },
 
     async get(id): Promise<ExpertDetail> {
@@ -58,6 +67,10 @@ export function createExpertRead(deps: { db: Db }): ExpertRead {
 
     async listExpertsUsingSkill(skillId): Promise<ExpertReference[]> {
       return expertStore.listUsingSkill(db, skillId);
+    },
+
+    async listExpertsUsingSkills(skillIds): Promise<Map<string, ExpertReference[]>> {
+      return expertStore.listUsingSkills(db, skillIds);
     },
 
     async statuses(expertIds): Promise<Record<string, boolean>> {

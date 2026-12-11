@@ -99,5 +99,7 @@ export type ExpertRead = {
   list(query: ExpertQuery): Promise<Page<ExpertSummary>>;
   get(id: string): Promise<ExpertDetail>;
   listExpertsUsingSkill(skillId: string): Promise<ExpertReference[]>;
+  /** 批量查询：返回包含全部输入 key 的 Map，无引用为空数组，顺序同单条查询。 */
+  listExpertsUsingSkills(skillIds: string[]): Promise<Map<string, ExpertReference[]>>;
   statuses(expertIds: string[]): Promise<Record<string, boolean>>;
 };

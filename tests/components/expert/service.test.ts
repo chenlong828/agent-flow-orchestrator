@@ -401,4 +401,47 @@ describe("专家读契约", () => {
     const bySkill = await ctx.expertRead.listExpertsUsingSkill(skillIds[0]!);
     expect(bySkill).toEqual([{ id: created.id, name: "方案设计专家" }]);
   });
+
+  test("批量引用查询返回全部 key、空数组与名称排序，且与单条一致", async () => {
+    const unused = await ctx.skillService.create({
+      name: "未引用技能",
+      categoryCode: "docs",
+      description: "无专家引用",
+      sections: { overview: "o" },
+    });
+    const lower = await ctx.expertService.create(expertBody("expert-z"));
+    const upper = await ctx.expertService.create(expertBody("Expert-a"));
+    const other = await ctx.expertService.create(expertBody("expert-m"));
+    await ctx.expertService.setSkills(lower.id, 1, [skillIds[0]!]);
+    await ctx.expertService.setSkills(upper.id, 1, [skillIds[0]!, skillIds[1]!]);
+    await ctx.expertService.setSkills(other.id, 1, [skillIds[1]!]);
+
+    const batch = await ctx.expertRead.listExpertsUsingSkills([
+      skillIds[0]!,
+      skillIds[1]!,
+      unused.id,
+    ]);
+    expect([...batch.keys()]).toEqual([skillIds[0]!, skillIds[1]!, unused.id]);
+    expect(batch.get(unused.id)).toEqual([]);
+    expect(batch.get(skillIds[0]!)).toEqual([
+      { id: upper.id, name: "Expert-a" },
+      { id: lower.id, name: "expert-z" },
+    ]);
+    expect(batch.get(skillIds[1]!)).toEqual([
+      { id: upper.id, name: "Expert-a" },
+      { id: other.id, name: "expert-m" },
+    ]);
+    for (const skillId of [skillIds[0]!, skillIds[1]!, unused.id]) {
+      expect(batch.get(skillId)).toEqual(
+        await ctx.expertRead.listExpertsUsingSkill(skillId),
+      );
+    }
+
+    const duplicated = await ctx.expertRead.listExpertsUsingSkills([
+      skillIds[0]!,
+      skillIds[0]!,
+    ]);
+    expect(duplicated.size).toBe(1);
+    expect(await ctx.expertRead.listExpertsUsingSkills([])).toEqual(new Map());
+  });
 });
