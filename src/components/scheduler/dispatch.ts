@@ -40,14 +40,16 @@ export async function decideDispatch(input: DispatchInput): Promise<DispatchDeci
   }
 
   const limit = input.maxTasksPerPoll ?? MAX_TASKS_PER_POLL;
-  const dispatched = await input.store.listDispatchedForClient(input.clientId);
+  // 取消中的任务不重发、不占容量；但仍可能在本机运行，digest 门禁继续看全部 dispatched。
+  const allDispatched = await input.store.listDispatchedForClient(input.clientId);
+  const dispatched = allDispatched.filter((row) => row.cancel_requested_at === null);
   const running = new Set(input.report.running.map((item) => item.taskId));
   const finished = new Set(input.report.finished.map((item) => item.taskId));
   const resent = dispatched.filter((row) => !running.has(row.id) && !finished.has(row.id));
 
   const capacity = Math.max(0, Math.min(input.report.free, limit) - resent.length);
   const queued = await input.store.listQueuedForClient(input.clientId, input.now);
-  const activeDigest = dispatched[0]?.skill_set_digest;
+  const activeDigest = allDispatched[0]?.skill_set_digest;
   const fresh = (activeDigest === undefined
     ? pickByDigest(queued)
     : queued.filter((row) => row.skill_set_digest === activeDigest)

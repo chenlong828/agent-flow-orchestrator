@@ -1,4 +1,8 @@
-import { CLIENT_SILENT_MS, RESULT_GRACE_MS } from "../../core/kernel/index.ts";
+import {
+  CANCEL_SETTLE_MS,
+  CLIENT_SILENT_MS,
+  RESULT_GRACE_MS,
+} from "../../core/kernel/index.ts";
 import type { SchedulerDeps } from "./deps.ts";
 import { decideDispatch } from "./dispatch.ts";
 import type { PresenceTracker } from "./presence.ts";
@@ -40,6 +44,7 @@ export function createPollHandler(
       presenceOf: (client) => tracker.get(client),
       silentMs,
       resultGraceMs,
+      cancelSettleMs: deps.cancelSettleMs ?? CANCEL_SETTLE_MS,
       maxAttempts: deps.maxAttempts,
       retryDelayMs: deps.retryDelayMs,
     });

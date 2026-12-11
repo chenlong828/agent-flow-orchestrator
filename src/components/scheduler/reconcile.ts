@@ -9,6 +9,7 @@ export type ReconcileInput = {
   presenceOf: (clientId: string) => Presence | undefined;
   silentMs: number;
   resultGraceMs: number;
+  cancelSettleMs: number;
   maxAttempts: number;
   retryDelayMs: number;
 };
@@ -17,6 +18,23 @@ export type ReconcileInput = {
 export async function reconcileUnreported(input: ReconcileInput): Promise<void> {
   const rows = await input.store.listDispatched();
   for (const row of rows) {
+    const cancelRequestedAt =
+      row.cancel_requested_at === null ? null : new Date(row.cancel_requested_at).getTime();
+    if (cancelRequestedAt !== null) {
+      // 取消中的任务不走静默/超时回队：阈值内等 client 回报，超过阈值由调度器自行结算。
+      if (input.now.getTime() - cancelRequestedAt > input.cancelSettleMs) {
+        await input.db.transaction(async (tx) => {
+          await input.store.settle(tx, {
+            id: row.id,
+            outcome: "cancelled",
+            error: null,
+            now: input.now,
+          });
+        });
+      }
+      continue;
+    }
+
     const seen = input.presenceOf(row.client_id);
     const silent =
       seen?.lastPollAt != null &&

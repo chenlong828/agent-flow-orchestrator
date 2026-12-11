@@ -693,6 +693,67 @@ describe("停止与取消（S-07）", () => {
     expect((await ctx.scheduler.cancelInstances([instanceId])).requested).toBe(1);
     expect((await ctx.scheduler.cancelInstances([instanceId])).requested).toBe(0);
   });
+
+  test("TC-EXC-005 取消超过阈值自行结算 cancelled，阈值前不重发且不占容量", async () => {
+    const clientId = "node-cancel-settle";
+    await bindNode(clientId);
+    const instanceId = await enroll(clientId);
+    const skillId = await createSkill("取消结算技能");
+    const { clock, advance } = mutableClock();
+    const scheduler = schedulerWith(clock);
+
+    const enqueued = await scheduler.enqueue({
+      tasks: [{ instanceId, taskSpacePath: taskSpaceOf(instanceId), nodeId: "n1", prompt: "取消中的任务", timeoutMs: 1000, skillIds: [skillId] }],
+    });
+    const oldTaskId = enqueued.taskIds[0]!;
+    expect((await poll(scheduler, clientId, 1)).tasks.map((task) => task.taskId)).toEqual([
+      oldTaskId,
+    ]);
+    expect((await scheduler.cancelInstances([instanceId])).requested).toBe(1);
+
+    // 阈值前：不重发、不结算，cancelInstances 仍按电平下发。
+    const before = await poll(scheduler, clientId, 0);
+    expect(before.tasks).toEqual([]);
+    expect(before.cancelInstances).toEqual([instanceId]);
+    expect(await scheduler.inspect(oldTaskId)).toMatchObject({ state: "dispatched" });
+
+    // 取消中的旧任务不再占容量：同实例新任务在 free=1 时能派发。
+    const next = await scheduler.enqueue({
+      tasks: [{ instanceId, taskSpacePath: taskSpaceOf(instanceId), nodeId: "n2", prompt: "同实例新任务", timeoutMs: 1000, skillIds: [skillId] }],
+    });
+    const nextTaskId = next.taskIds[0]!;
+    const dispatched = await poll(scheduler, clientId, 1);
+    expect(dispatched.tasks.map((task) => task.taskId)).toEqual([nextTaskId]);
+    expect(dispatched.cancelInstances).toEqual([instanceId]);
+    expect(await scheduler.inspect(oldTaskId)).toMatchObject({ state: "dispatched" });
+
+    // 超过 60000ms 后：调度器自行结算 cancelled，新的在跑任务不受影响。
+    advance(60001);
+    const after = await poll(scheduler, clientId, 1, {
+      running: [{ taskId: nextTaskId, instanceId, startedAt: "2026-11-11T00:00:00.000Z" }],
+    });
+    expect(after.tasks).toEqual([]);
+    expect(after.cancelInstances).toEqual([]);
+    expect(await scheduler.inspect(oldTaskId)).toMatchObject({
+      state: "done",
+      outcome: "cancelled",
+    });
+    expect(await scheduler.inspect(nextTaskId)).toMatchObject({ state: "dispatched" });
+
+    // 已自行结算后，client 迟到的 cancelled 回报不再生效。
+    expect(
+      await scheduler.acceptResult(clientId, {
+        taskId: oldTaskId,
+        attempt: 1,
+        status: "cancelled",
+        message: "",
+        truncated: false,
+        stopReason: null,
+        usage: null,
+        error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已取消" },
+      }),
+    ).toEqual({ taskId: oldTaskId, accepted: false });
+  });
 });
 
 describe("长轮询", () => {

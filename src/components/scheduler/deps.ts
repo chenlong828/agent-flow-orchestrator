@@ -16,5 +16,7 @@ export type SchedulerDeps = {
   retryDelayMs: number;
   silentMs?: number;
   resultGraceMs?: number;
+  /** 取消请求后等待 client 回报的上界；默认来自 CMP-kernel。 */
+  cancelSettleMs?: number;
   maxTasksPerPoll?: number;
 };
