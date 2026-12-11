@@ -1,7 +1,7 @@
 ---
 layer: works
 module: global
-status: closed
+status: frozen
 updated: 2026-12-11
 ---
 

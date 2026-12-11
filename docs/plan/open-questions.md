@@ -19,7 +19,7 @@ updated: 2026-12-11
 | OQ-4 | **首个交付范围**：M4 的最小端到端链路选哪条业务流（工作流定义 → 装配 → 运行 → 观测）？ | 已关闭（2026-10-25）：B1 已完成；首个端到端流程等实际需求出现后另立 `REQ`/工序，不作为当前开放问题。见[归档记录](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。 |
 | OQ-5 | **JSON 请求体上限**：是否设、设多少、超限返回 413 还是 400？ | 已关闭（2026-12-11，用户裁决）：不设 JSON 业务上限，沿用 Bun 默认 128 MB；超限由框架返回 413。等出现明确客户端约束再定数值。 |
 | OQ-6 | **skill store**：是否补一个独立的 skill 读模型/store，还是继续由 catalog + 服务承担？ | 已关闭（2026-12-11，用户裁决）：不建独立 store；`createSkillRead` 作为读模型边界，直接持有 `Db` / `FileStore`。 |
-| OQ-7 | **catalog N+1**：列表/引用投影是否需要在 B4 前批量化？ | 已关闭（2026-12-11，用户裁决 + 工序落地）：列表投影批量化——`SkillRead.getSummaries`、`ExpertRead.listExpertsUsingSkills`、`skill_tag` / `expert_persona` / `expert_skill` 按页批量查询；响应不变。见 [`result.md`](../works/2026-12-11-oq-cleanup/result.md)。 |
+| OQ-7 | **catalog N+1**：列表/引用投影是否需要在 B4 前批量化？ | 已关闭（2026-12-11，用户裁决 + 工序落地）：列表投影批量化——`SkillRead.getSummaries`、`ExpertRead.listExpertsUsingSkills`、`skill_tag` / `expert_persona` / `expert_skill` 按页批量查询；响应不变。见 [`result.md`](../history/works/2026-12-11-oq-cleanup/result.md)。 |
 | OQ-8 | **跨组件公共件**：`toIso`/`escapeLike`/分页是否抽到 `kernel` 或 `platform`？ | 已关闭（2026-11-02）：`toIso` / `escapeLike` / `ensureText` / `buildWhere` 已收敛到 `core/kernel`，expert/skill/workflow 的消费端改为直接引用 kernel；后续只允许在 kernel 定义这些纯函数。分页仍在 kernel。 |
 | OQ-9 | **`SkillService`/`SkillDraftService` 是否拆分**：按读/写/文件/发布拆，还是保持现状？ | 已关闭（2026-12-11）：`SkillDraftService` 已拆为 `draft-drafts` / `draft-files` / `draft-save` 等，无进一步拆分需求。 |
 | OQ-10 | **请求上下文与结构化日志**：字段、采样、请求 ID 传播范围如何定？ | 已关闭（2026-12-11，用户裁决）：当前不做结构化日志/请求上下文；随部署与可观测性需求另立工序。 |
@@ -41,7 +41,7 @@ updated: 2026-12-11
 | OQ-26 | **fan-out 的并发与技能集**：展开批次与 client `maxConcurrent` 如何错峰、单条任务换专家是否允许。 | 已关闭（2026-12-11，用户裁决）：fan-out 行为在二期项目启动时决定，不在本表跟踪；并发 run 冲突已由「同工作区单活跃 run」消除。 |
 | OQ-27 | **session-log 与归档的容量、保留期**：只有单次上传上限，没有保留期、清理与配额。 | 已关闭（2026-12-11，用户裁决）：接受当前 64/512 MiB 单次上限，保留期/配额暂不实现。 |
 | OQ-28 | **节点失败后的原地重试**：是否需要「从失败节点原地重试、复用 task-space」？ | 已关闭（2026-12-11，用户裁决）：不做节点级失败重试；只保留超时/确认续跑。 |
-| OQ-29 | **取消后未被 client 认领的 dispatched 任务占住实例容量**：取消后任务永远停在 `dispatched`，同实例新任务因容量被占用无法派发。 | 已关闭（2026-12-11，用户裁决 + 工序落地）：`cancel_requested_at` 超过 `CANCEL_SETTLE_MS`（60000）仍 `dispatched` → 调度器自行 `done(cancelled)`；取消中的任务不重发、不占容量，但仍参与 digest 门禁。见 `design/components/scheduler/spec.md` §4.3/§4.6、[`result.md`](../works/2026-12-11-oq-cleanup/result.md)。 |
+| OQ-29 | **取消后未被 client 认领的 dispatched 任务占住实例容量**：取消后任务永远停在 `dispatched`，同实例新任务因容量被占用无法派发。 | 已关闭（2026-12-11，用户裁决 + 工序落地）：`cancel_requested_at` 超过 `CANCEL_SETTLE_MS`（60000）仍 `dispatched` → 调度器自行 `done(cancelled)`；取消中的任务不重发、不占容量，但仍参与 digest 门禁。见 `design/components/scheduler/spec.md` §4.3/§4.6、[`result.md`](../history/works/2026-12-11-oq-cleanup/result.md)。 |
 | OQ-30 | **删除 Harness 与运行记录的冲突**：`workflow_run.harness_id` 是 `ON DELETE RESTRICT`。 | 已关闭（2026-11-18）：终态脱钩 + 快照；run 进入 `done` 时清空活跃外键，历史读 `harness_ref_id`/`harness_name`。见 [`2026-11-18-run-asset-detach`](../works/2026-11-18-run-asset-detach/design-proposal.md)。 |
 | OQ-31 | **技能包内 `SKILL.md` 的 `name` 格式**：编排侧用中文展示名，执行端要求 kebab-case。 | 已关闭（2026-11-12，用户裁决方案 A）：`skill` 增 `slug`，包内 frontmatter 与下载文件名改用 `slug`。见 [`2026-11-12-skill-slug`](../works/2026-11-12-skill-slug/result.md)。 |
 | OQ-32 | **实例 `blocked` 后同工作区静默排队**：再次用同一 `workspacePath` 启动会复用 blocked 实例，任务永远 `queued`。 | 已关闭（2026-11-12，用户裁决）：删除 `blocked` 状态，实例只有 `active`/`retired`。见 [`2026-11-12-drop-instance-blocked`](../works/2026-11-12-drop-instance-blocked/result.md)。 |

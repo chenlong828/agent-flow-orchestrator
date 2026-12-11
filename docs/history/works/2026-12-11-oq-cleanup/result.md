@@ -1,7 +1,7 @@
 ---
 layer: works
 module: global
-status: closed
+status: frozen
 updated: 2026-12-11
 procedure: 2026-12-11-oq-cleanup
 level: P1
@@ -32,13 +32,13 @@ level: P1
 | `CMP-catalog` | Skills 列表一次批量 `usedByCount`；Experts 列表/详情一次 `getSummaries`（预览仍只取前 3） |
 | `CMP-scheduler` | `CANCEL_SETTLE_MS=60000`；reconcile 先判取消；dispatch 过滤取消中任务的重发/容量，但保留 digest 门禁 |
 | 测试 | skill/expert/catalog 批量契约测试；scheduler `TC-EXC-005`；既有断言未改 |
-| 文档 | 工序 `brief.md`/`design.md`/`review.md`；决策记录 [`2026-12-11-oq-cleanup-decisions.md`](../../history/decisions/2026-12-11-oq-cleanup-decisions.md) |
+| 文档 | 工序 `brief.md`/`design.md`/`review.md`；决策记录 [`2026-12-11-oq-cleanup-decisions.md`](../../../history/decisions/2026-12-11-oq-cleanup-decisions.md) |
 
 ## 3 验收对照
 
 | 验收项 | 结果 |
 |---|---|
-| 26 条 OQ 有结论与去向，摘要不再声称还有 hold/待定 | 通过，见 [`open-questions.md`](../../plan/open-questions.md) |
+| 26 条 OQ 有结论与去向，摘要不再声称还有 hold/待定 | 通过，见 [`open-questions.md`](../../../plan/open-questions.md) |
 | roadmap 过期计数修正、工序登记 | 通过 |
 | 契约 C-05/超时码/摘要重试/`downloadUrl` 与实现一致 | 通过，§11.8 |
 | scheduler 规格记录取消超时结算 | 通过，§4.3/§4.6 |
@@ -48,7 +48,7 @@ level: P1
 
 ## 4 决策与后续
 
-- 决策记录：[`2026-12-11-oq-cleanup-decisions.md`](../../history/decisions/2026-12-11-oq-cleanup-decisions.md)。
+- 决策记录：[`2026-12-11-oq-cleanup-decisions.md`](../../../history/decisions/2026-12-11-oq-cleanup-decisions.md)。
 - 后续（不阻塞）：client 仓库同步 `executor-http-v3` 契约副本；fan-out 行为在二期项目启动时决定。
 - 明确不做：归档浏览、confirm 等待期快照、结构化日志、失败原地重试、日志保留期/配额（均按用户裁决关闭，见 OQ 表）。
 

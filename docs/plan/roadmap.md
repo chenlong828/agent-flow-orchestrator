@@ -33,7 +33,7 @@ updated: 2026-12-11
 - 已知欠账：无 CI 门禁；文档校验目前只有场景索引（`docs:check`），完整文档树校验待补。
 
 ## 近期完成
-- `2026-12-11-oq-cleanup`（P1）：26 条开放问题全部关闭；执行面契约澄清 C-05 终止范围、`timeout` 超时码、摘要不重试与 `downloadUrl`；catalog 列表批量化与调度器取消超时结算落地；485 pass / 1 skip、quality 0 违规。见 [`result.md`](../works/2026-12-11-oq-cleanup/result.md)、[`决策记录`](../history/decisions/2026-12-11-oq-cleanup-decisions.md)。
+- `2026-12-11-oq-cleanup`（P1）：26 条开放问题全部关闭；执行面契约澄清 C-05 终止范围、`timeout` 超时码、摘要不重试与 `downloadUrl`；catalog 列表批量化与调度器取消超时结算落地；485 pass / 1 skip、quality 0 违规。见 [`result.md`](../history/works/2026-12-11-oq-cleanup/result.md)、[`决策记录`](../history/decisions/2026-12-11-oq-cleanup-decisions.md)。
 - `2026-12-10-run-visibility-pagination`（P2）：运行列表隐藏（`workflow_run.hidden` + `API-61` `PATCH /runs`）与后端分页/多状态筛选契约落地；`SCN-0308` verified、`REQ-0007` delivered，479 pass / 1 skip、quality 0 违规；UI 可见性已接，UI 服务端分页未实现（`OQ-9` 未裁定）。见 [`result.md`](../works/2026-12-10-run-visibility-pagination/result.md)、[`ui-handoff.md`](../works/2026-12-10-run-visibility-pagination/ui-handoff.md)。
 - `2026-12-08-workflow-bundle`（P1）：`REQ-0006` 工作流整体导出/导入落地；新增 `CMP-bundle`、`API-59`/`API-60`，Skill zip 改用 `fflate` 并新增包导入契约；`SCN-0104` verified、`REQ-0006` delivered，474 pass / 1 skip、quality 0 违规。见 [`result.md`](../works/2026-12-08-workflow-bundle/result.md)。
 - `2026-12-03-db-baseline-squash`（P1）：0001–0016 折叠为单基线；备份后重建 `agentflow`/`agentflow_local`，发 0.6.7 并部署 local；schema diff 一致，458 pass / 1 skip。见 [`result.md`](../works/2026-12-03-db-baseline-squash/result.md)。

@@ -1,14 +1,14 @@
 ---
 layer: works
 module: global
-status: closed
+status: frozen
 updated: 2026-12-11
 ---
 
 # P1 影响规格：开放问题清理与执行面契约对齐
 
 > 定级：P1（执行面核心契约语义修订 + 跨四个组件）。用户 2026-12-11 逐条确认方案；确认记录见 §9。
-> 权威落点：契约以 [`executor-http-v3.md`](../../design/contracts/executor-http-v3.md) 为准；组件行为以 `scheduler` / `skill` / `expert` / `catalog` 规格为准；本文只记录本次变更的取舍与 diff。
+> 权威落点：契约以 [`executor-http-v3.md`](../../../design/contracts/executor-http-v3.md) 为准；组件行为以 `scheduler` / `skill` / `expert` / `catalog` 规格为准；本文只记录本次变更的取舍与 diff。
 
 ## 1 业务能力与约束
 

@@ -1,7 +1,7 @@
 ---
 layer: works
 module: global
-status: closed
+status: frozen
 updated: 2026-12-11
 procedure: 2026-12-11-oq-cleanup
 level: P1
@@ -17,7 +17,7 @@ level: P1
 - 10 条当前不再跟踪，关闭；
 - 7 条需要定方案，用户已选择具体方向，其中 OQ-7 与 OQ-29 要在本轮落地，OQ-12/14/15/16 要改契约。
 
-核对与逐条确认记录见本工序 `design.md` §9 与本轮对话；开放问题表见 [`open-questions.md`](../../plan/open-questions.md)。
+核对与逐条确认记录见本工序 `design.md` §9 与本轮对话；开放问题表见 [`open-questions.md`](../../../plan/open-questions.md)。
 
 ## 2 范围
 
