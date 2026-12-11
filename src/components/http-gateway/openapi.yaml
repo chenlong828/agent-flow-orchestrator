@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（67 个），不含 `/healthz`；本文件共 68 个 operation、50 个 path。
+    - `x-api-count` 统计产品业务端点（68 个），不含 `/healthz`；本文件共 69 个 operation、51 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 67
+  x-api-count: 68
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -2369,6 +2369,35 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/runs/{id}/nodes/{nodeId}/prompts":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/NodeId"
+    get:
+      tags:
+      - Run
+      summary: API-62 查询节点历次提示词
+      operationId: listRunNodePrompts
+      x-api-id: API-62
+      x-component-method: run.listNodePrompts
+      description: 返回该节点在本 run 内每次实际下发的 prompt，按 visit 与实际下发顺序排列；同一 visit 可多条；只读，不含 sessionId/attemptId。
+      responses:
+        '200':
+          description: 节点提示词列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RunNodePromptList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
   "/api/v1/runs/{id}/nodes/{nodeId}/session":
     parameters:
     - "$ref": "#/components/parameters/Actor"
@@ -4483,6 +4512,72 @@ components:
           format: uuid
           description: 新建运行 ID（UUIDv7）。
       description: 启动运行响应；详情通过 GET /runs/{id} 获取。
+    RunNodePrompt:
+      description: 节点一次实际下发的提示词；prompt 是 task.prompt 原文。
+      type: object
+      required:
+      - visit
+      - taskId
+      - attempt
+      - state
+      - prompt
+      - createdAt
+      - dispatchedAt
+      - finishedAt
+      properties:
+        visit:
+          type: integer
+          minimum: 1
+          description: 该节点的第几轮执行。
+        taskId:
+          type: string
+          format: uuid
+          description: 本次下发对应的调度任务 ID。
+        attempt:
+          type: integer
+          minimum: 1
+          description: 当前尝试序号；超时续跑递增，prompt 不变。
+        state:
+          type: string
+          enum:
+          - queued
+          - dispatched
+          - done
+          description: 调度器视角的任务状态。
+        prompt:
+          type: string
+          description: 下发时的 prompt 原文，不重新组装、不截断。
+        createdAt:
+          type: string
+          format: date-time
+          description: 任务创建时间。
+        dispatchedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 最近一次下发时间；未下发为 null。
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 结算时间；未结算为 null。
+    RunNodePromptList:
+      description: 节点历次提示词列表；按 visit 升序，同 visit 按 createdAt 升序。
+      type: object
+      required:
+      - runId
+      - nodeId
+      - items
+      properties:
+        runId:
+          type: string
+          format: uuid
+        nodeId:
+          type: string
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/RunNodePrompt"
     RunNodeView:
       type: object
       required:
@@ -4638,6 +4733,7 @@ components:
         required:
         - workspacePath
         - taskSpacePath
+        - intentMarkdown
         - autoConfirm
         - finalMessage
         - error
@@ -4650,6 +4746,9 @@ components:
           taskSpacePath:
             type: string
             description: 服务端拼接的 task-space 绝对路径。
+          intentMarkdown:
+            type: string
+            description: 启动诉求原文；启动时冻结，start 节点 prompt 使用同一份内容。
           autoConfirm:
             type: boolean
             description: 是否自动通过 confirm 节点。

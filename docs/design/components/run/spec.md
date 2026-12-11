@@ -128,10 +128,31 @@ type RunDetail = RunSummary & {
   graph: WorkflowGraph;        // 启动时冻结；工作流删除后仍可展示
   workspacePath: string;
   taskSpacePath: string;
+  intentMarkdown: string;      // 启动诉求原文；启动时冻结，start 节点 prompt 使用同一份内容
   autoConfirm: boolean;
   finalMessage: string | null;
   error: { code: string; message: string } | null;
   nodes: RunNodeView[];
+};
+
+/** 调度器任务状态在 run 公开契约里的闭集；不把 TaskState 类型带进 HTTP DTO。 */
+type RunNodePromptState = "queued" | "dispatched" | "done";
+
+type RunNodePromptView = {
+  visit: number;
+  taskId: string;
+  attempt: number;
+  state: RunNodePromptState;
+  prompt: string;              // task.prompt 原文；不重新组装、不截断
+  createdAt: string;
+  dispatchedAt: string | null;
+  finishedAt: string | null;
+};
+
+type RunNodePromptList = {
+  runId: string;
+  nodeId: string;
+  items: RunNodePromptView[];  // visit 升序，同 visit 按 createdAt 升序
 };
 
 type RunSummary = {
@@ -259,6 +280,9 @@ type RunService = {
   get(runId: string): Promise<RunDetail>;
   list(query: RunQuery): Promise<Page<RunSummary>>;
 
+  /** 调试只读：该节点每次实际下发的 prompt；同一 visit 可多条。 */
+  listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList>;
+
   /** 批量设置列表可见性；隐藏只允许 done，整批原子且幂等。 */
   setVisibility(input: RunVisibilityPatch): Promise<RunVisibilityResult>;
 
@@ -292,7 +316,8 @@ type RunService = {
 | `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；幂等：同决策重复提交返回当前详情 |
 | `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；scheduler 先重开 task，再在同一事务写 run_node/run；已 dispatched 幂等 |
 | `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；先置 run 终态再取消实例任务 |
-| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集 |
+| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；`intentMarkdown` 只在详情返回 |
+| `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts` 按 run 时间窗取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
 | `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；对每个 `running`/`waiting_confirm` run 调 `advance` |
@@ -473,6 +498,17 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - 确认点等待期间没有在跑任务，调度器任务已 `done`；`CMP-scheduler` 不需要新增状态或语义。
 - 若 `row.session_id` 为空，`decide` 返回 `InvalidStateError`（无法续跑），不偷偷新建 session。
 
+### 4.10 启动诉求与提示词历史（只读）
+
+- **最初请求**：`RunDetail.intentMarkdown` 直接取 `workflow_run.intent_markdown`，启动时冻结，与 start 节点 prompt 的 `[启动诉求原文]` 同源；只随 `RunDetail` 返回（列表不带），上限 256 KiB。UI 不读 task-space 的 `intent.md` 兜底。
+- **提示词历史**：一条 item 对应 `task` 表一行（一次实际下发），不是只看 `run_node.task_id`。`run_node.task_id` 只保留该 visit 最后一次下发；确认点续跑会替换锚点，旧 task 仍在。
+- **visit 归属**：以每个 `run_node` 行的当前 `task_id` 为锚点，把「上一锚点之后、本锚点之前（含）」的 task 归入该 visit；同一 visit 因此可以有多条。锚点之后多出的 task（派发已提交、节点行读取更早的竞态）归最后一轮，不丢弃。锚点指向的 task 已不存在则跳过该锚点。
+- **run 时间窗**：同一 `instance_id` 会被同一工作区的串行 run 复用，`listTaskPrompts` 必须带 `run.created_at` → `run.finished_at`（active 到 `clock.now()`）的时间窗；同工作区并发 run 由 `run_conflict` 阻止，当前模型下窗口不重叠。
+- **原文**：`prompt` 原样取 `task.prompt`，不在读取时重新 `composeNodePrompt`，避免专家/工作流演进后历史漂移；不摘要、不截断、不缓存。
+- **状态时序**：`state` 是调度器 task 的当下值，允许比 run 详情晚一拍；调试面接受，不在读取时做状态推断。
+- 节点不在图快照 → `NotFoundError`；节点在图中但从未派发（含 `confirm`）→ `items: []`，不是 404。
+- 本轮不提供 `visit` 过滤、分页、搜索或下载；若未来允许同一 instance 并发 run，需改在 task 上持久化 `run_id`/`visit`，时间窗方案失效。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -481,7 +517,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - `CMP-expert` 的 `ExpertRead.get`（取 `skillIds` 与 `enabled`）；
 - `CMP-harness` 的 `HarnessRead.get`（`harnessId → clientId` 与 `enabled`）；
 - `CMP-instance` 的 `InstanceService.enroll` / `get`（登记与读工作区）；
-- `CMP-scheduler` 的 `SchedulerService.enqueue` / `cancelInstances` / `inspect`，以及 `SchedulerPresenceRead.presence`（只读能力）；
+- `CMP-scheduler` 的 `SchedulerService.enqueue` / `cancelInstances` / `inspect`，以及 `SchedulerPresenceRead.presence`、`SchedulerPromptRead.listTaskPrompts`（只读能力）；
 - `CMP-kernel` 的 `FileStore` 端口、`ClientRunFiles`/`ClientSessionObservability` 端口、`Clock`、`IdGenerator`、错误类型、分页；
 - `CMP-platform` 的 `Db`（事务与查询）。
 
@@ -517,6 +553,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | 契约 | `RunSummary.workflowName`/`harnessName`、`RunDetail.graph`、`RunNodeView.expertName` 在 HTTP 响应中可读；`workflowId` 过滤按 `workflow_ref_id` 命中已删除工作流的历史 run |
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
 | 可见性 | 默认列表排除隐藏；`hidden=true/all` 分别查看已隐藏/全部；详情仍可读；批量隐藏/取消隐藏幂等且任一非 `done` 整批拒绝；`state` 多值并集与分页 `total`/`offset` 叠加正确 |
+| 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 连续两次 run 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
 | prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行

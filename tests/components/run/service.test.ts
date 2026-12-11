@@ -321,6 +321,26 @@ describe("CMP-run 启动与推进", () => {
     expect(detail.archiveState).toBe("pending");
   });
 
+  test("详情返回启动诉求原文；列表摘要不含 intentMarkdown", async () => {
+    const h = await makeHarness(graphLinear);
+    const intentMarkdown = "# 启动诉求\n\n实现登录接口，保留原有校验。\n";
+    const started = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/intent",
+      intentMarkdown,
+      actor: null,
+    });
+    expect(started.intentMarkdown).toBe(intentMarkdown);
+
+    const detail = await h.runService.get(started.runId);
+    expect(detail.intentMarkdown).toBe(intentMarkdown);
+
+    const list = await h.runService.list({ page: { limit: 10, offset: 0 } });
+    expect(list.items).toHaveLength(1);
+    expect("intentMarkdown" in list.items[0]!).toBe(false);
+  });
+
   test("缺日志报结果返回 session_log_missing，任务不结算", async () => {
     const h = await makeHarness(graphLinear);
     const run = await h.runService.start({

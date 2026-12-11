@@ -1,6 +1,8 @@
 import {
   TaskNotFoundError,
   ValidationError,
+  toIso,
+  toIsoOrNull,
 } from "../../core/kernel/index.ts";
 import { createCancelHandler } from "./control.ts";
 import type { SchedulerDeps } from "./deps.ts";
@@ -10,18 +12,32 @@ import { createPollHandler } from "./poll.ts";
 import { createPresenceTracker } from "./presence.ts";
 import { createResultHandler } from "./result.ts";
 import { createResumeHandler } from "./resume.ts";
-import { createSchedulerStore } from "./store.ts";
+import { createSchedulerStore, type TaskRow } from "./store.ts";
 import { createWaiters } from "./waiters.ts";
 import { ensureClientId, ensureUuid } from "./validate.ts";
 import type {
   SchedulerPresenceRead,
+  SchedulerPromptRead,
   SchedulerService,
+  TaskPromptView,
   TaskSnapshot,
 } from "./types.ts";
 
 export type { SchedulerDeps } from "./deps.ts";
 
-export type SchedulerHandle = SchedulerService & SchedulerPresenceRead;
+export type SchedulerHandle = SchedulerService & SchedulerPresenceRead & SchedulerPromptRead;
+
+function promptView(row: TaskRow): TaskPromptView {
+  return {
+    taskId: row.id,
+    attempt: row.attempt,
+    state: row.state,
+    prompt: row.prompt,
+    createdAt: toIso(row.created_at),
+    dispatchedAt: toIsoOrNull(row.dispatched_at),
+    finishedAt: toIsoOrNull(row.finished_at),
+  };
+}
 
 export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
   const store = createSchedulerStore(deps.db);
@@ -44,6 +60,23 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
     presence: async (clientIds) => {
       if (!Array.isArray(clientIds)) throw new ValidationError("clientIds", "必须是数组");
       return tracker.views(clientIds);
+    },
+    listTaskPrompts: async (input) => {
+      const instanceId = ensureUuid(input.instanceId, "instanceId");
+      if (
+        typeof input.nodeId !== "string"
+        || input.nodeId.trim() === ""
+        || input.nodeId.length > 200
+      ) {
+        throw new ValidationError("nodeId", "长度必须是 1–200");
+      }
+      const rows = await store.listByInstanceNodeBetween(
+        instanceId,
+        input.nodeId,
+        input.from,
+        input.to,
+      );
+      return rows.map(promptView);
     },
   };
 }

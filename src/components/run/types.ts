@@ -107,10 +107,32 @@ export type RunDetail = RunSummary & {
   graph: WorkflowGraph;
   workspacePath: string;
   taskSpacePath: string;
+  /** 启动诉求原文；启动时冻结，start 节点 prompt 使用同一份内容。 */
+  intentMarkdown: string;
   autoConfirm: boolean;
   finalMessage: string | null;
   error: { code: string; message: string } | null;
   nodes: RunNodeView[];
+};
+
+/** 调度器任务状态在 run 公开契约里的闭集；不把 TaskState 类型带进 HTTP DTO。 */
+export type RunNodePromptState = "queued" | "dispatched" | "done";
+
+export type RunNodePromptView = {
+  visit: number;
+  taskId: string;
+  attempt: number;
+  state: RunNodePromptState;
+  prompt: string;
+  createdAt: string;
+  dispatchedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type RunNodePromptList = {
+  runId: string;
+  nodeId: string;
+  items: RunNodePromptView[];
 };
 
 export type RunQuery = {
@@ -258,6 +280,8 @@ export type RunService = {
   resumeNode(input: ResumeNodeInput): Promise<RunDetail>;
   cancel(runId: string, actor?: string): Promise<RunDetail>;
   get(runId: string): Promise<RunDetail>;
+  /** 调试只读：该节点每次实际下发的 prompt；同一 visit 可多条。 */
+  listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList>;
   list(query: RunQuery): Promise<Page<RunSummary>>;
   /** 批量设置列表可见性；隐藏只允许 done，整批原子且幂等。 */
   setVisibility(input: RunVisibilityPatch): Promise<RunVisibilityResult>;

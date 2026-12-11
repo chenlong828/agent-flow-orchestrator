@@ -154,6 +154,30 @@ export type SchedulerPresenceRead = {
   presence(clientIds: string[]): Promise<ClientPresenceView[]>;
 };
 
+/** 调试只读视图：一次实际下发的提示词；不含 session 与执行面内部字段。 */
+export type TaskPromptView = {
+  taskId: string;
+  attempt: number;
+  state: TaskState;
+  prompt: string;
+  createdAt: string;
+  dispatchedAt: string | null;
+  finishedAt: string | null;
+};
+
+/**
+ * 提示词历史读端口。只列出某 instance 某节点在 [from, to] 内创建的全部 task，
+ * 包含被确认点续跑替换掉的旧 task；按 created_at 升序。
+ */
+export type SchedulerPromptRead = {
+  listTaskPrompts(input: {
+    instanceId: string;
+    nodeId: string;
+    from: Date;
+    to: Date;
+  }): Promise<TaskPromptView[]>;
+};
+
 export type SchedulerService = {
   enqueue(input: EnqueueInput, options?: EnqueueOptions): Promise<EnqueueResult>;
   /** 单客户端唤醒；`enqueue` 缺省路径在提交后自动调用，传入 `tx` 时由调用方调用。 */

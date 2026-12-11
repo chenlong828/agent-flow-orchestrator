@@ -193,6 +193,28 @@ type SchedulerService = {
 type SchedulerPresenceRead = {
   presence(clientIds: string[]): Promise<ClientPresenceView[]>;
 };
+
+/** 调试只读视图：一次实际下发的提示词；不含 session 与执行面内部字段。 */
+type TaskPromptView = {
+  taskId: string;
+  attempt: number;
+  state: TaskState;
+  prompt: string;
+  createdAt: string;
+  dispatchedAt: string | null;
+  finishedAt: string | null;
+};
+
+/** 提示词历史读端口；只读投影，不改变任务状态机。 */
+type SchedulerPromptRead = {
+  /** 某 instance 某节点在 [from, to] 内创建的全部 task（含被确认点续跑替换的旧 task），按 created_at 升序。 */
+  listTaskPrompts(input: {
+    instanceId: string;
+    nodeId: string;
+    from: Date;
+    to: Date;
+  }): Promise<TaskPromptView[]>;
+};
 ```
 
 ### 3.2 方法契约
@@ -208,6 +230,7 @@ type SchedulerPresenceRead = {
 | `cancelInstances` | 取消实例任务 | `instanceIds` | `{requested}` | `ValidationError` | 幂等；按实例去重 |
 | `inspect` | 读任务快照 | `taskId` | `TaskSnapshot` | `TaskNotFoundError` | 只读 |
 | `presence` | 读 client 观测 | `clientIds[]` | `ClientPresenceView[]` | `DatabaseUnavailableError` | 只读；未观测过的 client 返回 `lastPollAt=null`、`free=null`、`running=0`、`capabilities=[]` |
+| `listTaskPrompts` | 读提示词历史 | `instanceId`、`nodeId`、`from`、`to` | `TaskPromptView[]` | `ValidationError`（`instanceId` 非 UUID / `nodeId` 为空或超 200） | 只读；按 `created_at`、`id` 升序；不取锁、不改状态；调用方负责用 run 时间窗限定串行 run |
 
 - 错误类型定义在 [`CMP-kernel`](../kernel/spec.md)；`TaskNotFoundError` 对应 `404 task_not_found`，与「任务不存在」同义，用于 `P-02` 与未知 `taskId`。
 - `enqueue` 与 `poll` 的入参使用领域类型，不出现 HTTP 头、协议版本或 DTO 字段名；`CMP-http-gateway` 负责映射。
@@ -316,6 +339,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 
 - 实例首次派发时绑定 `clientId`（以 `CMP-instance` 登记为准），之后该实例的任务只发给该 client；`S-02` 的重派不跨 client。跨 client 改派需要运维在 `CMP-instance` 显式改绑（另立管理面，当前不做）。
 - `inspect` 只读任务快照，供排障、验收与后续只读面使用；**运行编排的启动恢复**也用它：`CMP-run.resumePending` 对 `dispatched` 的节点按 `taskId` 对账。契约 §12 的只读状态端点仍未定，不在本组件新增对外端点。
+- `listTaskPrompts` 是 `task` 上 prompt 历史的**只读投影**：`task` 仍是唯一权威与唯一写入口，本方法不写、不外泄 session/attempt 内部 ID；同一 instance 被串行 run 复用，调用方（`CMP-run`）必须用 run 时间窗限定，调度器不做 run 归属推断。`task` 没有 `run_id`/`visit` 列，本轮不加。
 
 ### 4.8 节点可用性与派发门禁
 
@@ -366,6 +390,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等 |
 | 节点门禁 | 节点未绑定/停用 → 不派发且 `attempt` 不变；节点恢复后继续派发；在跑任务在停用后仍完成 |
 | presence | 未 poll 过返回 `null`；poll 后返回时间、`free`、在跑数；重启后回到 `null` 直到首次 poll |
+| 提示词读端口 | 时间窗内按 `created_at` 升序返回，含同节点被替换的旧 task；时间窗外、别的 node/instance 不返回；空结果 `[]`；非法 `instanceId`/`nodeId` 抛 `ValidationError` |
 | 长轮询 | 无任务挂起到 `holdMs` 返回空；`enqueue` 唤醒等待者；`nextPollAfterMs=0` |
 | 架构 | 只依赖 `instance` 读契约、`kernel`、`platform`；无 HTTP 类型；无跨组件 store 导入 |
 

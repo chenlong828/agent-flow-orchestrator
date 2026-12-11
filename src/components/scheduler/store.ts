@@ -180,6 +180,15 @@ function createTaskReads(db: Db) {
           order by t.id asc`,
         [clientId],
       ),
+
+    /** 提示词历史只读：同一 instance 上的串行 run 共享 instance，调用方用时间窗限定本次 run。 */
+    listByInstanceNodeBetween: (instanceId: string, nodeId: string, from: Date, to: Date) =>
+      db.query<TaskRow>(
+        `${SELECT} where t.instance_id = $1 and t.node_id = $2
+            and t.created_at >= $3 and t.created_at <= $4
+          order by t.created_at asc, t.id asc`,
+        [instanceId, nodeId, from, to],
+      ),
   };
 }
 

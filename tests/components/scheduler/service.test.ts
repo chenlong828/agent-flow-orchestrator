@@ -903,3 +903,97 @@ describe("入队事务与唤醒顺序（派发原子性）", () => {
     expect(decision.tasks[0]!.nodeId).toBe("n1");
   });
 });
+
+describe("提示词历史只读端口（API-62 数据来源）", () => {
+  test("时间窗内按创建时间升序返回，含同节点被替换的旧 task", async () => {
+    const clientId = "node-prompts";
+    await bindNode(clientId);
+    const instanceId = await enroll(clientId);
+    const skillId = await createSkill("提示词技能");
+    const { clock, advance } = mutableClock();
+    const scheduler = schedulerWith(clock);
+    const taskSpacePath = taskSpaceOf(instanceId);
+    const first = await scheduler.enqueue({
+      tasks: [
+        { instanceId, nodeId: "n1", prompt: "初始提示词", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+      ],
+    });
+    advance(1000);
+    const second = await scheduler.enqueue({
+      tasks: [
+        { instanceId, nodeId: "n1", prompt: "确认后续跑", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+      ],
+    });
+    advance(1000);
+    await scheduler.enqueue({
+      tasks: [
+        { instanceId, nodeId: "n2", prompt: "别的节点", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+      ],
+    });
+    const otherInstance = await enroll("node-prompts-other");
+    await scheduler.enqueue({
+      tasks: [
+        {
+          instanceId: otherInstance,
+          nodeId: "n1",
+          prompt: "别的实例",
+          taskSpacePath: taskSpaceOf(otherInstance),
+          timeoutMs: 1800000,
+          skillIds: [skillId],
+        },
+      ],
+    });
+
+    const all = await scheduler.listTaskPrompts({
+      instanceId,
+      nodeId: "n1",
+      from: new Date("2026-11-11T00:00:00.000Z"),
+      to: new Date("2026-11-11T00:00:02.000Z"),
+    });
+    expect(all.map((item) => item.prompt)).toEqual(["初始提示词", "确认后续跑"]);
+    expect(all[0]).toMatchObject({
+      taskId: first.taskIds[0]!,
+      attempt: 1,
+      state: "queued",
+      createdAt: "2026-11-11T00:00:00.000Z",
+      dispatchedAt: null,
+      finishedAt: null,
+    });
+    expect(all[1]!.taskId).toBe(second.taskIds[0]!);
+
+    const windowed = await scheduler.listTaskPrompts({
+      instanceId,
+      nodeId: "n1",
+      from: new Date("2026-11-11T00:00:01.000Z"),
+      to: new Date("2026-11-11T00:00:02.000Z"),
+    });
+    expect(windowed.map((item) => item.prompt)).toEqual(["确认后续跑"]);
+
+    const empty = await scheduler.listTaskPrompts({
+      instanceId,
+      nodeId: "n9",
+      from: new Date("2026-11-11T00:00:00.000Z"),
+      to: new Date("2026-11-11T00:01:00.000Z"),
+    });
+    expect(empty).toEqual([]);
+  });
+
+  test("非法 instanceId 与 nodeId 抛出校验错误", async () => {
+    const { clock } = mutableClock();
+    const scheduler = schedulerWith(clock);
+    const window = {
+      from: new Date("2026-11-11T00:00:00.000Z"),
+      to: new Date("2026-11-11T00:01:00.000Z"),
+    };
+    await expect(
+      scheduler.listTaskPrompts({ instanceId: "not-uuid", nodeId: "n1", ...window }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      scheduler.listTaskPrompts({
+        instanceId: "0191f2f0-3333-7000-8000-000000000001",
+        nodeId: "",
+        ...window,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+});

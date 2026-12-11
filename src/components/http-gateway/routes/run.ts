@@ -49,6 +49,7 @@ function routeNodeResource(
   if (segments.length === 5 && segments[4] === "decision") return decide(ctx, runService, runId, nodeId);
   if (segments.length === 5 && segments[4] === "resume") return resumeNode(ctx, runService, runId, nodeId);
   if (segments.length === 5 && segments[4] === "session-log") return sessionLog(ctx, runService, runId, nodeId);
+  if (segments.length === 5 && segments[4] === "prompts") return nodePrompts(ctx, runService, runId, nodeId);
   if (segments[4] === "session") return routeSessionResource(ctx, runService, runId, nodeId, segments);
   throw new NotFoundError("路径", ctx.path);
 }
@@ -252,6 +253,16 @@ async function resumeNode(
       actor: actorFrom(ctx.request, ctx.deps.actor) ?? null,
     }),
   );
+}
+
+async function nodePrompts(
+  ctx: RouteContext,
+  runService: RunService,
+  runId: string,
+  nodeId: string,
+): Promise<Response> {
+  if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
+  return json(await runService.listNodePrompts({ runId, nodeId }));
 }
 
 async function sessionLog(

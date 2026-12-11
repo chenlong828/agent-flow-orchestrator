@@ -34,6 +34,7 @@ export function createRunService(deps: RunDeps): RunService {
     resumeNode: commands.resumeNode,
     cancel: commands.cancel,
     get: queries.get,
+    listNodePrompts: queries.listNodePrompts,
     list: queries.list,
     setVisibility: commands.setVisibility,
     readSessionLog: artifacts.readSessionLog,

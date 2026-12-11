@@ -32,9 +32,9 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(50);
-    expect(operations).toHaveLength(68);
-    expect(spec.info["x-api-count"]).toBe(67);
+    expect(Object.keys(spec.paths)).toHaveLength(51);
+    expect(operations).toHaveLength(69);
+    expect(spec.info["x-api-count"]).toBe(68);
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -158,13 +158,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(9);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(99);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(101);
     expect(Object.keys(spec.components.responses)).toHaveLength(10);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(637);
+    expect(refs.length).toBe(647);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -185,5 +185,38 @@ describe("OpenAPI 契约结构", () => {
     ]);
     expect(spec.paths["/docs"]).toBeUndefined();
     expect(spec.paths["/openapi.yaml"]).toBeUndefined();
+  });
+});
+
+describe("运行提示词契约", () => {
+  test("RunDetail 含 intentMarkdown；API-62 与 RunNodePrompt 形状稳定", () => {
+    const runDetail = spec.components.schemas.RunDetail;
+    const detailPart = runDetail.allOf[1];
+    expect(detailPart.required).toContain("intentMarkdown");
+    expect(detailPart.properties.intentMarkdown.type).toBe("string");
+
+    const operation = spec.paths["/api/v1/runs/{id}/nodes/{nodeId}/prompts"].get;
+    expect(operation["x-api-id"]).toBe("API-62");
+    expect(operation.operationId).toBe("listRunNodePrompts");
+    expect(operation["x-component-method"]).toBe("run.listNodePrompts");
+    expect(operation.responses["200"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunNodePromptList",
+    );
+
+    const prompt = spec.components.schemas.RunNodePrompt;
+    expect(prompt.required).toEqual([
+      "visit",
+      "taskId",
+      "attempt",
+      "state",
+      "prompt",
+      "createdAt",
+      "dispatchedAt",
+      "finishedAt",
+    ]);
+    expect(prompt.properties.state.enum).toEqual(["queued", "dispatched", "done"]);
+    expect(prompt.properties.dispatchedAt.nullable).toBe(true);
+    expect(prompt.properties.finishedAt.nullable).toBe(true);
+    expect(spec.components.schemas.RunNodePromptList.required).toEqual(["runId", "nodeId", "items"]);
   });
 });
