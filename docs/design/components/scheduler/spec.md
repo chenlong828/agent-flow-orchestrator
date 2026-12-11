@@ -3,7 +3,7 @@ layer: design
 module: scheduler
 status: active
 component: CMP-scheduler
-updated: 2026-11-11
+updated: 2026-12-11
 ---
 
 # `CMP-scheduler` 组件规格
@@ -253,6 +253,7 @@ done(timeout) ──resumeTask──▶ queued（attempt+1，resumeSessionId）
 2. **静默回队**：`now - C.lastPollAt > clientSilentMs`（契约常量 120000）→ C 上的 `dispatched` 任务回到 `queued`，`attempt + 1`，`notBefore = now`。
 3. **超时回队**（未收到结果）：`now > dispatchedAt + timeoutMs + resultGraceMs`（契约常量 `resultGraceMs=60000`）→ 回到 `queued`，`attempt + 1`，`notBefore = now + taskRetryDelayMs`。
 4. **失败结果**：不回队，直接结算（§4.5）。
+5. **取消超时结算**：`cancelRequestedAt` 非空且 `now - cancelRequestedAt > cancelSettleMs`（常量 60000）→ `done(cancelled)`，不依赖 client 回报；取消中的任务不再进入未确认重发，也不占 `S-04` 容量。阈值到点前仍保持 `dispatched`，继续下发 `cancelInstances`。
 
 - 重派后 `tasks` 只回**同一 client**（实例粘性，见 §4.7）；`S-02` 允许重派，但本组件把「另一个 client」排除在外。
 - 重派可能与旧副本重叠；旧副本结果先到则照常接受（`S-08`），新副本结果回 `accepted=false`。这是契约 §8 的既定代价。
@@ -308,7 +309,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 ### 4.6 停止与取消（`S-07`）
 
 - `requestStop(clientId)`：该 client 的 `poll` 返回 `stop: true` 且 `tasks: []`，直到 client 退出。停止不迁移任务：该 client 的 `queued` 任务保持在队，等待该 client 恢复或运维改派（跨 client 改派见 §4.7）。
-- `cancelInstances(instanceIds)`：对命中实例的在跑任务置 `cancelRequestedAt`，`poll` 持续回 `cancelInstances` 直到这些任务结算或不再出现在 `running[]`；未下发任务直接 `done(cancelled)`；`queued` 任务从队列移除。
+- `cancelInstances(instanceIds)`：对命中实例的在跑任务置 `cancelRequestedAt`，`poll` 继续回 `cancelInstances` 直到这些任务结算；未下发任务直接 `done(cancelled)`；`queued` 任务从队列移除。取消中的任务不再重发、不占容量；超过 `cancelSettleMs`（60000）仍未结算时，调度器自行 `done(cancelled)`，不依赖 client 回报。
 - 电平信号幂等：重复请求不重复计数；取消生效以任务结算为准，不以 client 回执为准。
 
 ### 4.7 实例粘性与排障读口
@@ -362,7 +363,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | `S-08` | 首份 `accepted=true`、第二份 `accepted=false`；未知 `taskId` → `TaskNotFoundError`；旧副本先到结果被接受；已结算 attempt 的迟到结果被拒绝 |
 | 人工续跑 | `done(timeout)` 经 `resumeTask` 变 `queued`、`attempt+1`、`resumeSessionId`；非 timeout 不可重开；重复调用幂等；重开后旧 attempt 结果被拒绝 |
 | 结算策略 | 上表每类 `status`/`class` 各一例，均直接 `done` 且不再派发；未回报回队用尽 `taskMaxAttempts` 后 `done(failed)`；退避期不派发 |
-| 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；重复请求幂等 |
+| 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等 |
 | 节点门禁 | 节点未绑定/停用 → 不派发且 `attempt` 不变；节点恢复后继续派发；在跑任务在停用后仍完成 |
 | presence | 未 poll 过返回 `null`；poll 后返回时间、`free`、在跑数；重启后回到 `null` 直到首次 poll |
 | 长轮询 | 无任务挂起到 `holdMs` 返回空；`enqueue` 唤醒等待者；`nextPollAfterMs=0` |

@@ -3,7 +3,7 @@ layer: design
 module: expert
 status: current
 component: CMP-expert
-updated: 2026-11-26
+updated: 2026-12-11
 ---
 
 # `CMP-expert` 组件规格
@@ -53,6 +53,7 @@ type ExpertRead = {
   list(query: ExpertQuery): Promise<Page<ExpertSummary>>; // 含 skillCount/refCount/skillIds
   get(id: string): Promise<ExpertDetail>; // 详情含 skillIds，由 catalog 解析名称
   listExpertsUsingSkill(skillId: string): Promise<ExpertReference[]>;
+  listExpertsUsingSkills(skillIds: string[]): Promise<Map<string, ExpertReference[]>>;
   statuses(expertIds: string[]): Promise<Record<string, boolean>>;
 };
 ```
@@ -61,7 +62,7 @@ type ExpertRead = {
 - `create` 可带可选的有序 `skillIds`，与专家根同事务写入；省略则 Skill 装配为空。
 - `update` 是职责范围/人设/角色定位的全量替换，不接收 Skill 列表；`updateAggregate` 是聚合部分更新：省略字段不变，数组字段传入即整体替换，空数组清空，一次事务、一次递增 `revision`。
 - `setSkills` 保留为独立装配端点；校验目标存在、无重复、顺序数组即位置；任一失败整批回滚。
-- `listExpertsUsingSkill` 供 `catalog` 与引用检查使用，返回专家摘要，不返回装配内部行。
+- `listExpertsUsingSkill` 供 `catalog` 与引用检查使用，返回专家摘要，不返回装配内部行；`listExpertsUsingSkills` 为其批量形式，返回包含全部输入 key 的 Map，无引用为空数组。
 - 专家删除先经 `ReferenceGuard.check("expert")` 查工作流与未终态 run 引用；guard 非空抛 `ReferencedError`，外键冲突翻译为同码错误。`statuses` 供 `CMP-workflow` 的 `ExpertStatusReader` 端口只读查询启停状态。
 
 ### 3.1 领域类型
@@ -130,6 +131,7 @@ type ExpertReference = { id: string; name: string };
 | `list` | 列表查询 | `ExpertQuery` | `Page<ExpertSummary>` | `ValidationError` | 读；含有序 `skillIds`；`ids` 在 SQL 层过滤 |
 | `get` | 详情查询 | `id` | `ExpertDetail` | `NotFoundError` | 读 |
 | `listExpertsUsingSkill` | 查询引用 Skill 的专家 | `skillId` | `ExpertReference[]` | 无 | 读，供 catalog/引用检查 |
+| `listExpertsUsingSkills` | 批量查询引用多个 Skill 的专家 | `skillIds[]` | `Map<string, ExpertReference[]>` | 无 | 一条 `expert_skill` join 查询；含全部输入 key，空数组表示无引用 |
 | `statuses` | 批量查询专家启停状态 | `expertIds[]` | `Record<string,boolean>` | 无 | 读，供工作流校验端口 |
 
 `SkillNotFoundError` 是组件内对 Skill 装配目标不存在的可读错误，继承 `ValidationError`。
@@ -149,7 +151,7 @@ type ExpertReference = { id: string; name: string };
 - 存储：创建含职责范围 Markdown、创建即 Skill 装配、更新整体替换人设、聚合部分更新、启停、删除级联。
 - 装配：整体替换 Skill；重复目标（ID 或 slug）/不存在目标；`create` / `updateAggregate` 任一步失败整批回滚；`revision` 只递增一次。
 - 装配入口断言：同一专家内 Skill `slug` 重复时 `create` / `updateAggregate` / `setSkills` 均返回 `ValidationError`，装配与 `revision` 不变。
-- 读契约：列表筛选、列表含有序 `skillIds`、详情、`listExpertsUsingSkill`、`statuses`；`refCount` 与工作流引用计数一致。
+- 读契约：列表筛选、列表含有序 `skillIds`、详情、`listExpertsUsingSkill`、`listExpertsUsingSkills`、`statuses`；`refCount` 与工作流引用计数一致。
 - 列表候选集：`ids` 指定时只返回这些 ID 的专家，分页与 `total` 按过滤后集合计算；`ids=[]` 返回空页。`CMP-expert` 不感知工作流，候选集由 `CMP-catalog` 传入。
 - 删除：被工作流或未终态 run 引用返回 `ReferencedError`，引用项 `type="workflow"`/`type="run"`；无引用 204。
 - 契约：对应 REST 端点 3 正 1 反在 `http-gateway` 规格中列明；`PATCH /experts/{id}` 覆盖省略不变、数组替换、空数组清空与旧版本冲突。

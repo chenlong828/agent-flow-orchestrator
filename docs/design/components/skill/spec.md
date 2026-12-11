@@ -3,7 +3,7 @@ layer: design
 module: skill
 status: current
 component: CMP-skill
-updated: 2026-12-08
+updated: 2026-12-11
 ---
 
 # `CMP-skill` 组件规格
@@ -88,6 +88,7 @@ type SkillRead = {
   list(query: SkillQuery): Promise<Page<SkillSummary>>;
   get(id: string): Promise<SkillDetail>;
   getSummary(id: string): Promise<SkillSummary>;
+  getSummaries(ids: string[]): Promise<SkillSummary[]>;
   getDocument(id: string): Promise<SkillDocument>;
   getPackage(id: string): Promise<SkillPackage>;
   listCategories(): Promise<SkillCategory[]>;
@@ -255,6 +256,7 @@ type SkillQuery = {
 | `list` | 列表查询 | `SkillQuery` | `Page<SkillSummary>` | `ValidationError` | 读 brief，不读 zip |
 | `get` | 详情 | `id` | `SkillDetail` | `NotFoundError`、`PackageUnavailableError` | 读中央目录 + `SKILL.md`；不读附件 |
 | `getSummary` | 摘要，供 catalog 使用 | `id` | `SkillSummary` | `NotFoundError` | 读 brief |
+| `getSummaries` | 批量摘要，供列表投影使用 | `ids` | `SkillSummary[]` | `NotFoundError`（按输入顺序第一个缺失 id） | 一条 `where id = any($1)` + 一条标签批量查询；返回与输入等长、顺序一致，未知 id 不静默跳过 |
 | `getDocument` | `SKILL.md` 原文 | `id` | `SkillDocument` | `NotFoundError`、`PackageUnavailableError` | 读 zip；不缓存、不落库 |
 | `getPackage` | 整包下载 | `id` | `SkillPackage` | `NotFoundError`、`PackageUnavailableError` | 读取并校验当前包；返回字节 |
 | `listCategories` | 分类参考数据 | 无 | `SkillCategory[]` | 无 | 读 |
@@ -319,7 +321,7 @@ type SkillSlugReader = {
 - 构建：`SKILL.md` frontmatter 三键（`name` 取 `slug`）、正文归一化、最终一个换行；zip 根只有 `SKILL.md`，附件在 `scripts/`/`references/`，无目录条目/符号链接。
 - 草稿：新建空草稿、已有 Skill 复制完整包、附件上传/覆盖/改名/删除、`SKILL.md` 保留、TTL 过期、取消、多个草稿并存。
 - 保存：新建/更新、版本、`If-Match`/baseRevision、名称冲突、并发保存、成功后草稿 404、失败保留草稿、数据库失败清理新包。
-- 读：列表不读 zip；详情 `body` 与 `files` 顺序；文档与 `SKILL.md` 逐字一致；下载 zip 可解压、文件名合规；停用可读。
+- 读：列表不读 zip；详情 `body` 与 `files` 顺序；文档与 `SKILL.md` 逐字一致；下载 zip 可解压、文件名合规；停用可读；`getSummaries` 多 id 返回顺序与标签、未知 id 抛 `NotFoundError`。
 - 持久化：原子写、fsync、包指针切换、旧包/草稿清理、GC 对账；包缺失/损坏返回 `package_unavailable`。
 - 删除：引用保护、包/草稿清理、GC。
 - 重建：`0001_baseline.sql` + `0002_run_hidden.sql` 后 21 张业务表、2 个迁移；种子 12 个 Skill 各有合法包与 23 条专家装配边。

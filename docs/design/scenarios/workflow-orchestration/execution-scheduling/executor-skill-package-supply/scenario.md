@@ -60,7 +60,7 @@ externalRefs: []
 1. 任务下发：`skillSet.packages[]` 每项含 `packageId`、`name`、`version`、`digest`、`sizeBytes`、`downloadUrl`、`etag`。
 2. client 已在容器根 `.dsh/skills` 安装同 `digest` 的包 → 跳过下载与替换（`P-03` #5 热路径）。
 3. 否则按 `downloadUrl` 请求 `P-03`，可带 `If-None-Match`（本机已有副本时）：`200` 返回 zip + `Content-Length` + `ETag` + `X-Checksum-Sha256` + `Cache-Control: private, max-age=3600`；命中 `304` 用本地缓存（`VR-01` 的前提是本地已有副本，client 侧修复）。
-4. client 校验 `X-Checksum-Sha256` 与 `sizeBytes`；不匹配按 `P-03` #2 重试一次，仍失败报 `failed(asset)`。
+4. client 校验 `X-Checksum-Sha256` 与 `sizeBytes`；不匹配直接报 `failed(asset)`，不重试（`P-03` #2，2026-12-11 OQ-16）。
 5. 下载前按 `sizeBytes` 与 `maxSkillPackageBytes=64 MiB` 预检；超限中止。
 6. 解压只到容器内 staging 目录，防路径穿越后原子替换 `.dsh/skills`；同一容器同一时刻只有一个安装临界区（`C-03`）。
 7. 结束：任务进入执行；包内容在任务期间不变。
@@ -89,5 +89,5 @@ externalRefs: []
 ## 6 覆盖边界
 
 - 不覆盖 client 侧解压、路径安全、安装临界区与 digest 短路实现（client 工序）。
-- 不覆盖 `downloadUrl` 指向第三方签名 URL 的直取（`OQ-14` 未决，当前只走 `P-03`）。
+- 不覆盖 `downloadUrl` 直取：契约明确 client 只按 `packageId` 走 `P-03`，该字段仅作描述（2026-12-11 OQ-14）。
 - 不覆盖 Skill 包的建设与发布（`SCN-0002`）。

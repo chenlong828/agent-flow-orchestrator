@@ -2,14 +2,14 @@
 layer: plan
 module: global
 status: current
-updated: 2026-11-27
+updated: 2026-12-11
 ---
 
 # 开放问题
 
 本表只收跨工序疑问；需求请建 `requirements/REQ-xxxx.md`。工序领取时在 `brief.md` 记编号；有结论后写去向（转 REQ / 落 `history/decisions/`），条目不删除。
 
-当前无阻塞性开放问题（OQ-29 为 2026-11-12 联调发现的待定项）；2026-10-29 技术债清理留下 6 项 hold，见下表 OQ-5～OQ-7、OQ-9～OQ-11（OQ-8 已于 2026-11-02 关闭）；OQ-12～OQ-19 为 2026-11-10 执行面契约 v2 接口验证转出；OQ-18、OQ-20 已于 2026-11-10 由调度层设计关闭；OQ-22、OQ-24、OQ-25 已于 2026-11-11 由运行编排设计（`REQ-0001`）关闭，并转出 OQ-26～OQ-28。OQ-34～OQ-36 为 2026-11-17 运行文件浏览设计（`REQ-0002`）转出。OQ-37～OQ-39 为 2026-11-17 client 观测面修正设计转出。OQ-40 已关闭（用户接受 client 文件限制）；OQ-30 已于 2026-11-18 由运行终态脱钩关闭。OQ-1～OQ-4 已于 2026-10-25 关闭归档，条目保留供追溯，结论见 [项目边界与早期开放问题归档](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。
+当前无未关闭条目（2026-12-11 清理）。2026-12-11 逐条核对代码、契约与文档并交互确认，26 条未关闭条目全部关闭或转出：OQ-7、OQ-29 随工序 `2026-12-11-oq-cleanup` 落地，OQ-12/14/15/16 改契约，其余按用户裁决关闭；历史关闭条目保留供追溯，结论见 [项目边界与早期开放问题归档](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。
 
 | # | 问题 | 结论 / 去向 |
 |---|---|---|
@@ -17,42 +17,42 @@ updated: 2026-11-27
 | OQ-2 | **与 `agent-flow-ui` 的关系**：它是本项目的需求来源与验收蓝本，还是仅同期演示？需求、术语、边界以哪一边为准？ | 已关闭（2026-10-25）：`agent-flow-ui` 是独立项目；本仓库不提供产品 UI、不以其为需求来源或验收前置，只按 REST 契约交互。见[归档记录](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。 |
 | OQ-3 | **对外形态与契约**：本项目以 HTTP API / CLI / 库三种形态中的哪些对外？UI 是否直接消费？契约版本由谁定义？ | 已关闭（2026-10-25）：只提供 HTTP API（`/api/v1` + `/healthz`），不提供 CLI、库或产品 UI；Swagger UI 仅作为开发者文档；契约由本仓库维护，UI 是否消费由独立项目决定。见[归档记录](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。 |
 | OQ-4 | **首个交付范围**：M4 的最小端到端链路选哪条业务流（工作流定义 → 装配 → 运行 → 观测）？ | 已关闭（2026-10-25）：B1 已完成；首个端到端流程等实际需求出现后另立 `REQ`/工序，不作为当前开放问题。见[归档记录](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。 |
-| OQ-5 | **JSON 请求体上限**：是否设、设多少、超限返回 413 还是 400？ | 待定（2026-10-29 hold，T-DEBT-13）：等明确客户端约束与最大合法请求体后再定；本轮不预置数值。 |
-| OQ-6 | **skill store**：是否补一个独立的 skill 读模型/store，还是继续由 catalog + 服务承担？ | 待定（2026-10-29 hold，T-DEBT-18）：等下次改 skill 写路径时评估，不单独为抽象而动。 |
-| OQ-7 | **catalog N+1**：列表/引用投影是否需要在 B4 前批量化？ | 待定（2026-10-29 hold，T-DEBT-19）：等数据量或 B4 端点增长给出实际压力，再决定批量化或缓存。按资源拆分后，per-item 读分布在 `catalog/harness.ts`、`catalog/expert.ts`、`catalog/skill.ts`、`catalog/tool.ts`；保留按资源拆分，批量化另立任务。 |
+| OQ-5 | **JSON 请求体上限**：是否设、设多少、超限返回 413 还是 400？ | 已关闭（2026-12-11，用户裁决）：不设 JSON 业务上限，沿用 Bun 默认 128 MB；超限由框架返回 413。等出现明确客户端约束再定数值。 |
+| OQ-6 | **skill store**：是否补一个独立的 skill 读模型/store，还是继续由 catalog + 服务承担？ | 已关闭（2026-12-11，用户裁决）：不建独立 store；`createSkillRead` 作为读模型边界，直接持有 `Db` / `FileStore`。 |
+| OQ-7 | **catalog N+1**：列表/引用投影是否需要在 B4 前批量化？ | 已关闭（2026-12-11，用户裁决 + 工序落地）：列表投影批量化——`SkillRead.getSummaries`、`ExpertRead.listExpertsUsingSkills`、`skill_tag` / `expert_persona` / `expert_skill` 按页批量查询；响应不变。见 [`result.md`](../works/2026-12-11-oq-cleanup/result.md)。 |
 | OQ-8 | **跨组件公共件**：`toIso`/`escapeLike`/分页是否抽到 `kernel` 或 `platform`？ | 已关闭（2026-11-02）：`toIso` / `escapeLike` / `ensureText` / `buildWhere` 已收敛到 `core/kernel`，expert/skill/workflow 的消费端改为直接引用 kernel；后续只允许在 kernel 定义这些纯函数。分页仍在 kernel。 |
-| OQ-9 | **`SkillService`/`SkillDraftService` 是否拆分**：按读/写/文件/发布拆，还是保持现状？ | 待定（2026-10-29 hold，T-DEBT-21）：拆分需重排事务与文件写入顺序；等有明确改动需求再做。 |
-| OQ-10 | **请求上下文与结构化日志**：字段、采样、请求 ID 传播范围如何定？ | 待定（2026-10-29 hold，T-DEBT-22）：属于可观测性工序，先定日志契约再实现。 |
-| OQ-11 | **`RevisionConflictError` 竞态兜底**：是否需要在唯一约束冲突时重试或转 409？ | 待定（2026-10-29 hold，T-DEBT-23）：无法稳定复现；等有失败样本再加测试与兜底。 |
-| OQ-12 | **`C-05` 终止范围与 §9 并发冲突**：超时要求 `SIGKILL` 进程组，但同实例允许多个 session 并发，杀组会连带终止兄弟任务；client 现按「该实例无其它 session 才杀进程组」实现。 | 待定（2026-11-10 契约验证 `VD-04`）：建议契约改为「只终止该 session，进程组在实例无会话或实例回收时统一回收」；属 P2 语义修订，改前拍板。 |
-| OQ-13 | **`400` 的两种语义**：`X-Executor-Protocol` 不匹配（终止）与「未知请求字段/请求非法」（400）共用一个状态码，只靠错误信封 `code` 区分；client 现把任何 400 都当 `unsupported_protocol` 终止。 | 待定（`VD-05`）：建议契约 §3 明确 400 的错误码集合，或规定 400 只在协议不匹配时使用。 |
-| OQ-14 | **`SkillPackage.downloadUrl` 的消费者**：契约允许相对路径或绝对 URL（含第三方签名 URL），client 完全忽略它，只按 `packageId` 走 `P-03`；调度器将来若用对象存储直链，client 不跟随。 | 待定（`VD-03`）：二选一——契约写明「client 只用 `P-03`，`downloadUrl` 仅作描述」，或 client 实现直取（需补「不向第三方 host 发 `Authorization`」）。 |
-| OQ-15 | **总超时的 `error.code`**：契约 §4.2 约定 `prompt_timeout`，client 实报 `timeout`（`agent-flow-client/src/components/runtime/runtime.ts:112`），调度器按 `code` 分流会漏判「任务太大」。 | 待定（`VD-01`）：优先 client 侧修复为 `prompt_timeout`，不改契约。 |
-| OQ-16 | **技能包摘要不匹配是否重试**：契约 §4.3 #2 要求「不匹配重试一次」，client 直接 `failed(asset/checksum_mismatch)`，GET 只发 1 次。 | 待定（`VD-02`）：client 补一次重试；或契约降级为「由调度器重派」。 |
-| OQ-17 | **`If-None-Match` 与无缓存 304**：client 首次请求就带条件头，调度器按 HTTP 语义回 304 时 client 报「304 但本地无缓存」并 `failed(asset)`。 | 已关闭（2026-11-12）：client 已按提案改为「缓存未命中时清空 `etag` 再下载」，补了对应用例；客户端 `tests/components/assets` 12/12 通过，真实运行不再出现 `download_failed`。服务端 `P-03` 未改。见 [`2026-11-12-client-skill-package-304`](../history/works/2026-11-12-client-skill-package-304/result.md)。 |
-| OQ-18 | **`RunningTask.lastEventAt`**：契约标为可选，client 未发送；`2026-11-10-execution-semantics-review` 的 `SH-04` 认为它对派发排序有价值。 | 已关闭（2026-11-10，调度层设计）：调度器不依赖它排序或判活，只作观测字段；client 不发送不影响派发。落点见 `design/components/scheduler/spec.md` §4.3。 |
-| OQ-19 | **观测面 fail-open**：client 只读观测 HTTP 在非 loopback + 空 token 下仍启动（`raw_enabled` 默认 true），评审 `OB-01` 未采纳「拒绝启动」建议。 | 待定（`OB-01`）：属 client 侧安全项；建议改为启动期检查（非 loopback 且空 token → 退出 2）或强制 `raw_enabled=false`。 |
-| OQ-20 | **实例粘性没有契约条款**：边界设计把「实例绑定 client、重派不换 client」当硬约束，但 v2 的 `poll` 载荷不含 `clientId`，`S-02` 只要求「同一时刻派给一个 client」，**未禁止重派到另一个 client**；若实现按空闲派发，本地 `workspacePath` 会落到别的机器。 | 已关闭（2026-11-10，用户裁决 + 调度层设计）：粘性作为调度器硬约束，实例首次派发绑定 `clientId`，重派只回同一 client；**不改 v2 契约**。落点：`design/components/instance/spec.md` §4.3、`design/components/scheduler/spec.md` §4.7。 |
-| OQ-21 | **实例不可用无上报载体**：client 无法声明「这个实例别再派」，只能事后报 `failed(workspace)`；`2026-11-10-execution-semantics-review` 的 `SA-01` 在 v2 中并未真正解决。 | 部分关闭（2026-11-12）：调度器侧兜底（`blocked`）已删除，失败直接暴露在节点上、失败即终态不自动重派，不再需要「别再派」的跨 run 态；契约仍无上报载体，若将来出现「自动重排到同实例」的需求再补字段。 |
-| OQ-22 | **任务启动入口归属**：实例登记（界面设置 `workspacePath`）与任务入队（fan-out 任务列表、prompt 组成）需要 HTTP 面与用例，但 `executor-http-v2` 只有执行面三端点，调度层设计只留了领域接缝（`InstanceService.enroll`、`SchedulerService.enqueue`）。 | 已关闭（2026-11-11，`REQ-0001`）：启动入口定为 `POST /api/v1/workflows/{id}/runs`，请求带 `harnessId`/`workspacePath`/`intent`/`autoConfirm`，服务端自动登记 instance；任务由 `CMP-run` 推进时入队。见 [`design-proposal.md`](../history/works/2026-11-11-workflow-run-orchestration/design-proposal.md) §6.2。 |
-| OQ-23 | **执行面 token 的权威来源**：token → `clientId` 放配置还是落库？产品端点当前无鉴权，本地写接口可直接读回/换绑凭据。 | 已关闭（2026-11-10，用户裁决）：token 落 Harness 表（`harness.client_token`，明文入库、详情可读回），登记/轮换/解绑走 `API-41`；配置不再持有凭据。接受「本机无鉴权即可读回凭据」的演示期风险，进生产前必须补管理面鉴权或改为哈希存储。落点见 [`2026-11-10-executor-client-token.md`](../history/decisions/2026-11-10-executor-client-token.md)。 |
-| OQ-24 | **联调期的任务注入通道**：执行面三端点落实现后，`SchedulerService.enqueue` 之外没有把任务放进队列的入口（`OQ-22` 未定正式端点）；联调需要一个可重复、可清理的注入方式。 | 已关闭（2026-11-11，`REQ-0001`）：联调改用 run 启动端点（`POST /workflows/{id}/runs`）驱动真实链路；`docs/history/works/2026-11-11-executor-joint-debug/tools/jd.ts` 保留作排障脚本，不再作为主要注入通道。 |
-| OQ-25 | **`stop` 没有外部触发面**：`requestStop` 只作用于调度器进程内的 presence，HTTP 面与运维入口都没有；联调时无法让真实 client 收到 `stop`，只能靠自动测试。 | 已关闭（2026-11-11，`REQ-0001`）：运行级入口由 `POST /api/v1/runs/{id}/cancel` 提供，经 `scheduler.cancelInstances` 电平生效；client 进程优雅停机仍由信号（SIGTERM）处理，不再需要 HTTP 面。 |
-| OQ-26 | **fan-out 的并发与技能集**：同一工作区已确认同一时刻只跑一个活跃 run，普通节点不会再撞 `S-06`；fan-out 在同一个 run 内展开多个任务，专家由 `fanout` 节点统一给出、共用同一 digest，但展开的大批任务与 client `maxConcurrent` 如何错峰、单条任务换专家是否允许仍未定。 | 部分关闭（2026-11-11）：并发 run 冲突已由「同工作区单活跃 run」消除；剩余部分（fan-out 批次与 client 并发上限、单任务换专家）留第二期工序开工前定。部分失败策略已定：单条任务失败不中断，全部跑完再汇总。 |
-| OQ-27 | **session-log 与归档的容量、保留期**：单节点日志可能上百 MB，归档包含整个 task-space；当前只定单次上传上限（64 MiB / 512 MiB），没有保留期、清理与配额策略。 | 待定（2026-11-11 运行编排设计转出）：等真实日志体积与归档频率数据出现后再定；在此之前超过上限的节点直接失败并报明确错误码。 |
-| OQ-28 | **节点失败后的原地重试**：当前节点失败即 run 失败，运维只能重开一个 run（新 runId、新 task-space），代价是整个流程重跑。是否需要「从失败节点原地重试、复用 task-space」？ | 待定（2026-11-11 运行编排设计转出）：第一期按「失败即终态」实现；若运维反馈重跑成本高，再评估在 run 内加 `retry` 动作（只对当前节点，`visit` 不递增）。 |
-| OQ-29 | **取消后未被 client 认领的 dispatched 任务会占住实例容量**：run 取消后调度器对 `dispatched` 任务只打 `cancel_requested_at` 电平；若 client 重启丢掉了本地 in-flight，下一次 poll 仍会重发该任务，但 client 按「`cancelInstances` 中的实例丢弃 `tasks`」直接跳过、不回报，任务永远停在 `dispatched`，同实例的新任务因容量被占用而无法派发（联调实测：cancelled run 的 n1 任务阻塞同工作区下一次启动约 30 分钟直到 `S-02` 超时）。 | 待定（2026-11-12 T-RUN-09 联调发现）：二选一——client 对「实例已取消但任务未在本地运行」回报 `cancelled`，或调度器在 `cancel_requested_at` 超过阈值后自行结算 `cancelled`。当前联调用「库内手工结算」绕过；下一次动 client 或调度器取消语义时定。 |
-| OQ-30 | **删除 Harness 与运行记录的冲突**：`workflow_run.harness_id` 是 `ON DELETE RESTRICT`，只要该节点跑过任何一次运行，Harness 就永久不可删除（开发期实测：遗留节点被 12 条终态 run 挡住）；引用检查（`API-07`）只列工具，不列运行，错误里的 `references` 为空。 | 已关闭（2026-11-18）：终态脱钩 + 快照；run 进入 `done` 时清空活跃外键，历史读 `harness_ref_id`/`harness_name`；活跃 run 仍由 FK 阻止并在 409 中列 `type="run"`。同一机制覆盖工作流与专家。见 [`2026-11-18-run-asset-detach`](../works/2026-11-18-run-asset-detach/design-proposal.md)。 |
-| OQ-31 | **技能包内 `SKILL.md` 的 `name` 格式**：编排侧按技能展示名生成 frontmatter（现有数据是中文），执行端要求 kebab-case，安装即 `invalid_skill_format`。 | 已关闭（2026-11-12，用户裁决方案 A）：`skill` 增 `slug`（kebab-case，展示名仍用 `name`），包内 frontmatter 与下载文件名改用 `slug`；`0006` 迁移回填 `skill-<尾8>`，存量两条重打包为可读名。真实运行通过。见 [`2026-11-12-skill-slug`](../works/2026-11-12-skill-slug/result.md)。 |
-| OQ-32 | **实例 `blocked` 后同工作区静默排队**：执行失败的 run 会把实例置 `blocked`；再次用同一 `workspacePath` 启动会复用该实例，任务永远 `queued`、界面无任何提示；`unblock` 只有领域方法。 | 已关闭（2026-11-12，用户裁决）：**删除 `blocked` 状态**，实例只有 `active`/`retired`；`failed(workspace)` 只结算同实例排队任务，不再摘除实例。迁移 `0007` 把存量恢复为 `active`；实测同工作区重跑正常派发。见 [`2026-11-12-drop-instance-blocked`](../works/2026-11-12-drop-instance-blocked/result.md)。 |
-| OQ-33 | **多技能包的安装目录互相覆盖**：客户端把每个包解到同一个 staging 根（`assets.ts` 的 `for (const pkg of skillSet.packages) materializePackage(pkg, staging)`），编排侧 zip 根只有 `SKILL.md`；单包时最终树是平铺 `<skills>/SKILL.md`（DSH 能读到，实测会话日志含技能名），多包时后一个覆盖前一个，且摘要校验只覆盖单包、发现不了。 | 已关闭（2026-11-12）：客户端已按 frontmatter `name`（即 `slug`）落独立目录，重名报 `invalid_skill_format` 而不是覆盖（`agent-flow-client` commit `bef1bb5`，见其 `CMP-assets` §2.1）；编排侧在专家装配入口拒绝同一专家内 `slug` 重复，坏装配不再推迟到运行期。见 [`2026-11-12-expert-skill-slug-guard`](../history/works/2026-11-12-expert-skill-slug-guard/result.md)。 |
-| OQ-34 | **运行结束后从归档浏览 task-space**：`P-05` 归档是 tar.gz，要在服务端列目录/读文件需要解包或建索引；解包产物、索引、保留期与资源上限都未定。 | 待定（2026-11-17 运行文件浏览设计转出）：v1 只做运行中实时读取；归档浏览另行评估，见 [`design-proposal.md`](../works/2026-11-17-run-file-browser/design-proposal.md) §11。 |
-| OQ-35 | **confirm 等待期是否自动快照文件**：client 下线后审核页不可读；自动快照需要一次 task-space 上传、存储、保留与失败处理，且只覆盖 task-space、不覆盖 workspace。 | 待定（2026-11-17 运行文件浏览设计转出）：v1 不做；等真实离线反馈或审计需求出现再评估。 |
-| OQ-36 | **运行文件浏览的鉴权与敏感文件策略**：当前服务仅监听本机、无鉴权；工作区可能含 `.env`、凭据与业务数据。是否隐藏敏感文件/目录、生产前用哪种鉴权，均未定。 | 待定（2026-11-17 运行文件浏览设计转出）：v1 只读 + run 级 + 上限；生产前必须补鉴权或访问控制，见 `R-005`。 |
-| OQ-37 | **client 观测面的发现与 SSRF 边界**：orchestrator 直连 client 观测面需要知道 base URL；静态配置安全但多 client 维护成本高，client 自报方便但可被伪造/利用访问内网。 | 待定（2026-11-17 client 观测面修正设计转出）：提案建议「静态配置优先 + loopback/受控自报 + URL 校验/禁重定向/allowlist」；生产是否只允许静态配置待定。见 [`proposal.md`](../works/2026-11-17-client-observability/proposal.md) §7。 |
-| OQ-38 | **client 观测面的鉴权与默认绑定**：P1 是 `0.0.0.0` + 可选 token；文件浏览扩大暴露面。复用 executor token 还是独立观测 token、默认 loopback 还是 `0.0.0.0`、`serve` 启动失败降级还是退出，均需确认。 | 待定（2026-11-17 client 观测面修正设计转出）：提案建议默认 `127.0.0.1`、非 loopback 强制 token、复用 executor token、`required=false` 降级。见 [`proposal.md`](../works/2026-11-17-client-observability/proposal.md) §7。 |
-| OQ-39 | **跨 NAT/公网 client 的文件浏览**：观测面是入站，client 在 NAT 后不可达；poll 反向请求没有该限制，但已作为备选。是否保留 poll 通道、加中继/隧道，还是只支持同机/同网段，未定。 | 待定（2026-11-17 client 观测面修正设计转出）：提案 v1 接受「同机/同网段/隧道；NAT 不可达时文件浏览失败、任务不受影响」；是否长期保留 poll 备选待定。 |
-| OQ-40 | **观测面文件/session 的业务上限**：用户曾决定 v1 先不设目录条数/文件字节/响应字节上限；但 client v1 已实现 2000 条 / 1 MiB，两者不一致。 | 已关闭（2026-11-17，用户裁决）：接受 client 2000 条 / 1 MiB；2 MiB/5s 在适配器/UI BFF 侧；不为此改 client。见 [`verification/result.md`](../works/2026-11-17-client-observability-verification/result.md) §4。 |
-| OQ-41 | **已丢 `runId` 的历史 attempt 是否兜底反查**：2026-11-19 的结构修复保证之后派发的任务必带 `runId`，但修复前已产生的 attempt（如该 run 的 n1、n2）在 client 侧仍无 `runId`；`findSession` 按 `runId` 过滤会查不到，只能等节点结算后靠 `session_id` 恢复。 | 待定（2026-11-19 派发事务工序转出）：可选方案是 `findSession` 在 `runId` 查不到时按 `taskId` 退化再查一次（`taskId` 全局唯一，仍受 `clientId` 限定）。收益仅限历史数据与将来其它 `runId` 缺失场景，故不阻塞本次修复。 |
-| OQ-42 | **历史未终态 run 的 `run_node.session_id` 为空**：回退重跑要求上一轮 session 存在；部署前已存在的未终态行若没有 session，会按 `session_missing` 失败。是否回填、兼容还是接受失败，未定。 | 待定（2026-11-27 hold，`2026-11-27-run-reentry-context`）：当前按不变量破坏处理，不回填、不迁移；等真实历史数据出现再决定。 |
-| OQ-43 | **回退续跑 session 与 task-space 不一致**：续跑保留旧 session 上下文；上游节点重跑后 task-space 文件可能已变化，模型可能基于旧上下文继续。是否在进入块提示「以 task-space 当前文件为准」或按文件差异刷新，未定。 | 待定（2026-11-27 hold，`2026-11-27-run-reentry-context`）：用户裁决不在本次加提示，直接以「第 N 次进入」表达重入；等真实运行反馈再评估。 |
+| OQ-9 | **`SkillService`/`SkillDraftService` 是否拆分**：按读/写/文件/发布拆，还是保持现状？ | 已关闭（2026-12-11）：`SkillDraftService` 已拆为 `draft-drafts` / `draft-files` / `draft-save` 等，无进一步拆分需求。 |
+| OQ-10 | **请求上下文与结构化日志**：字段、采样、请求 ID 传播范围如何定？ | 已关闭（2026-12-11，用户裁决）：当前不做结构化日志/请求上下文；随部署与可观测性需求另立工序。 |
+| OQ-11 | **`RevisionConflictError` 竞态兜底**：是否需要在唯一约束冲突时重试或转 409？ | 已关闭（2026-12-11）：唯一冲突与 revision 冲突均转 409，不重试。 |
+| OQ-12 | **`C-05` 终止范围与 §9 并发冲突**：超时要求 `SIGKILL` 进程组，但同实例允许多个 session 并发，杀组会连带终止兄弟任务。 | 已关闭（2026-12-11，用户裁决 + 契约修订）：`C-05` 改为只终止目标 session；该实例已无其它 session 时才回收进程组。见 [`executor-http-v3` §11.8](../design/contracts/executor-http-v3.md)。 |
+| OQ-13 | **`400` 的两种语义**：协议不匹配与请求非法共用一个状态码，只靠错误信封 `code` 区分。 | 已关闭（2026-12-11）：契约 v3 §3 已有 400 错误码表；client 仅对 `unsupported_protocol` 终止。 |
+| OQ-14 | **`SkillPackage.downloadUrl` 的消费者**：契约允许相对路径或绝对 URL，client 完全忽略它，只按 `packageId` 走 `P-03`。 | 已关闭（2026-12-11，用户裁决 + 契约修订）：`downloadUrl` 仅作描述，client 只按 `packageId` 走 `P-03`；不承诺直取。见 [`executor-http-v3` §11.8](../design/contracts/executor-http-v3.md)。 |
+| OQ-15 | **总超时的 `error.code`**：契约约定 `prompt_timeout`，client 实报 `timeout`。 | 已关闭（2026-12-11，用户裁决 + 契约修订）：`timeout` 与 `prompt_timeout` 同为总超时合法值；client 不改。见 [`executor-http-v3` §11.8](../design/contracts/executor-http-v3.md)。 |
+| OQ-16 | **技能包摘要不匹配是否重试**：契约要求重试一次，client 直接 `failed(asset)`。 | 已关闭（2026-12-11，用户裁决 + 契约修订）：摘要不匹配不重试，直接 `failed(asset)`；调度器不自动重派。见 [`executor-http-v3` §11.8](../design/contracts/executor-http-v3.md)。 |
+| OQ-17 | **`If-None-Match` 与无缓存 304**：client 首次请求就带条件头，调度器回 304 时 client 报「304 但本地无缓存」。 | 已关闭（2026-11-12）：client 已按提案改为「缓存未命中时清空 `etag` 再下载」，补了对应用例；服务端 `P-03` 未改。见 [`2026-11-12-client-skill-package-304`](../history/works/2026-11-12-client-skill-package-304/result.md)。 |
+| OQ-18 | **`RunningTask.lastEventAt`**：契约标为可选，client 未发送；评审认为它对派发排序有价值。 | 已关闭（2026-11-10，调度层设计）：调度器不依赖它排序或判活，只作观测字段。落点见 `design/components/scheduler/spec.md` §4.3。 |
+| OQ-19 | **观测面 fail-open**：client 只读观测 HTTP 在非 loopback + 空 token 下仍启动。 | 已关闭（2026-12-11）：client 非 loopback + 空 token 启动即报 `observability_insecure` 退出 2；fail-open 仅剩 loopback。 |
+| OQ-20 | **实例粘性没有契约条款**：边界设计把「实例绑定 client」当硬约束，但 v2 载荷不含 `clientId`。 | 已关闭（2026-11-10，用户裁决 + 调度层设计）：粘性作为调度器硬约束；**不改 v2 契约**。落点：`design/components/instance/spec.md` §4.3、`design/components/scheduler/spec.md` §4.7。 |
+| OQ-21 | **实例不可用无上报载体**：client 无法声明「这个实例别再派」。 | 已关闭（2026-12-11，用户裁决）：失败即终态、不自动重派；无上报载体的需求当前不存在。 |
+| OQ-22 | **任务启动入口归属**：实例登记与任务入队需要 HTTP 面与用例。 | 已关闭（2026-11-11，`REQ-0001`）：启动入口定为 `POST /api/v1/workflows/{id}/runs`，服务端自动登记 instance。见 [`design-proposal.md`](../history/works/2026-11-11-workflow-run-orchestration/design-proposal.md) §6.2。 |
+| OQ-23 | **执行面 token 的权威来源**：token → `clientId` 放配置还是落库？ | 已关闭（2026-11-10，用户裁决）：token 落 Harness 表（`harness.client_token`，明文入库），登记/轮换/解绑走 `API-41`。见 [`2026-11-10-executor-client-token.md`](../history/decisions/2026-11-10-executor-client-token.md)。 |
+| OQ-24 | **联调期的任务注入通道**：执行面三端点落实现后没有把任务放进队列的入口。 | 已关闭（2026-11-11，`REQ-0001`）：联调改用 run 启动端点驱动真实链路；`jd.ts` 保留作排障脚本。 |
+| OQ-25 | **`stop` 没有外部触发面**：`requestStop` 只作用于调度器进程内的 presence。 | 已关闭（2026-11-11，`REQ-0001`）：运行级入口由 `POST /api/v1/runs/{id}/cancel` 提供；client 进程优雅停机仍由 SIGTERM 处理。 |
+| OQ-26 | **fan-out 的并发与技能集**：展开批次与 client `maxConcurrent` 如何错峰、单条任务换专家是否允许。 | 已关闭（2026-12-11，用户裁决）：fan-out 行为在二期项目启动时决定，不在本表跟踪；并发 run 冲突已由「同工作区单活跃 run」消除。 |
+| OQ-27 | **session-log 与归档的容量、保留期**：只有单次上传上限，没有保留期、清理与配额。 | 已关闭（2026-12-11，用户裁决）：接受当前 64/512 MiB 单次上限，保留期/配额暂不实现。 |
+| OQ-28 | **节点失败后的原地重试**：是否需要「从失败节点原地重试、复用 task-space」？ | 已关闭（2026-12-11，用户裁决）：不做节点级失败重试；只保留超时/确认续跑。 |
+| OQ-29 | **取消后未被 client 认领的 dispatched 任务占住实例容量**：取消后任务永远停在 `dispatched`，同实例新任务因容量被占用无法派发。 | 已关闭（2026-12-11，用户裁决 + 工序落地）：`cancel_requested_at` 超过 `CANCEL_SETTLE_MS`（60000）仍 `dispatched` → 调度器自行 `done(cancelled)`；取消中的任务不重发、不占容量，但仍参与 digest 门禁。见 `design/components/scheduler/spec.md` §4.3/§4.6、[`result.md`](../works/2026-12-11-oq-cleanup/result.md)。 |
+| OQ-30 | **删除 Harness 与运行记录的冲突**：`workflow_run.harness_id` 是 `ON DELETE RESTRICT`。 | 已关闭（2026-11-18）：终态脱钩 + 快照；run 进入 `done` 时清空活跃外键，历史读 `harness_ref_id`/`harness_name`。见 [`2026-11-18-run-asset-detach`](../works/2026-11-18-run-asset-detach/design-proposal.md)。 |
+| OQ-31 | **技能包内 `SKILL.md` 的 `name` 格式**：编排侧用中文展示名，执行端要求 kebab-case。 | 已关闭（2026-11-12，用户裁决方案 A）：`skill` 增 `slug`，包内 frontmatter 与下载文件名改用 `slug`。见 [`2026-11-12-skill-slug`](../works/2026-11-12-skill-slug/result.md)。 |
+| OQ-32 | **实例 `blocked` 后同工作区静默排队**：再次用同一 `workspacePath` 启动会复用 blocked 实例，任务永远 `queued`。 | 已关闭（2026-11-12，用户裁决）：删除 `blocked` 状态，实例只有 `active`/`retired`。见 [`2026-11-12-drop-instance-blocked`](../works/2026-11-12-drop-instance-blocked/result.md)。 |
+| OQ-33 | **多技能包的安装目录互相覆盖**：客户端把每个包解到同一个 staging 根。 | 已关闭（2026-11-12）：客户端按 `slug` 落独立目录，重名报 `invalid_skill_format`；编排侧拒绝同一专家内 `slug` 重复。见 [`2026-11-12-expert-skill-slug-guard`](../history/works/2026-11-12-expert-skill-slug-guard/result.md)。 |
+| OQ-34 | **运行结束后从归档浏览 task-space**：需要在服务端解包或建索引。 | 已关闭（2026-12-11，用户裁决）：当前不做归档浏览，只保留运行中实时读取。 |
+| OQ-35 | **confirm 等待期是否自动快照文件**：client 下线后审核页不可读。 | 已关闭（2026-12-11，用户裁决）：不做 confirm 等待期快照。 |
+| OQ-36 | **运行文件浏览的鉴权与敏感文件策略**：当前服务仅监听本机、无鉴权。 | 已关闭（2026-12-11，用户裁决）：当前接受仅 loopback；生产前另立鉴权工序，不在本表跟踪。 |
+| OQ-37 | **client 观测面的发现与 SSRF 边界**：静态配置 vs client 自报。 | 已关闭（2026-12-11，用户裁决）：接受 client 自报 + URL 校验/禁重定向；不做静态配置/allowlist。 |
+| OQ-38 | **client 观测面的鉴权与默认绑定**：绑定地址、token 复用与启动失败降级。 | 已关闭（2026-12-11，用户裁决）：接受当前 token 语义——默认 `127.0.0.1`、非 loopback 强制 token、`raw_enabled` 默认开、`required=false` 降级。 |
+| OQ-39 | **跨 NAT/公网 client 的文件浏览**：观测面是入站，NAT 后不可达。 | 已关闭（2026-12-11，用户裁决）：接受同机/同网段/隧道；NAT 不可达时文件浏览失败、任务不受影响。 |
+| OQ-40 | **观测面文件/session 的业务上限**：用户曾决定 v1 先不设上限，但 client 已实现 2000 条 / 1 MiB。 | 已关闭（2026-11-17，用户裁决）：接受 client 2000 条 / 1 MiB；2 MiB/5s 在适配器/UI BFF 侧；不为此改 client。见 [`verification/result.md`](../works/2026-11-17-client-observability-verification/result.md) §4。 |
+| OQ-41 | **已丢 `runId` 的历史 attempt 是否兜底反查**：`findSession` 按 `runId` 过滤查不到。 | 已关闭（2026-12-11）：历史 attempt 已过 7 天保留期；不做 `taskId` 兜底反查，将来丢 `runId` 按缺陷修。 |
+| OQ-42 | **历史未终态 run 的 `run_node.session_id` 为空**：回退重跑会按 `session_missing` 失败。 | 已关闭（2026-12-11）：两库已重建，无历史未终态行；保留 `session_missing` 显式失败，不回填不迁移。 |
+| OQ-43 | **回退续跑 session 与 task-space 不一致**：续跑保留旧 session，task-space 文件可能已变化。 | 已关闭（2026-12-11，用户裁决）：重入时 task-space 会被其它流程追加内容，属预期；继续续跑上一轮 session，不加提示、不登记风险。 |

@@ -72,7 +72,7 @@ client 执行完任务后回报结果；调度器以第一份被接受的结果�
 
 ## 4 不可变引用
 
-- 契约：§4.2 `P-02` 语义与错误、§6 `S-02`/`S-08`、§8 失败与恢复矩阵、§4.2 #4 的错误码约定（`prompt_timeout` / `idle_timeout`）。
+- 契约：§4.2 `P-02` 语义与错误、§6 `S-02`/`S-08`、§8 失败与恢复矩阵、§4.2 #4 的错误码约定（`timeout` / `prompt_timeout` / `idle_timeout`）。
 - 重试策略表与阈值：`CMP-scheduler` 规格 §4.5；退避与次数来自 `CMP-config`。
 - `failed(workspace)` 后的实例摘除：`CMP-instance` 规格 §4.1。
 

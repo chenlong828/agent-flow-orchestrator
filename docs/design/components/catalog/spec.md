@@ -3,7 +3,7 @@ layer: design
 module: catalog
 status: current
 component: CMP-catalog
-updated: 2026-11-22
+updated: 2026-12-11
 ---
 
 # `CMP-catalog` 组件规格
@@ -205,14 +205,14 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 | `listTools` | 工具列表 | `ToolQuery` | `Page<ToolListItem>` | `ValidationError` | `ToolRead.list` + `HarnessRead.get`；`usedByCount` 恒为 0 |
 | `getTool` | 工具详情 | `id` | `ToolDetailView` | `NotFoundError` | `ToolRead.get` + `HarnessRead.get`；`usedByCount` 恒为 0 |
 | `listToolsByHarness` | Harness 下工具引用 | `harnessId` | `Reference[]` | 无 | `ToolRead.listByHarness` |
-| `listSkills` | Skill 列表 | `SkillQuery` | `Page<SkillListItem>` | `ValidationError` | `SkillRead.list` + `ExpertRead.listExpertsUsingSkill` |
+| `listSkills` | Skill 列表 | `SkillQuery` | `Page<SkillListItem>` | `ValidationError` | `SkillRead.list` + `ExpertRead.listExpertsUsingSkills`（按页一次） |
 | `getSkill` | Skill 详情 | `id` | `SkillDetailView` | `NotFoundError`、`PackageUnavailableError` | `SkillRead.get` + `ExpertRead.listExpertsUsingSkill` |
 | `getSkillDocument` | Skill 编排文档 | `id` | `SkillDocument` | `NotFoundError`、`PackageUnavailableError` | `SkillRead.getDocument`（原样透传，不二次加工） |
 | `getSkillPackage` | Skill 整包下载 | `id` | `SkillPackage` | `NotFoundError`、`PackageUnavailableError` | `SkillRead.getPackage`（原样透传，不读入内存） |
 | `listSkillCategories` | 分类参考数据 | 无 | `SkillCategoryView[]` | 无 | `SkillRead.listCategories` |
 | `listExpertsUsingSkill` | Skill 的引用专家 | `skillId` | `Reference[]` | 无 | `ExpertRead.listExpertsUsingSkill` |
-| `listExperts` | 专家列表 | `ExpertListQuery` | `Page<ExpertListItem>` | `ValidationError` | `ExpertRead.list` + `SkillRead.getSummary`（前 3 个预览）+ `WorkflowRead.listExpertIdsByWorkflows`（有 `workflowIds` 时） |
-| `getExpert` | 专家详情 | `id` | `ExpertDetailView` | `NotFoundError` | `ExpertRead.get` + `SkillRead.getSummary` |
+| `listExperts` | 专家列表 | `ExpertListQuery` | `Page<ExpertListItem>` | `ValidationError` | `ExpertRead.list` + `SkillRead.getSummaries`（整页一次取前 3 个预览）+ `WorkflowRead.listExpertIdsByWorkflows`（有 `workflowIds` 时） |
+| `getExpert` | 专家详情 | `id` | `ExpertDetailView` | `NotFoundError` | `ExpertRead.get` + `SkillRead.getSummaries` |
 | `listWorkflows` | 工作流列表 | `WorkflowQuery` | `Page<WorkflowSummary>` | `ValidationError` | `WorkflowRead.list` |
 | `getWorkflow` | 工作流详情 | `id` | `WorkflowDetail` | `NotFoundError` | `WorkflowRead.get` |
 | `referencesForHarness` | 删除前引用页 | `id` | `ReferencePage` | `NotFoundError` | `ReferenceGuard.check` |
@@ -227,15 +227,16 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 |---|---|
 | Harness 列表/详情 | `HarnessRead` + `ToolRead.listByHarness` + `SchedulerPresenceRead.presence`（派生 `health`/`lastHeartbeatAt`） |
 | 工具列表/详情 | `ToolRead` + `HarnessRead.get`（名称）；`usedByCount` 恒为 0 |
-| Skill 列表/详情 | `SkillRead`（列表摘要含 `description`；详情含 `body`/`files`）+ `ExpertRead.listExpertsUsingSkill` |
+| Skill 列表/详情 | `SkillRead`（列表摘要含 `description`；详情含 `body`/`files`）+ 列表用 `ExpertRead.listExpertsUsingSkills`（按页一次）、详情用 `ExpertRead.listExpertsUsingSkill`（单条） |
 | Skill 编排文档 | `SkillRead.getDocument`（原样透传；不做跨资产组合） |
 | Skill 整包下载 | `SkillRead.getPackage`（原样透传；不解析 zip） |
-| 专家列表/详情 | `ExpertRead`（列表含 `skillIds`）+ `SkillRead.getSummary` + `WorkflowRead.listExpertIdsByWorkflows`（按流程过滤时） |
+| 专家列表/详情 | `ExpertRead`（列表含 `skillIds`）+ `SkillRead.getSummaries`（整页一次）+ `WorkflowRead.listExpertIdsByWorkflows`（按流程过滤时） |
 | 分类列表 | `SkillRead.listCategories` |
 | 工作流列表/详情 | `WorkflowRead.list` / `WorkflowRead.get` |
 | 引用查询 | `ToolRead.listByHarness` / `ExpertRead.listExpertsUsingSkill` / `WorkflowRead.listByExpert` |
 
 - 不直接 SQL；不导入任何 store。
+- 列表投影按页批量读取：引用计数、技能预览、标签等不得逐条查询；单条详情仍可用单条读方法。
 - 单次请求内的多次读尽量在同一数据库快照/事务中完成；是否使用只读事务在实现时定，契约不承诺强一致。
 - 计数口径：Harness `toolCount` = 引用工具数；Skill `usedByCount` = 引用专家数；工具 `usedByCount` 恒为 0（专家工具装配已下线）；专家 `refCount` = 引用该专家的去重工作流数（`WorkflowRead.countByExperts`）。
 - 专家列表只为前 3 个 `skillIds` 解析名称，不把完整摘要塞进列表；Skill 列表的 `description` 由 `SkillRead` 摘要直接提供，不需要逐条详情。
@@ -249,6 +250,7 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 ## 6 验证
 
 - 组合：每个列表/详情字段完整；跨组件名称/计数正确；空集合返回空数组而非 `null`。
+- 批量：Skills/Experts 列表使用一次批量引用/摘要查询；多 Skill、多专家的 `usedByCount`、前 3 个预览、顺序与逐条读取一致。
 - 节点状态：Harness 列表/详情的 `health`/`lastHeartbeatAt` 按 `SchedulerPresenceRead` 派生四类值（`unknown`/`online`/`overloaded`/`offline`）；未绑定 `clientId` 的 Harness 恒为 `unknown`；presence 读失败时降级 `unknown` 并记 warning。
 - 引用：Harness 被工具引用、工具/Skill 被专家引用；删除前引用列表与详情一致。
 - 端口：`ReferenceGuard` 对 Harness/工具/Skill/专家/工作流分别返回定义侧引用；专家引用项 `type="workflow"`，工作流返回 `[]`；未终态 run 由组合根叠加，不在本组件读 run 表。

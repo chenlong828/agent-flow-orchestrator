@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-11
+updated: 2026-12-11
 flow: FLOW-EXE-CONTROL-001
 scenario: SCN-0204
 domain: 工作流编排
@@ -59,9 +59,9 @@ externalRefs: []
 
 1. 置位：`requestStop(clientId)` 或 `cancelInstances(instanceIds)`；重复调用幂等。
 2. 下一次 `P-01`：`stop=true` 时 `tasks` 必须为空，client 跑完手上任务后退出 0（`C-07`）。
-3. `cancelInstances` 命中且在跑：调度器持续在响应中下发这些 `instanceId`，直到对应任务结算或不再出现在 `running[]`（`S-07`）。
+3. `cancelInstances` 命中且在跑：调度器持续在响应中下发这些 `instanceId`，直到对应任务结算；取消中的任务不再重发、不占容量（`S-07`）。
 4. 命中且未下发：任务直接 `done(cancelled)`，从队列移除；不再出现在 `tasks`。
-5. 结算：client 上报 `cancelled` 结果（或任务超时回队前被取消）→ `done(cancelled)`；不进入重试。
+5. 结算：client 上报 `cancelled` 结果，或 `cancelRequestedAt` 超过 `cancelSettleMs`（60000）仍 `dispatched` 时由调度器自行结算 → `done(cancelled)`；不进入重试。
 6. 结束：`stop` 不影响队列归属，client 恢复后继续领取自己的任务。
 
 失败路径：
@@ -73,7 +73,7 @@ externalRefs: []
 ## 4 不可变引用
 
 - 契约：§4.1 `P-01` 响应字段与 `S-07`、`C-07`、§1.1「控制指令不保证有序、至少一次、断连补发」。
-- 取消后的实例状态：`CMP-instance` 只在 `failed(workspace)` 时 `block`，取消不改变实例状态。
+- 取消后的实例状态：实例只有 `active` / `retired`；取消不改变实例状态。
 - 停止不迁移任务：实例粘性见 [`CMP-instance` §4.3](../../../../components/instance/spec.md)。
 
 ## 5 测试方案
@@ -84,6 +84,7 @@ externalRefs: []
 | R2 | `TC-EXC-002` | `cancelInstances` 命中在跑任务时持续下发同一 `instanceId`，直到任务结算；client 报 `cancelled` 后任务 `done(cancelled)`，不回队 |
 | R3 | `TC-EXC-003` | 命中但未下发的任务直接 `done(cancelled)` 且不再出现在 `tasks`；取消后 `inspect` 的结局为 `cancelled` |
 | N1 | `TC-EXC-004` | 重复 `requestStop` / `cancelInstances` 幂等；`stop` 不清空队列、不把任务改派给其他 client；取消与结果上报竞争时先结算者生效 |
+| 补充 | `TC-EXC-005` | 取消后阈值前不重发、不占容量、状态仍 `dispatched`；超过 `cancelSettleMs` 后自行 `done(cancelled)`；迟到结果 `accepted=false` |
 
 ## 6 覆盖边界
 

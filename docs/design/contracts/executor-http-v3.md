@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-11-27
+updated: 2026-12-11
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 权威在本文件（调度器侧）。client 仓库的同步副本：`agent-flow-client/docs/design/contracts/executor-http-v3.md`（交接件见 `agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以本文件为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。
+> 修订：2026-11-12 按 client 评审（`agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-11 按开放问题确认结果澄清 `C-05`、超时错误码、摘要重试与 `downloadUrl`；见 §11.8。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-10-executor-contract-v2/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -302,7 +302,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
 2. `status` 闭集：`succeeded` / `failed` / `cancelled` / `timeout`。
 3. `error` 在 `succeeded` 时为 `null`；其余必填。`class` 闭集：`workspace` / `asset` / `runtime` / `protocol` / `cancelled` / `timeout` / `scheduler` / `internal`。
 4. `code` 是组件稳定错误码，保留原值。约定值：
-   - `prompt_timeout`（总超时）、`idle_timeout`（无进度看门狗）；
+   - `timeout`（总超时，client 侧实际使用）、`prompt_timeout`（总超时，v2 约定的同义写法）、`idle_timeout`（无进度看门狗）；
    - `session_log_too_large`：会话日志压缩后超过 `maxSessionLogBytes`，client 已上传 0 行空日志后按 `failed` 上报；
    - `archive_too_large`：归档超过 `maxArchiveBytes`（记录在 run 的 `archive_state`，不进结果体）；
    - `signal_prepare_failed`：信号目录/config/`--check` 预检失败（`class=protocol`）。任务失败，client 继续服务其他任务；
@@ -332,11 +332,11 @@ If-None-Match: "sha256-<hex>"
 **语义与不变量**
 
 1. `packageId` 对应不可变内容：内容变必须换 `packageId`。
-2. client 下载后必须校验 `X-Checksum-Sha256`（或 manifest `digest`）与 `sizeBytes`；不匹配重试一次，仍失败以 `failed(asset)` 上报。
+2. client 下载后必须校验 `X-Checksum-Sha256`（或 manifest `digest`）与 `sizeBytes`；不匹配以 `failed(asset)` 上报，不重试；调度器不自动重派，需要时由上游重跑。
 3. 下载前按 `sizeBytes` 与 `maxSkillPackageBytes` 预检；超限中止，不写工作区。
 4. 解压必须防路径穿越与越界符号链接；只在容器内 staging 目录解压，成功后原子替换 `.dsh/skills`。
 5. 同 `digest` 且 `.dsh/skills` 已存在 → 跳过下载与替换（热路径，1000 个任务里 999 个走这里）。
-6. `downloadUrl` 若指向调度器以外 host，必须是短期签名 URL；client 不发 `Authorization` 给第三方 host。
+6. `downloadUrl` 仅作描述；client 只按 `packageId` 走 `P-03`，不直取该 URL，也不向任何第三方 host 发请求。
 
 ### 4.4 `P-04` 上传会话日志
 
@@ -516,7 +516,7 @@ type SkillPackage = {
   version: string;
   digest: string;                      // sha256:<hex>
   sizeBytes: number;
-  downloadUrl: string;                 // 相对路径或绝对 URL
+  downloadUrl: string;                 // 相对路径或绝对 URL；仅描述，client 不直取
   etag?: string;
 };
 
@@ -594,7 +594,7 @@ type ArchiveAck = {
 | `C-02` | 一个任务一个 session；`maxConcurrent` 由本地配置决定，`free` 如实上报 |
 | `C-03` | 先装技能集再 prompt；同 `digest` 幂等短路；同一容器同一时刻只有一个安装临界区 |
 | `C-04` | 结果**先落盘再上报**；上报失败只重试传输，不重跑；拿到 `accepted` 前该任务一直留在 `finished`；重启后补报 |
-| `C-05` | `timeoutMs` 到点终止：`session/cancel` → `session/close` → `SIGKILL` 进程组；结果 `timeout`，`message` 带已产生输出 |
+| `C-05` | `timeoutMs` 到点终止：`session/cancel` → `session/close`；**该实例已无其它 session 时**才 `SIGKILL` 进程组，有其它 session 时不杀组，避免连带终止兄弟任务；结果 `timeout`，`message` 带已产生输出 |
 | `C-06` | 无进度看门狗（`idle_timeout`）：连续 N 分钟无 ACP 事件则按 `C-05` 终止；`N` 由本地配置决定，**默认关闭** |
 | `C-07` | `stop: true` → 停止领取、跑完手上任务后退出 0；`cancelInstances` 命中的任务 → 中止并上报 `cancelled`（未建 session 时按 `C-11` 传空日志） |
 | `C-08` | 结果只传控制信息；产物、会话全文、日志不进结果；结果超 `maxResultBytes` 截断并置 `truncated`。会话全文由 `C-11` 单独上传 |
@@ -706,7 +706,7 @@ type ArchiveAck = {
 
 ### 11.3 未改变
 
-端点语义 `P-03` 制品、结果字段与错误信封、重派与对账规则、`S-01`/`S-03`/`S-04`/`S-06`/`S-08`、`C-01`–`C-05`、`C-07`、`C-09`、容量与终止上界、无清理指令。
+端点语义 `P-03` 制品（`downloadUrl` 与摘要重试的后续澄清见 §11.8）、结果字段与错误信封、重派与对账规则、`S-01`/`S-03`/`S-04`/`S-06`/`S-08`、`C-01`–`C-05`、`C-07`、`C-09`、容量与终止上界、无清理指令。
 
 ### 11.4 2026-11-12 修订（client 评审闭环）
 
@@ -751,6 +751,17 @@ type ArchiveAck = {
 | `R-02` | `C-13`/`C-15` 从「单契约单工具」改为「按 `resultSignal`/`confirmation` 各挂一个工具」；缺省仍只挂 `resultSignal` |
 | `R-03` | `S-05` 稳定内容补 `confirmation`；两契约在 `task.result_signal` 列内一起冻结、重派原样下发 |
 | `R-04` | 加法字段，不升协议版本；同版本 client 与 orchestrator 一起发布 |
+
+### 11.8 2026-12-11 修订（开放问题口径对齐）
+
+| 编号 | 修订 |
+|---|---|
+| `Q-01` | `C-05` 改为只终止目标 session；该实例已无其它 session 时才回收进程组，有其它 session 时不杀组（OQ-12） |
+| `Q-02` | §4.2 超时错误码接受 `timeout`，与 `prompt_timeout` 同义；`idle_timeout` 不变（OQ-15） |
+| `Q-03` | §4.3 摘要不匹配不再要求重试，直接 `failed(asset)`；调度器不自动重派（OQ-16） |
+| `Q-04` | `downloadUrl` 仅作描述，client 只按 `packageId` 走 `P-03`，不直取（OQ-14） |
+
+以上均为既有实现口径的澄清，无 wire 字段增删或必填性变化，不升协议版本。
 
 ## 12 待定与已接受风险
 

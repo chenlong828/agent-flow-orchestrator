@@ -3,7 +3,7 @@ layer: design
 module: global
 status: current
 generated: true
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # 业务场景索引
