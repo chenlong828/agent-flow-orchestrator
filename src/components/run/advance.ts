@@ -1,4 +1,4 @@
-import { ValidationError } from "../../core/kernel/index.ts";
+import { NotFoundError, ValidationError } from "../../core/kernel/index.ts";
 import type { WorkflowGraph, WorkflowNode } from "../workflow/index.ts";
 import {
   nodeById,
@@ -41,6 +41,14 @@ async function stepConfirm(
 ): Promise<{ type: "stop" } | { type: "row"; row: RunNodeRow }> {
   let row = existing ?? (await runtime.createNode(run, node, "waiting_confirm"));
   if (row === null) return { type: "stop" };
+  // 回退重跑会沿路径把确认节点也预建成 queued（stepRejected）；进入确认节点时
+  // 必须把它推进为 waiting_confirm，否则会落入派发分支并以「未绑定专家」报错。
+  if (row.state === "queued") {
+    await runtime.setNodeWaitingConfirm(run, node, row, { verdict: null, message: "" });
+    const updated = await runtime.store.findNode(runtime.deps.db, run.id, node.id, row.visit);
+    if (updated === null) throw new NotFoundError("run_node", `${run.id}/${node.id}/${row.visit}`);
+    row = updated;
+  }
   if (row.state !== "waiting_confirm") return { type: "row", row };
   if (!run.auto_confirm) {
     await runtime.setWaitingConfirm(run.id);

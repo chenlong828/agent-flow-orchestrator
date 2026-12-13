@@ -8,8 +8,11 @@ import {
   getRun,
   listRuns,
   nextTask,
+  overwriteRunGraph,
   overwriteWorkflowGraph,
+  reportTask,
   startRun,
+  uploadSessionLog,
   type RunFixture,
 } from "../../helpers/run.ts";
 import type { WorkflowGraph } from "../../../src/components/workflow/index.ts";
@@ -154,6 +157,42 @@ describe("SCN-0301 运行启动与节点推进", () => {
     expect(startNode.message).toBe("首节点完成");
     expect(nextNode.state).toBe("dispatched");
     expect(nextNode.taskId).not.toBe(task.taskId);
+
+    // 结果已接受后推进失败：P-02 仍返回 accepted，运行收敛为 done(failed, advance_failed)。
+    const failingFixture = await createRunFixture(ctx, graphLinear);
+    const failingRun = await startRun(ctx, failingFixture, {
+      workspacePath: "/work/advance-failed",
+    });
+    const failingRunId = failingRun.body.runId as string;
+    // 启动校验通过后把 run 快照改成「end 节点未绑定专家」，模拟运行期兜底才会暴露的图缺陷。
+    const invalid = graphLinear(failingFixture.expertId);
+    invalid.nodes[2] = { ...invalid.nodes[2]!, expertId: null };
+    await overwriteRunGraph(ctx, failingRunId, invalid);
+
+    await completeNextTask(ctx, failingFixture.token, "n1 完成");
+    const failingTask = (await nextTask(ctx, failingFixture.token))!;
+    expect(failingTask.nodeId).toBe("n2");
+    await uploadSessionLog(ctx, failingFixture.token, failingTask.taskId, failingTask.attempt);
+
+    const reported = await reportTask(
+      ctx,
+      failingFixture.token,
+      failingTask,
+      "succeeded",
+      "n2 完成",
+      { sessionId: "session-advance-failed" },
+    );
+    expect(reported.status).toBe(200);
+    expect(reported.body).toEqual({ taskId: failingTask.taskId, accepted: true });
+
+    const failedDetail = await getRun(ctx, failingRunId);
+    expect(failedDetail.body.state).toBe("done");
+    expect(failedDetail.body.outcome).toBe("failed");
+    expect(failedDetail.body.error.code).toBe("advance_failed");
+    expect(failedDetail.body.error.message).toContain("执行节点必须绑定专家");
+    expect(failedDetail.body.nodes.find((node: any) => node.nodeId === "n2").state).toBe(
+      "succeeded",
+    );
   });
 
   test("TC-RUN-003 end 成功后 run=done(succeeded)，最终消息落库且不再派发任务", async () => {

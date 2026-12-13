@@ -313,6 +313,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
 7. 重复上报不要求 `attempt` 一致；以 `taskId` 判定。
 8. 已结算任务的重复上报仍按第 1 条返回 `accepted=false`；`session_log_missing` 只用于「尚未结算且缺日志」。
 9. `signals` 只在 `status=succeeded` 且 client 采集到合法信号时出现；缺省不传空数组；`seq` 在本次 attempt 内从 1 单调递增；`kind` 由 `TaskRequest.resultSignal.kind` 决定；`data` 按下发 schema 校验。
+10. 结果被接受后的服务端推进失败不回滚结果、也不返回 4xx：run 记 `failed(advance_failed)` 并写 `error`，`P-02` 仍返回 `200 {taskId, accepted:true}`；client 按已接受处理，不重报。
 
 **错误**：`400`、`401`、`404`、`409`、`413`、`500`、`503`。
 

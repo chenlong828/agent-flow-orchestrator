@@ -3,7 +3,7 @@ layer: design
 module: run
 status: active
 component: CMP-run
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # `CMP-run` 组件规格
@@ -393,7 +393,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 ### 4.3 推进规则
 
 1. 取 `current_node_id` 的下一条 `seq` 出边目标；`start` 从冻结图快照中唯一的 `start` 节点开始。
-2. 目标为 `confirm`：不入队，写 `run_node(waiting_confirm)`；`auto_confirm` 为真则直接 `succeeded` 并继续推进（审计字段记 `auto`）。
+2. 目标为 `confirm`：不入队，写 `run_node(waiting_confirm)`；`auto_confirm` 为真则直接 `succeeded` 并继续推进（审计字段记 `auto`）。回退重跑会把路径上的节点（含 `confirm` 自身）预建为 `queued`；再次进入 `confirm` 时先把该行推进为 `waiting_confirm`（保留 `enter_reason`），再按 `auto_confirm` 决定等待或自动通过。
 3. 目标为 `end`：正常入队；成功后 `run.done(succeeded)`，`final_message` 取该节点结果的 `message`。
 4. 普通/`review` 节点：按 §4.4 组装 prompt，读节点专家 `skillIds`，`scheduler.enqueue`，写 `run_node(dispatched, taskId)`；`attempt` 以调度器返回为准，不在本表落第二份。
 5. 没有出边且不是 `end`：`run.failed(missing_out_edge)`（保存校验应已拦截，运行期兜底）。
@@ -462,9 +462,11 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | review_verdict 缺失/非法 | `failed(verdict_invalid)` | `failed` | 停在此节点 |
 | 回边缺失/目标非法 | `failed` | `failed` | 保存校验应已拦截，运行期兜底 |
 | 回退重跑缺少上一轮 session | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
+| 推进异常（结果已结算） | 保持已结算状态 | `failed(advance_failed)` | 不回滚结果；`P-02` 仍返回 `accepted=true`，client 不重报 |
 | 轮次用尽 | `failed(visit_limit_exceeded)` | `failed` | 停在此节点 |
 | 取消 | 当前节点 `failed(cancelled)` | `cancelled` | `scheduler.cancelInstances(instanceId)` |
 
+- 推进异常只发生在结果已接受并结算之后：不回滚 `run_node`，把失败收敛为运行级 `advance_failed` 并写入 `error`，运行进入 `done` 释放实例槽位；`P-02` 不回 4xx，避免 client 重报后拿到 `accepted=false` 丢结果。
 - 取消以任务结算为准：run 先置 `cancelled`，client 随后回报 `cancelled` 时不再改变 run 状态（`S-08` 首份为准）。
 - 归档失败不改变 run 终态。
 

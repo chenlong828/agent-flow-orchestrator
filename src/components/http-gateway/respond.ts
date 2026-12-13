@@ -103,15 +103,28 @@ function statusFor(error: AppError): number {
   return STATUS_BY_CODE[error.code];
 }
 
+/** AppError 也会被映射成 4xx；不记录会让服务端内部故障看起来像客户端参数错误。 */
+function logAppError(error: AppError, status: number, requestId?: string): void {
+  const entry: Record<string, unknown> = {
+    code: restCode(error),
+    status,
+    message: error.message,
+  };
+  if (requestId !== undefined) entry.requestId = requestId;
+  console.error("[http] app_error", entry);
+}
+
 export function errorResponse(error: unknown, requestId?: string): Response {
   if (error instanceof AppError) {
+    const status = statusFor(error);
+    logAppError(error, status, requestId);
     const payload: Record<string, unknown> = {
       code: restCode(error),
       message: error.message,
     };
     if (error.details !== undefined) payload.details = error.details;
     if (requestId !== undefined) payload.requestId = requestId;
-    return json({ error: payload }, statusFor(error));
+    return json({ error: payload }, status);
   }
   console.error(error);
   const payload: Record<string, unknown> = {

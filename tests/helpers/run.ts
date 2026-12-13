@@ -310,6 +310,18 @@ export async function overwriteWorkflowGraph(
   ]);
 }
 
+/** 改 run 启动时冻结的图快照，用于构造「启动后推进路径才暴露非法」的运行期兜底用例。 */
+export async function overwriteRunGraph(
+  ctx: TestContext,
+  runId: string,
+  graph: WorkflowGraph,
+): Promise<void> {
+  await ctx.db.query("update workflow_run set graph_snapshot = $1::text::jsonb where id = $2", [
+    JSON.stringify(graph),
+    runId,
+  ]);
+}
+
 /** 产品面暂存上传（multipart）；供 UI/网关联调用例。 */
 export async function uploadRunInput(
   ctx: TestContext,

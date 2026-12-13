@@ -109,6 +109,34 @@ describe("健康检查与 503 映射", () => {
     expect(logged.length).toBe(1);
   });
 
+  test("AppError 4xx 也记录错误日志，带 code/status/requestId", async () => {
+    const logged: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    let response: Awaited<ReturnType<typeof call>>;
+    try {
+      response = await call(ctx.app, "GET", "/api/v1/runs/0191f2f0-0000-7000-8000-00000000dead", {
+        headers: { "x-request-id": "req-404" },
+      });
+    } finally {
+      console.error = original;
+    }
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("run_not_found");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toEqual([
+      "[http] app_error",
+      {
+        code: "run_not_found",
+        status: 404,
+        message: expect.any(String),
+        requestId: "req-404",
+      },
+    ]);
+  });
+
   test("未知路由与错误方法返回 404 not_found", async () => {
     const unknown = await call(ctx.app, "GET", "/api/v1/unknown");
     expect(unknown.status).toBe(404);

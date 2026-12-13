@@ -48,6 +48,35 @@ function graphConfirmRollback(expertId: string): WorkflowGraph {
   };
 }
 
+function graphReviewRollbackThroughConfirm(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId },
+      { id: "n3", type: "confirm", name: "确认", stageId: "s1", expertId: null },
+      { id: "n4", type: "review", name: "审核", stageId: "s1", expertId },
+      { id: "n5", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n4", to: "n5", kind: "seq" },
+      { id: "e5", from: "n4", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
+function reviewSignal(verdict: "pass" | "fail", reason: string) {
+  return [{
+    seq: 1,
+    at: "2026-12-13T00:00:00.000Z",
+    kind: "review_verdict" as const,
+    data: { verdict, reason },
+  }];
+}
+
 function decide(
   runId: string,
   nodeId: string,
@@ -113,6 +142,63 @@ describe("SCN-0303 人工确认与运行控制", () => {
     expect(confirmNode.state).toBe("succeeded");
     expect(confirmNode.message).toBe("auto");
     expect(detail.body.nodes.find((node: any) => node.nodeId === "n3").state).toBe("dispatched");
+
+    // review 驳回的回退路径也会预建 confirm 行；再次进入时同样自动通过，不派发任务。
+    const rollbackFixture = await createRunFixture(ctx, graphReviewRollbackThroughConfirm);
+    const rollbackRun = await startRun(ctx, rollbackFixture, {
+      workspacePath: "/work/confirm-auto-revisit",
+      autoConfirm: true,
+    });
+    await completeNextTask(ctx, rollbackFixture.token, "n1 完成");
+    await completeNextTask(ctx, rollbackFixture.token, "n2 完成");
+    expect((await getRun(ctx, rollbackRun.body.runId)).body.currentNodeId).toBe("n4");
+
+    const review = (await nextTask(ctx, rollbackFixture.token))!;
+    expect(review.nodeId).toBe("n4");
+    await uploadSessionLog(ctx, rollbackFixture.token, review.taskId, review.attempt);
+    const reviewFailed = await reportTask(
+      ctx,
+      rollbackFixture.token,
+      review,
+      "succeeded",
+      "审核不通过",
+      { sessionId: "session-review-1", signals: reviewSignal("fail", "需要补充") },
+    );
+    expect(reviewFailed.status).toBe(200);
+
+    const retry = (await nextTask(ctx, rollbackFixture.token))!;
+    expect(retry.nodeId).toBe("n2");
+    await uploadSessionLog(ctx, rollbackFixture.token, retry.taskId, retry.attempt);
+    const rerun = await reportTask(ctx, rollbackFixture.token, retry, "succeeded", "返工完成", {
+      sessionId: retry.resumeSessionId ?? "session-2",
+    });
+    expect(rerun.status).toBe(200);
+    expect(rerun.body).toEqual({ taskId: retry.taskId, accepted: true });
+
+    const revisit = await getRun(ctx, rollbackRun.body.runId);
+    const autoConfirm = revisit.body.nodes.find(
+      (node: any) => node.nodeId === "n3" && node.visit === 2,
+    );
+    expect(autoConfirm.state).toBe("succeeded");
+    expect(autoConfirm.message).toBe("auto");
+    expect(revisit.body.currentNodeId).toBe("n4");
+
+    const secondReview = (await nextTask(ctx, rollbackFixture.token))!;
+    expect(secondReview.nodeId).toBe("n4");
+    await uploadSessionLog(ctx, rollbackFixture.token, secondReview.taskId, secondReview.attempt);
+    const reviewPassed = await reportTask(
+      ctx,
+      rollbackFixture.token,
+      secondReview,
+      "succeeded",
+      "审核通过",
+      { sessionId: "session-review-2", signals: reviewSignal("pass", "通过") },
+    );
+    expect(reviewPassed.status).toBe(200);
+    await completeNextTask(ctx, rollbackFixture.token, "n5 完成");
+    const finished = await getRun(ctx, rollbackRun.body.runId);
+    expect(finished.body.state).toBe("done");
+    expect(finished.body.outcome).toBe("succeeded");
   });
 
   test("TC-RUN-011 confirm 提交 reject 后节点 rejected，回退边目标以 visit+1 重跑", async () => {
@@ -143,6 +229,33 @@ describe("SCN-0303 人工确认与运行控制", () => {
       "[本次进入] 人工在「确认」节点驳回，本节点第 2 次进入（被回退重跑）。",
     );
     expect(retryTask.prompt).not.toContain("[专家]");
+
+    // 回退时确认节点被预建为 queued；重跑完成后必须回到 waiting_confirm 等第二次决策。
+    await uploadSessionLog(ctx, fixture.token, retryTask.taskId, retryTask.attempt);
+    const rerun = await reportTask(ctx, fixture.token, retryTask, "succeeded", "返工完成", {
+      sessionId: retryTask.resumeSessionId ?? "session-1",
+    });
+    expect(rerun.status).toBe(200);
+    expect(rerun.body).toEqual({ taskId: retryTask.taskId, accepted: true });
+
+    detail = await getRun(ctx, runId);
+    expect(detail.body.state).toBe("waiting_confirm");
+    expect(detail.body.currentNodeId).toBe("n3");
+    const secondConfirm = detail.body.nodes.find(
+      (node: any) => node.nodeId === "n3" && node.visit === 2,
+    );
+    expect(secondConfirm.state).toBe("waiting_confirm");
+    expect(secondConfirm.taskId).toBeNull();
+    expect(secondConfirm.enterReason).toMatchObject({ kind: "confirm_reject", fromVisit: 1 });
+    expect(await nextTask(ctx, fixture.token)).toBeNull();
+
+    const passed = await decide(runId, "n3", "pass", "同意返工结果");
+    expect(passed.status).toBe(200);
+    expect(passed.body.nodes.find((node: any) => node.nodeId === "n4").state).toBe("dispatched");
+    await completeNextTask(ctx, fixture.token, "n4 完成");
+    const done = await getRun(ctx, runId);
+    expect(done.body.state).toBe("done");
+    expect(done.body.outcome).toBe("succeeded");
   });
 
   test("TC-RUN-012 取消下发 cancelInstances 电平、重复取消幂等，非 waiting_confirm 决策 409", async () => {

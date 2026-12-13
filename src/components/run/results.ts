@@ -140,7 +140,17 @@ async function settleRunTask(
   if (node === null) return;
   await applyResult(runtime, fresh, row, result);
   const latest = await runtime.loadRun(runId);
-  if (latest.state !== "done" && latest.state !== "waiting_resume") await advanceLocked(runtime, runId);
+  if (latest.state !== "done" && latest.state !== "waiting_resume") {
+    try {
+      await advanceLocked(runtime, runId);
+    } catch (error) {
+      // 结果已被接受并结算，推进失败不能再让 client 重报（否则 accepted=false 丢结果）；
+      // 把失败收敛为运行级错误并写入 run.error，UI/列表可见，运行不再占着活跃槽位。
+      // 运行层不打 console（质量规则 Q-23 只允许入口与错误边界记录）。
+      const message = error instanceof Error ? error.message : String(error);
+      await runtime.finish(runId, "failed", { code: "advance_failed", message }, null);
+    }
+  }
 }
 
 /** P-02 入口：有 run 归属走编排结算，无归属委托调度器（手工注入任务兼容）。 */

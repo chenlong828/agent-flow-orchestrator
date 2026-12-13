@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-12
+updated: 2026-12-13
 flow: FLOW-RUN-001
 scenario: SCN-0301
 domain: 工作流编排
@@ -75,7 +75,7 @@ externalRefs: []
 3. 解析 `harnessId → clientId`；`instance.enroll({instanceId, clientId, workspacePath})`（重复登记同绑定幂等）；冻结 `revision`、`graphSnapshot`、`workflowName`、`harnessName`、启动诉求原文；创建 `run(created)` 与首节点 `run_node(pending)`。运行详情返回 `graph` 与快照名；终态时活跃外键脱钩，历史读快照。
 4. `advance`：取 `start` 节点 → 按 §4.1 组装 prompt（含 `taskSpacePath`；首节点额外含启动诉求原文；run 有绑定初始资料时追加 `[初始资料]` 清单）→ 按专家解析 `skillIds` → `scheduler.enqueue({instanceId, nodeId, prompt, timeoutMs, skillIds})` → `run_node(dispatched)`、`run(running)`。
 5. client 取任务后 `mkdir -p <taskSpacePath>`（`<workspace>/task-spaces/<YYYYMMDD-HHmmss>`）；带 `runId` 且声明 `run-inputs` 时先拉取 `EXE-06/07` 写入 `<taskSpacePath>/inputs/`，再写 `intent.md`、建 session 执行；结束后先上传 session-log，再上报结果（`SCN-0302`）。
-6. `CMP-run.handleTaskResult`：用 `taskId` 找到 `run_node` → 校验日志存在 → `scheduler.acceptResult` → `run_node(succeeded)` → 取该节点唯一 seq 出边 → 入队下一节点；循环直到 `end`。
+6. `CMP-run.handleTaskResult`：用 `taskId` 找到 `run_node` → 校验日志存在 → `scheduler.acceptResult` → `run_node(succeeded)` → 取该节点唯一 seq 出边 → 入队下一节点；循环直到 `end`。结果已接受后推进若抛异常：不回滚结果、不回 4xx，run 记 `failed(advance_failed)` 并释放实例槽位（`P-02` 仍返回 `accepted=true`）。
 7. `end` 节点成功后：`run.done(succeeded)`，保存最终消息与产物清单；进入归档流程（`SCN-0304`）。
 8. 服务重启：扫描 `running` 的 run，`dispatched` 的节点用 `scheduler.inspect(taskId)` 对账，已结算则补结算再推进；未结算保持等待（`S-02` 会重派）。
 
@@ -88,6 +88,7 @@ externalRefs: []
 - 入队后实例 `retired` / 节点停用 → 任务留在 `queued`，run 保持 `running`，不报错（派发门禁在调度器，`S-04`/`§4.8`）。
 - 启动带初始资料但 client 未声明 `run-inputs` → `409 client_unsupported`，不建 run、暂存项保留（`SCN-0307`）。
 - 节点失败/超时 → `run.failed`，停在当前节点，不再推进（默认语义，见 `OQ-28`）。
+- 结果已接受后推进异常（图缺陷、派发校验失败等）→ `run.failed(advance_failed)` 并记录 `error`；`P-02` 仍返回 `accepted=true`，client 不重报。
 
 ## 4 不可变引用
 
@@ -103,7 +104,7 @@ externalRefs: []
 | 角色 | 测试 ID | 断言 |
 |---|---|---|
 | R1 | `TC-RUN-001` | 合法图启动：返回 `runId`；`run=created→running`；首节点任务派发，`TaskRequest` 含 `taskSpacePath`，首节点 `prompt` 含启动诉求；`run_node(start)=dispatched` |
-| R2 | `TC-RUN-002` | 首节点成功结算后自动入队 seq 后继；`run_node(start)=succeeded`、后继 `dispatched`；`run` 保持 `running` |
+| R2 | `TC-RUN-002` | 首节点成功结算后自动入队 seq 后继；`run_node(start)=succeeded`、后继 `dispatched`；`run` 保持 `running`；结果已接受后推进失败时 `P-02` 仍返回 `accepted=true`，`run` 收敛为 `failed(advance_failed)` |
 | R3 | `TC-RUN-003` | `end` 成功：`run=done(succeeded)`，最终消息落库；不再产生新任务 |
 | N1 | `TC-RUN-004` | 图非法（无 `start`/多 `start`/专家缺失/含 `split`）→ `400`，不建 run、不登记 instance |
 

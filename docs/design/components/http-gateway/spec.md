@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-08
+updated: 2026-12-13
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -115,6 +115,7 @@ updated: 2026-12-08
 - 路径 `id` 必须是 UUID；格式不合法返回 400 `validation_error`，格式合法但资源不存在返回 404。
 - 请求体引用的目标（`harnessId`、`categoryCode`、`skillId`、`toolId`）不存在用 400 `validation_error`，`details.field` 指向字段。
 - 校验错误 `details` 至少含 `{field, reason}`；多字段可用数组。
+- 错误日志：`errorResponse` 对 `AppError`（含被映射成 4xx 的领域/编排错误）在返回前用 `console.error` 记录 `code`/`status`/`message`/`requestId`（错误边界例外，质量规则 Q-23）；未分类异常仍记录原始异常并返回 `500 internal`。
 
 ## 4 端点总表
 
