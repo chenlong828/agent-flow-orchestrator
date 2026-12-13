@@ -9,7 +9,7 @@ updated: 2026-12-11
 
 本表只收跨工序疑问；需求请建 `requirements/REQ-xxxx.md`。工序领取时在 `brief.md` 记编号；有结论后写去向（转 REQ / 落 `history/decisions/`），条目不删除。
 
-当前无未关闭条目（2026-12-11 清理）。2026-12-11 逐条核对代码、契约与文档并交互确认，26 条未关闭条目全部关闭或转出：OQ-7、OQ-29 随工序 `2026-12-11-oq-cleanup` 落地，OQ-12/14/15/16 改契约，其余按用户裁决关闭；历史关闭条目保留供追溯，结论见 [项目边界与早期开放问题归档](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。
+当前 1 项未关闭（OQ-44，2026-12-11 新增）。2026-12-11 逐条核对代码、契约与文档并交互确认，26 条未关闭条目全部关闭或转出：OQ-7、OQ-29 随工序 `2026-12-11-oq-cleanup` 落地，OQ-12/14/15/16 改契约，其余按用户裁决关闭；历史关闭条目保留供追溯，结论见 [项目边界与早期开放问题归档](../history/decisions/2026-10-25-project-boundary-and-open-questions.md)。
 
 | # | 问题 | 结论 / 去向 |
 |---|---|---|
@@ -56,3 +56,4 @@ updated: 2026-12-11
 | OQ-41 | **已丢 `runId` 的历史 attempt 是否兜底反查**：`findSession` 按 `runId` 过滤查不到。 | 已关闭（2026-12-11）：历史 attempt 已过 7 天保留期；不做 `taskId` 兜底反查，将来丢 `runId` 按缺陷修。 |
 | OQ-42 | **历史未终态 run 的 `run_node.session_id` 为空**：回退重跑会按 `session_missing` 失败。 | 已关闭（2026-12-11）：两库已重建，无历史未终态行；保留 `session_missing` 显式失败，不回填不迁移。 |
 | OQ-43 | **回退续跑 session 与 task-space 不一致**：续跑保留旧 session，task-space 文件可能已变化。 | 已关闭（2026-12-11，用户裁决）：重入时 task-space 会被其它流程追加内容，属预期；继续续跑上一轮 session，不加提示、不登记风险。 |
+| OQ-44 | **MCP 对外形态**：把 AgentFlow 能力开放为 MCP 服务时，MCP server 归编排层、UI 层还是独立 sidecar？协议版本、鉴权、多租户与工具范围如何定？ | 调研中（工序 `2026-12-11-mcp-platform-service`）：2026-12-11 已定落点为编排层 `CMP-mcp-gateway`；按团队内部受控环境接受 v1 无鉴权仅 localhost；工具范围为只读+运行+工作流/专家/Skill 写入+`run_decide`（契约级人工门禁+审计）；评审结论「通过（内部受控环境）」，待 P1 确认 `D-01`～`D-05`。 |
