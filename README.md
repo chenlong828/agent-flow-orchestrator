@@ -66,10 +66,11 @@ dev 环境（orchaster + client + UI）用仓库根目录的统一入口：
 ./dev-env.sh status
 ./dev-env.sh health
 ./dev-env.sh logs ui --follow
+./dev-env.sh logs watch --follow
 ./dev-env.sh stop
 ```
 
-`start` 会先确保共享 PG（调用 local 的 `af start pg`），再按 orchaster `3101` → UI `3001` → client `17891` 启动；UI 由脚本内置 supervisor 托管。`stop` 默认不停共享 PG。
+`start` 会先确保共享 PG（调用 local 的 `af start pg`），再按 orchaster `3101` → UI `3001` → client `17891` 启动；UI 由脚本内置 supervisor 托管。`start`/`restart` 同时拉起三仓源码、契约与配置的监听器：orchaster/client 走各自的 `reload`，UI 由 supervisor 重启；监听日志在 `.local/dev-env/watch.log`，`DEV_WATCH=0` 可关闭，`./dev-env.sh watch|unwatch` 可单独控制。`stop` 默认不停共享 PG。健康检查统一绕过本机代理（curl 加 `--noproxy`，子进程注入 `NO_PROXY`），shell 里带 `ALL_PROXY` 也能正常启动。
 
 只托管 orchaster 时仍可用：
 
