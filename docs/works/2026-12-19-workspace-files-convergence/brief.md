@@ -37,7 +37,7 @@ client 于 2026-12-19 完成工作区文件面（`W-01`–`W-03`）并发布最�
 
 1. `DEFAULT_MAX_JSON_BYTES` 为 8 MiB；新增回归测试覆盖 JSON 转义后超过 2 MiB 的响应。
 2. `executor-http-v3` 权威副本的能力声明、`C-20` 与 §11.9 与 client 最终契约一致；相关消费方规格/交接件包含最终错误码与限制。
-3. 真实 client 工作区文件面（`createObserverHandler` + `AbsoluteWorkspaceFiles`）与编排服务完成 `API-66`–`API-68` 联调；记录实际请求与结果，不以替身端口代替。
+3. 真实 client 工作区文件面与运行中的 dev client serve 均与编排服务完成 `API-66`–`API-68` 联调；记录实际请求与结果，不以替身端口代替。
 4. `bun run typecheck`、`bun test --max-concurrency=1`、`bun run docs:check` 全绿；`bun run quality:report` 无违规。
 5. 原工序的 client hold 有明确收口或剩余边界；UI 仍作为独立后续项保留。
 
@@ -48,7 +48,7 @@ client 于 2026-12-19 完成工作区文件面（`W-01`–`W-03`）并发布最�
 | `T-WFC-01` | design | global | 读 client 最终契约/contract-diff，确认编排侧收敛项 | 完成（2026-12-19） |
 | `T-WFC-02` | change | observability-client | JSON 上限 2 MiB → 8 MiB；补大响应回归测试 | 完成（2026-12-19） |
 | `T-WFC-03` | change | global | 同步 executor-http-v3 能力声明与相关规格/交接件 | 完成（2026-12-19） |
-| `T-WFC-04` | verify | global | 真实 client 工作区文件面 + 编排 API-66–API-68 联调 | 完成（2026-12-19，见 [`result.md`](result.md) §3） |
+| `T-WFC-04` | verify | global | 真实 client 工作区文件面 + 编排 API-66–API-68 联调（含运行中 dev serve） | 完成（2026-12-19，见 [`result.md`](result.md) §3） |
 | `T-WFC-05` | review | global | P2 评审、结果与旧的 hold 收口 | 完成（2026-12-19，见 [`review.md`](review.md)） |
 
 ## 6 装载清单

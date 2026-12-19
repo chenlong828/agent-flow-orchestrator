@@ -127,7 +127,7 @@ type ClientWorkspaceService = {
 - 适配器测试：`tests/components/observability-client/adapter.test.ts` 覆盖 `/workspace/*` 的 GET/POST、路径参数、Bearer、4xx/非法响应。
 - 数据库测试：`tests/db/schema.test.ts` 覆盖 `workspace` 表、唯一约束与迁移版本。
 - 依赖规则：`tests/architecture.test.ts` 覆盖本组件的允许依赖、无环、无直接文件 API；本组件加入领域组件白名单并仅额外允许 `harness`/`scheduler` 读依赖。
-- 真实 client 联调：client 已按 `client-workspace-files-v1` 实现 `workspace-files` 与 `/workspace/*`（2026-12-19）；编排侧调大 JSON 上限后做端到端验证。此前用替身端口验证编排侧。
+- 真实 client 联调：client 已按 `client-workspace-files-v1` 实现 `workspace-files` 与 `/workspace/*`（2026-12-19）；已完成真实 client HTTP 面与运行中 dev client serve 的端到端验证；更早用替身端口验证编排侧。
 - 单独验证命令：`bun test tests/components/http-gateway/client-workspace.test.ts tests/components/observability-client/adapter.test.ts tests/architecture.test.ts tests/db/schema.test.ts`。
 
 ## 6 预算与运行

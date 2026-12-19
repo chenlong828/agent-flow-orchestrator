@@ -28,7 +28,7 @@ client 已完成 `W-01`–`W-03`，最终契约要求编排侧把对 `W-01`/`W-0
 - **不改端点/DTO**：client 实测表明路径、字段与错误信封与交接草案一致；把兼容处理留在适配层。
 - **client 错误透传**：`413`/`403 workspace_files_disabled`/`405` 等保留 client 状态与 `code`；`CMP-client-workspace` 仍先做能力门禁，正常路径不应触发 disabled。
 - **不引入 `workspaceId`、写入/删除/下载能力**：保持原需求边界；UI 入口仍是独立后续项。
-- **联调使用真实 client 模块**：用 client 的 `createObserverHandler` + `AbsoluteWorkspaceFiles` 启动真实 HTTP 面（临时 home/state），再由编排 API 调用；完整 client CLI 需 DSH 与模型环境，不在本轮强行启动。
+- **联调用真实 client 模块**：先用 client 的 `createObserverHandler` + `AbsoluteWorkspaceFiles` 启动真实 HTTP 面（临时 home/state），再由编排 API 调用；用户随后在运行中的 dev client serve 开启 `workspace_files_enabled`，补做完整 serve 的 live 联调（未由本轮启动新 serve）。
 
 ## 4 验证计划
 
