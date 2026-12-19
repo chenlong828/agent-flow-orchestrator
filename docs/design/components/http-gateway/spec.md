@@ -229,7 +229,7 @@ updated: 2026-12-19
 - `API-66`–`API-68` 先校验 client 已绑定 Harness，再要求 client 已 poll 并声明 `workspace-files` 能力；未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`。
 - 路径参数 `path` 必须是绝对、规范化的 POSIX 路径；`API-66` 省略 `path` 时由 client 返回 home，`API-67` 必填；`API-68` 不递归、不覆盖，父目录必须存在。
 - 目录列表最多 2000 条、文本最多 1 MiB，超出由 client 以 `truncated` 表达；文件内容不落盘、不缓存。
-- client HTTP 4xx 保留原状态与 `error.code`（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file` 等）；client 不可达/超时 → 504，client 鉴权/非法响应/其它 4xx → 502，client 未声明能力 → 409；未知 client 或工作区 → 404 `not_found`。
+- client HTTP 4xx 保留原状态与 `error.code`（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file`/`413 payload_too_large`/`403 workspace_files_disabled`/`405 method_not_allowed` 等）；client 不可达/超时 → 504，client 鉴权/非法响应/其它 4xx → 502，client 未声明能力 → 409；未知 client 或工作区 → 404 `not_found`。目录/文本/建目录的语义（home 起点、路径回显、符号链接、1 MiB 窗口等）以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准；适配器 JSON 响应上限为 8 MiB。
 - 工作区名称/路径重复 → 409 `workspace_conflict`（`details.field`）；`API-63`–`API-65` 不要求 client 具有 `workspace-files` 能力。
 
 ### 4.2 健康检查
@@ -255,7 +255,7 @@ updated: 2026-12-19
 - `EXE-01`–`EXE-07` 均已实现，按 [`executor-http-v3`](../../contracts/executor-http-v3.md) 运行；client 侧 v3 实现与联调见 client 仓库。
 - 七个端点都不计入产品业务端点计数，也不写入 `openapi.yaml` 的产品 `paths`；它们由 `CMP-http-gateway` 的 `executor` 路由实现：`poll` 调 `CMP-scheduler`，`result` 先经 `CMP-run`（有 run 归属时）再调调度器，`skill-packages` 调 `SkillPackageSource`，`session-log`/`archive`/`inputs` 调 `CMP-run`。
 - 鉴权：`Authorization: Bearer <token>`，token → `clientId` 由 `CMP-harness` 的 `ExecutorAuthenticator` 在 `harness.client_token` 上解析；**产品端点不受影响**，仍无鉴权。
-- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs` 与 `workspace-files`（后者由客户端工作区组件读取，用于 `API-66`–`API-68` 的能力门禁），服务端只读 poll 并记入 presence。旧 client 不发、旧服务端忽略。
+- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs` 与 `workspace-files`（后者由客户端工作区组件读取，用于 `API-66`–`API-68` 的能力门禁），服务端只读 poll 并记入 presence。`workspace-files` 仅在 client 观测 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明；旧 client 不发、旧服务端忽略。
 - **开发期身份旁路**（`EXECUTOR_AUTH=off`，2026-11-12）：允许 `X-Client-Id: <1–64 个非空白字符>` 直接声明 `clientId`，可选 `X-Client-Address: <1–200 字符>`。解析顺序：能命中的 Bearer 优先，其次身份头，都没有 → `401 unauthorized`。身份来自头且节点不存在时调 `CMP-harness.ensureNode` 自动登记（详见 [`harness/spec.md`](../harness/spec.md) §3.4）；自动登记失败按 §3.3 映射（形状非法 `400`，库不可用 `503`）。`EXECUTOR_AUTH=on` 时身份头被忽略，行为与本节原语义一致。
 - 版本闸门：契约现行版本为 `3`，`X-Executor-Protocol` 必须精确等于 `3`；缺失或不等 → `400 unsupported_protocol`，不进入调度；不保留 v2 兼容窗口。
 - 常量（代码常量，不通过配置协商）：`maxResultBytes=262144`、`maxPromptBytes=1048576`、`maxSkillPackageBytes=67108864`、`maxTasksPerPoll=10`、`pollHoldMs=30000`、`clientPollTimeoutMs=40000`、`clientSilentMs=120000`、`resultGraceMs=60000`；v3 新增 `maxSessionLogBytes=67108864`、`maxArchiveBytes=536870912`、`maxArchiveEntries=100000`、`maxArchiveUncompressedBytes=2147483648`（`API-42` 的 intent 上限仍是产品面 256 KiB，不是执行面常量）。
@@ -816,7 +816,7 @@ type PollRequest = {
 
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
-- 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file` 等）。
+- 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
 - `API-63`–`API-68` 已进入 OpenAPI；`x-api-count` 同步为 74，当前 75 个 operation、56 个 path。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）

@@ -97,7 +97,8 @@ type ClientWorkspaceService = {
 - `register` 与 client 能力解耦：只校验名称/路径形状与唯一性，不调用 client、不检查目录存在；client 离线也可登记/列出/解除。
 - `listDirectory`/`readFile`/`createDirectory` 先校验 client 已绑定 Harness，再读 scheduler presence：未 poll → `ClientUnsupportedError("workspace-files","client_not_seen")`；未声明能力 → `capability_missing`；通过后调用 client 文件端口。
 - 工作区目录操作不校验 git/容器布局；运行前由 client 的 `CMP-workspace` 校验并由发起运行失败返回。
-- 所有 client HTTP 4xx 保留原状态与 `error.code`（如 `file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`）；超时/不可达沿用 `client_observability_*`。
+- 工作区文件面的目录/文本/建目录语义以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准：home 起点、`path` 回显请求路径、条目用 lstat、目录优先排序、1 MiB 文本窗口、建目录不幂等；本组件只做编排侧路径校验与错误透传。
+- 所有 client HTTP 4xx 保留原状态与 `error.code`（如 `file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`413 payload_too_large`、`403 workspace_files_disabled`、`405 method_not_allowed`）；超时/不可达沿用 `client_observability_*`。适配器 JSON 响应上限为 8 MiB，容纳 2000 条 / 1 MiB 原始上限在 JSON 转义后的体积。
 
 ### 3.3 错误模式
 
@@ -126,7 +127,7 @@ type ClientWorkspaceService = {
 - 适配器测试：`tests/components/observability-client/adapter.test.ts` 覆盖 `/workspace/*` 的 GET/POST、路径参数、Bearer、4xx/非法响应。
 - 数据库测试：`tests/db/schema.test.ts` 覆盖 `workspace` 表、唯一约束与迁移版本。
 - 依赖规则：`tests/architecture.test.ts` 覆盖本组件的允许依赖、无环、无直接文件 API；本组件加入领域组件白名单并仅额外允许 `harness`/`scheduler` 读依赖。
-- 真实 client 联调：client 仓库实现 `workspace-files` 与 `/workspace/*` 后，按交接件做端到端验证；当前用替身端口验证编排侧。
+- 真实 client 联调：client 已按 `client-workspace-files-v1` 实现 `workspace-files` 与 `/workspace/*`（2026-12-19）；编排侧调大 JSON 上限后做端到端验证。此前用替身端口验证编排侧。
 - 单独验证命令：`bun test tests/components/http-gateway/client-workspace.test.ts tests/components/observability-client/adapter.test.ts tests/architecture.test.ts tests/db/schema.test.ts`。
 
 ## 6 预算与运行

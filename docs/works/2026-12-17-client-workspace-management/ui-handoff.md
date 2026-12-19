@@ -9,7 +9,7 @@ level: P1
 
 # 交接：UI 工作区入口与启动选择器
 
-> 接收方：`agent-flow-ui` 仓库。编排侧已提供 `API-63`–`API-68`；client 的文件接口由 client 仓库实现。UI 不直接访问 client 文件系统，也不直连 client；只调用编排侧 `/api/v1`。
+> 接收方：`agent-flow-ui` 仓库。编排侧已提供 `API-63`–`API-68`；client 已于 2026-12-19 按 [`client-workspace-files-v1`](../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 实现文件接口与 `workspace-files` 能力。UI 不直接访问 client 文件系统，也不直连 client；只调用编排侧 `/api/v1`。
 
 ## 1 目标
 

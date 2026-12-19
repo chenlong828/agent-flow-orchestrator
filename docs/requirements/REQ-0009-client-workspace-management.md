@@ -56,7 +56,8 @@ req: REQ-0009
 | 2026-12-17 | 工作区形态 | 按 client 登记工作区（名称 + 绝对路径）；启动时从列表选择 |
 | 2026-12-17 | 文件访问边界 | client 运行用户可读的任意路径；home 只是起点；只读浏览 + 仅创建空目录 |
 | 2026-12-17 | 发起运行如何选择 | 不改启动接口；UI 从工作区列表取 `path`，作为现有 `workspacePath` 提交 |
+| 2026-12-19 | client 最终契约 | client 按 `client-workspace-files-v1` 完成文件面；适配器 JSON 上限提高到 8 MiB；真实联调通过；UI 仍未接入 |
 
 ## 7 状态
 
-`delivered`（2026-12-19）：`SCN-0310` 的 `TC-CWS-001`～`TC-CWS-004` 通过；`API-63`–`API-68`、`workspace` 表与 `CMP-client-workspace` 已在编排侧实现，`bun run check` 与文档检查通过。client 的 `/workspace/*` 文件接口与 UI 的工作区入口/启动选择器不在本仓库范围，按工序交接件在各自仓库实现；真实 client 联调待 client 实现后补。实现与验证记录见工序 [`2026-12-17-client-workspace-management`](../works/2026-12-17-client-workspace-management/brief.md)。
+`delivered`（2026-12-19）：`SCN-0310` 的 `TC-CWS-001`～`TC-CWS-004` 通过；`API-63`–`API-68`、`workspace` 表与 `CMP-client-workspace` 已在编排侧实现，`bun run check` 与文档检查通过。client 的 `/workspace/*` 文件接口已于 2026-12-19 按最终契约实现，编排侧收敛与真实联调见工序 [`2026-12-19-workspace-files-convergence`](../works/2026-12-19-workspace-files-convergence/result.md)；UI 的工作区入口/启动选择器仍由 `agent-flow-ui` 按交接件接入。编排侧实现与验证记录见工序 [`2026-12-17-client-workspace-management`](../works/2026-12-17-client-workspace-management/brief.md)。

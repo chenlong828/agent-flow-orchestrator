@@ -71,8 +71,8 @@ level: P1
 
 ## 5 偏差与待办
 
-- **跨项目待办**：client 需实现 `/workspace/*`、配置开关与 `workspace-files` 能力声明；UI 需接入工作区入口、目录浏览/登记与发起运行选择器。两者按 [`client-handoff.md`](client-handoff.md)、[`ui-handoff.md`](ui-handoff.md) 在各自仓库完成。
-- **未做真实 client 联调**：编排侧在测试中通过 `ClientWorkspaceFiles` 替身端口验证；client 实现后需补端到端请求/响应联调。
+- **跨项目进展**：client 已于 2026-12-19 按最终契约实现 `/workspace/*`、配置开关与 `workspace-files` 能力声明；编排侧收敛与真实联调见 [`2026-12-19-workspace-files-convergence`](../2026-12-19-workspace-files-convergence/brief.md)。UI 仍需按 [`ui-handoff.md`](ui-handoff.md) 接入工作区入口、目录浏览/登记与发起运行选择器。
+- **真实 client 联调**：原工序在测试中用 `ClientWorkspaceFiles` 替身端口验证；client 实现后由 2026-12-19 收敛工序补真实 client 工作区文件面与 `API-66`–`API-68` 联调。
 - **端口方法命名**：实现用 `readWorkspaceFile` 避免与 `ClientRunFiles.readFile` 的适配器类型冲突；服务接口保持 `readFile`。
 - **启动接口未改**：未增加 `workspaceId`；UI 以列表 `path` 提交现有 `workspacePath`。
 - **未做**：工作区改名/标签/默认工作区、Harness 解绑后的孤儿记录清理、文件写入/改名/删除/上传/下载、git/容器布局校验、鉴权与多租户。

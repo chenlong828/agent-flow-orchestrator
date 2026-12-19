@@ -282,7 +282,7 @@ type ClientWorkspaceService = {
 
 - 复用 client 观测面 HTTP 服务与地址发现（同一个 `X-Observability-Url` 目标），新增路径前缀 `/workspace`；不新增轮询执行面端点，不升 `X-Executor-Protocol` 版本。
 - 仅当 client 显式开启工作区文件能力时，poll 的能力头 `X-Executor-Capabilities` 追加 `workspace-files`；未开启时不声明，接口不承诺可用。默认关闭（见 §8）。
-- 鉴权沿用观测面：非空 token 要求 Bearer；token 为空仅允许 loopback。超时由编排侧按现有适配器 5 秒；响应用现有 2 MiB 上限。
+- 鉴权沿用观测面：非空 token 要求 Bearer；token 为空时由配置层限制为 loopback 监听。超时由编排侧按现有适配器 5 秒；响应 JSON 上限由 client 最终契约收敛为 8 MiB（见 [`2026-12-19-workspace-files-convergence`](../2026-12-19-workspace-files-convergence/design.md)）。
 - 路径口径：绝对 POSIX 路径；`/workspace/files` 省略 `path` 时从运行用户 home 起；不设 root 白名单，不限制符号链接（按操作系统语义）；不把路径限制在 run 的 workspace/task-space。
 
 | 方法 | 路径（在 client HTTP 服务 base 下） | 成功响应 |

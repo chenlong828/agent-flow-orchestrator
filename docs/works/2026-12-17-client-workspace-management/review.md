@@ -56,6 +56,8 @@ level: P1
 | `H-04` | 工作区改名/标签/默认工作区；Harness 解绑/删除后的孤儿记录清理 | 本轮没有更新端点与清理需求；记录按 clientId 归属，孤儿记录暂不影响其他功能 | 后续在 `plan/open-questions.md` 或新工序处理 |
 | `H-05` | `client_observability_*` 错误族与适配器名对工作区文件面略偏；真实 client 联调后的限额/超时调整 | 命名改动会触及既有 `API-48`–`API-53` 错误码；限额沿用现有 2000/1 MiB 基线，待真实数据观察 | 命名债务与观察项，另立设计 |
 
+> 2026-12-19 更新：`H-01` 的 client 实现已完成，编排侧 JSON 上限与契约收敛及真实联调见 [`2026-12-19-workspace-files-convergence`](../2026-12-19-workspace-files-convergence/brief.md)；`H-02` UI 仍待接入；`H-03`/`H-04`/`H-05` 保持上述边界。
+
 ## 6 评审清单
 
 - [x] P1 组件切分与契约经人确认：2026-12-17 第一次确认；2026-12-19 最终确认（见 [`proposal.md`](proposal.md) §11）。

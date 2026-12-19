@@ -27,7 +27,8 @@ import {
 } from "./mappers.ts";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
-const DEFAULT_MAX_JSON_BYTES = 2 * 1024 * 1024;
+/** 预留 client 2000 条 / 1 MiB 原始上限在 JSON 转义后的体积（最大约 6.29 MiB）。 */
+const DEFAULT_MAX_JSON_BYTES = 8 * 1024 * 1024;
 
 export type ObservabilityClientOptions = {
   directory: ObservabilityDirectory;

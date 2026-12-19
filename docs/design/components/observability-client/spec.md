@@ -56,7 +56,8 @@ type ClientWorkspaceFiles = {
 
 - URL：`ObservabilityDirectory.resolve(clientId)`；URL 必须是 `http(s)`、无 userinfo/fragment；末尾 `/` 归一。
 - 鉴权：`ClientCredentialReader.clientToken(clientId)`；有值才带 `Authorization: Bearer`。
-- 一元请求：5s 超时；JSON 响应 ≤2 MiB；不跟随重定向；4xx/5xx 按错误类映射。
+- 一元请求：5s 超时；JSON 响应上限 8 MiB（覆盖 client 2000 条 / 1 MiB 原始上限在 JSON 转义后的体积；`options.maxJsonBytes` 可覆盖）；不跟随重定向；4xx/5xx 按错误类映射。
+- 工作区文件面以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准：`W-01` 省略 `path` 从 home 起、`path` 回显请求路径；`W-02` 只读 1 MiB 窗口；`W-03` 不幂等，超时重试可能得到 `path_exists`；client 的 4xx 原样保留状态与 `code`（含 `413 payload_too_large`、`403 workspace_files_disabled`、`405 method_not_allowed`）。
 - O-11 SSE：透传 `Last-Event-ID`；解析 SSE 帧并剥离 `sessionId`/`attemptId` 后重发；不缓存。
 - raw：读取 `content-length`/`x-checksum-sha256`/`etag`，返回流。
 - 工作区文件面：`GET /workspace/files?path=`（省略 path 返回 home 列表）、`GET /workspace/files/content?path=`、`POST /workspace/directories`（JSON `{path}`）；响应按端口类型校验 `home`/`path`/`entries` 与内容字段；`readWorkspaceFile` 用于避免与 run `readFile` 冲突。
@@ -71,7 +72,7 @@ type ClientWorkspaceFiles = {
 
 ## 5 验证
 
-- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离；工作区文件面的 GET/POST、路径参数、Bearer、4xx 与非法响应。
+- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离；工作区文件面的 GET/POST、路径参数、Bearer、4xx 与非法响应；JSON 转义后可超过 2 MiB 的响应在默认 8 MiB 上限内通过。
 - 真实 client observer HTTP 对接：工序 `2026-11-17-client-observability-integration` 的探针；不纳入 CI。
 - 单独运行：`bun test tests/components/observability-client`。
 

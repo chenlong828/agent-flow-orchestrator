@@ -293,6 +293,35 @@ describe("client 观测面 HTTP 适配器", () => {
       .rejects.toBeInstanceOf(ClientObservabilityUnauthorizedError);
   });
 
+  test("工作区文本 JSON 转义后可超过 2 MiB（默认上限 8 MiB）", async () => {
+    const content = '"'.repeat(1024 * 1024);
+    const payload = {
+      path: "/Users/me/quotes.txt",
+      name: "quotes.txt",
+      sizeBytes: content.length,
+      modifiedAt: "2026-12-19T00:00:00Z",
+      content,
+      encoding: "utf-8",
+      binary: false,
+      truncated: false,
+    };
+    expect(JSON.stringify(payload).length).toBeGreaterThan(2 * 1024 * 1024);
+    const client = createObservabilityClient({
+      directory: { register: () => undefined, resolve: () => ({ url: base }) },
+      credentials: { clientToken: async () => "token-1" },
+      fetchImpl: (async () =>
+        new Response(JSON.stringify(payload), {
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch,
+    });
+    const result = await client.readWorkspaceFile({
+      clientId: "client-1",
+      path: payload.path,
+    });
+    expect(result.content).toBe(content);
+    expect(result.sizeBytes).toBe(1024 * 1024);
+  });
+
   test("工作区文件面响应缺字段归为 invalid", async () => {
     const invalid = createObservabilityClient({
       directory: { register: () => undefined, resolve: () => ({ url: base }) },

@@ -70,8 +70,8 @@ level: P1
 | `T-CWS-08` | change | observability-client | 适配器实现 client 文件面方法 | 完成（2026-12-19） |
 | `T-CWS-09` | change | http-gateway | 6 个端点、DTO、OpenAPI、错误映射 | 完成（2026-12-19） |
 | `T-CWS-10` | change | global | `main.ts` 注入、架构测试与组件测试 | 完成（2026-12-19） |
-| `T-CWS-11` | verify | global | 场景 3+1、真实 client 联调（client 实现后） | 编排侧完成（2026-12-19，`TC-CWS-001`～`004` 通过）；真实 client 联调待 client 实现 |
-| `T-CWS-12` | handoff | client（跨项目） | client 文件面契约、能力声明、测试 | 交接件已产出（[`client-handoff.md`](client-handoff.md)）；client 仓库未实现 |
+| `T-CWS-11` | verify | global | 场景 3+1、真实 client 联调（client 实现后） | 编排侧完成（2026-12-19，`TC-CWS-001`～`004` 通过）；真实 client 联调由 `2026-12-19-workspace-files-convergence` 承接 |
+| `T-CWS-12` | handoff | client（跨项目） | client 文件面契约、能力声明、测试 | 交接件已产出；client 已于 2026-12-19 按最终契约实现（`docs/works/2026-12-19-workspace-files`） |
 | `T-CWS-13` | handoff | UI（跨项目） | 工作区入口、目录浏览、登记、启动选择器 | 交接件已产出（[`ui-handoff.md`](ui-handoff.md)）；UI 仓库未实现 |
 
 ## 6 装载清单

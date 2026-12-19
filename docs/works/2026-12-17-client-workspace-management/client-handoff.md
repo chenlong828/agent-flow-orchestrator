@@ -10,6 +10,7 @@ level: P1
 # 交接：client 工作区文件面（workspace-files）
 
 > 接收方：`agent-flow-client` 仓库。本仓库（编排侧）已实现 `API-63`–`API-68`、`ClientWorkspaceFiles` 端口与适配器；client 需要提供 `/workspace/*` 入站 HTTP 接口并声明能力。文档中的客户端接口是交接草案，最终契约文本由 client 作为服务提供方维护；若实现时调整，需与编排侧同步。
+> 进展（2026-12-19）：client 已按最终契约 [`client-workspace-files-v1`](../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 完成实现；本草案保留为原始交接。编排侧收敛与真实联调见 [`2026-12-19-workspace-files-convergence`](../2026-12-19-workspace-files-convergence/brief.md)。
 
 ## 1 目标与约束
 
@@ -59,7 +60,7 @@ level: P1
 - 列表最多 2000 条，超出 `truncated=true`；文本最多 1 MiB，超出 `truncated=true`；二进制返回 `content=null`、`encoding=null`、`binary=true`。
 - `POST /workspace/directories` 只建一级空目录；不递归、不覆盖；父目录必须存在；目标已存在返回 `409 path_exists`，父目录不存在返回 `404 parent_not_found`。
 - 路径需为绝对、规范化 POSIX 路径（不含 `.`/`..`、NUL/控制字符、尾斜杠）；请求过大或字段非法返回 `400 validation_error`。
-- 鉴权：同观测面。非空 token 要求 `Authorization: Bearer <token>`；token 为空仅允许 loopback。编排侧适配器超时为 5 秒、JSON 响应上限 2 MiB。
+- 鉴权：同观测面。非空 token 要求 `Authorization: Bearer <token>`；token 为空时由配置层限制为 loopback 监听。编排侧适配器超时为 5 秒；JSON 响应上限最终提高到 8 MiB（容纳 2000 条 / 1 MiB 原始上限的 JSON 转义体积，见收敛工序）。
 
 ## 3 错误码
 
@@ -68,9 +69,13 @@ level: P1
 | 400 | `validation_error` | 路径非绝对/不规范化/含控制字符、请求体非法 |
 | 401 | `unauthorized` | 缺少或错误 Bearer |
 | 403 | `file_permission_denied` | 运行用户无读权限 |
+| 403 | `workspace_files_disabled` | 工作区文件面未开启（鉴权之后判断） |
 | 404 | `file_not_found` | 目标不存在 |
+| 404 | `not_found` | 未知 `/workspace/*` 子路径或 base 之外路径 |
+| 405 | `method_not_allowed` | 方法不匹配 |
 | 404 | `parent_not_found` | 建目录时父目录不存在 |
 | 409 | `path_exists` | 建目录时目标已存在 |
+| 413 | `payload_too_large` | 建目录请求体超过 8192 字节 |
 | 415 | `unsupported_file` | 目标类型不支持（如把目录当文件读） |
 | 5xx | `internal` | 未分类错误；不返回敏感路径详情 |
 
@@ -78,10 +83,9 @@ level: P1
 
 ## 4 能力与配置
 
-- 开关：client 配置中显式开启工作区文件面；默认关闭。只有 HTTP 服务可用且该面开启时，poll 才发送 `workspace-files`。
-- 不需要新增 `X-Observability-Url` 或第二个 URL；复用现有 base。
-- 建议在 client 的配置/spec 文档中写明开关名；本交接不指定具体配置键名，由 client 项目按现有 `[observability.http]` 风格决定并同步给编排侧。
-- 客户端不应在未实现 `/workspace/*` 时声明该能力。
+- 开关：client 最终契约使用 `[observability.http].workspace_files_enabled`（默认 `false`）；开启要求 `[observability.http].enabled=true`。只有观测面 HTTP 服务可用且该面开启时，poll 才发送 `workspace-files`。
+- 不需要新增 `X-Observability-Url` 或第二个 URL；复用现有 base（`.../api/v1/observability`）。
+- 客户端不应在未实现 `/workspace/*` 时声明该能力；方法不匹配时返回 `405 method_not_allowed`，面关闭时返回 `403 workspace_files_disabled`。
 
 ## 5 验收与测试
 
