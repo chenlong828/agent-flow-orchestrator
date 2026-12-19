@@ -71,6 +71,7 @@ const STATUS_BY_CODE: Record<AppError["code"], number> = {
   revision_conflict: 409,
   referenced: 409,
   binding_conflict: 409,
+  workspace_conflict: 409,
   file_conflict: 409,
   draft_expired: 410,
   payload_too_large: 413,

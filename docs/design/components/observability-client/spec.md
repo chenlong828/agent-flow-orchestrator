@@ -3,17 +3,17 @@ layer: design
 module: execution-plane
 component: CMP-observability-client
 status: active
-updated: 2026-11-17
+updated: 2026-12-19
 ---
 
 # `CMP-observability-client` 组件规格
 
-> 范围：orchestrator 侧对 client 只读观测面（`client-observability-v1`）的 HTTP 客户端适配器。
-> 不包含：client 观测面实现、run 编排、产品 DTO、调度、UI。
+> 范围：orchestrator 侧对 client 入站 HTTP 面的适配器：观测面（`client-observability-v1`）与工作区文件面（`client-workspace-v1` 交接草案）。
+> 不包含：client 服务端实现、run 编排、工作区登记规则、产品 DTO、调度、UI。
 
 ## 1 主目标
 
-把 client 的观测 HTTP 面封装成稳定的领域端口，让 `CMP-run` 能取运行文件与 session 数据，而不直接依赖 HTTP、URL、token 或 client 的错误格式。
+把 client 的入站 HTTP 面封装成稳定的领域端口，让 `CMP-run` 能取运行文件与 session 数据、`CMP-client-workspace` 能浏览/读取/新建 client 目录，而不直接依赖 HTTP、URL、token 或 client 的错误格式。
 
 **不负责**：
 
@@ -42,6 +42,12 @@ type ClientSessionObservability = {
   openEvents(input: { clientId; sessionId; lastEventId? }): Promise<ReadableStream<Uint8Array>>;
   openRaw(input: { clientId; sessionId }): Promise<ClientStream>;
 };
+
+type ClientWorkspaceFiles = {
+  listDirectory(input: { clientId; path? }): Promise<ClientWorkspaceDirectoryListing>;
+  readWorkspaceFile(input: { clientId; path }): Promise<ClientWorkspaceFileContent>;
+  createDirectory(input: { clientId; path }): Promise<{ path: string }>;
+};
 ```
 
 输入输出类型定义在 [`kernel`](../../architecture.md) 的端口层；适配器只做传输与形状映射。
@@ -53,7 +59,8 @@ type ClientSessionObservability = {
 - 一元请求：5s 超时；JSON 响应 ≤2 MiB；不跟随重定向；4xx/5xx 按错误类映射。
 - O-11 SSE：透传 `Last-Event-ID`；解析 SSE 帧并剥离 `sessionId`/`attemptId` 后重发；不缓存。
 - raw：读取 `content-length`/`x-checksum-sha256`/`etag`，返回流。
-- 错误：`ClientObservabilityUnavailableError`（网络/超时/5xx）、`ClientObservabilityUnauthorizedError`（401）、`ClientObservabilityInvalidError`（URL/JSON/缺头）、`ClientObservabilityHttpError`（其它 4xx，保留 client 状态码/错误码）。
+- 工作区文件面：`GET /workspace/files?path=`（省略 path 返回 home 列表）、`GET /workspace/files/content?path=`、`POST /workspace/directories`（JSON `{path}`）；响应按端口类型校验 `home`/`path`/`entries` 与内容字段；`readWorkspaceFile` 用于避免与 run `readFile` 冲突。
+- 错误：`ClientObservabilityUnavailableError`（网络/超时/5xx）、`ClientObservabilityUnauthorizedError`（401）、`ClientObservabilityInvalidError`（URL/JSON/缺头）、`ClientObservabilityHttpError`（其它 4xx，保留 client 状态码/错误码；工作区文件面的 404/403/409/415 由此映射）。
 
 ## 4 依赖与边界
 
@@ -64,12 +71,12 @@ type ClientSessionObservability = {
 
 ## 5 验证
 
-- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离。
+- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离；工作区文件面的 GET/POST、路径参数、Bearer、4xx 与非法响应。
 - 真实 client observer HTTP 对接：工序 `2026-11-17-client-observability-integration` 的探针；不纳入 CI。
 - 单独运行：`bun test tests/components/observability-client`。
 
 ## 6 预算与运行
 
-- 预算：目标 ≤15k token，上限 120k；当前源码约 10 KB。
-- 状态：`active`（2026-11-17 接入）。
+- 预算：目标 ≤15k token，上限 120k；当前源码约 20 KB（适配器 + DTO 映射）。
+- 状态：`active`（观测面 2026-11-17 接入；工作区文件面 2026-12-19 接入）。
 - 待定：静态 URL 配置/allowlist、流式空闲超时、跨机 TLS（见集成工序）。

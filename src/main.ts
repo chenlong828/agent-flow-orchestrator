@@ -25,6 +25,7 @@ import {
   createSkillSlugReader,
 } from "./components/skill/index.ts";
 import { createInstanceService } from "./components/instance/index.ts";
+import { createClientWorkspaceService } from "./components/client-workspace/index.ts";
 import { createScheduler } from "./components/scheduler/index.ts";
 import { createRunReferenceReader, createRunService } from "./components/run/index.ts";
 import { createObservabilityClient } from "./components/observability-client/index.ts";
@@ -88,6 +89,16 @@ const scheduler = createScheduler({
   maxAttempts: config.taskMaxAttempts,
   retryDelayMs: config.taskRetryDelayMs,
 });
+const clientWorkspaceService = createClientWorkspaceService({
+  db,
+  clock: systemClock,
+  ids: uuidv7Ids,
+  actor: config.actor,
+  harnessRead,
+  presence: scheduler,
+  clientFiles: clientObservability,
+});
+
 const archiveStore = createFileStore(config.archiveRoot);
 const runService = createRunService({
   db,
@@ -217,6 +228,7 @@ const app = createHttpApp({
     }
   },
   runService,
+  clientWorkspaceService,
   harnessService,
   toolService,
   skillDraftService,

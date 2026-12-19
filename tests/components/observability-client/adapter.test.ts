@@ -8,7 +8,13 @@ import {
 import { createObservabilityClient } from "../../../src/components/observability-client/index.ts";
 
 let requireToken = true;
-const seen: { path: string; auth: string | null; lastEventId: string | null }[] = [];
+const seen: {
+  path: string;
+  auth: string | null;
+  lastEventId: string | null;
+  method: string;
+  body: string;
+}[] = [];
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -19,12 +25,49 @@ const server = Bun.serve({
       path: url.pathname + url.search,
       auth: request.headers.get("authorization"),
       lastEventId: request.headers.get("last-event-id"),
+      method: request.method,
+      body: await request.clone().text(),
     });
     if (requireToken && request.headers.get("authorization") !== "Bearer token-1") {
       return new Response(JSON.stringify({ error: { code: "unauthorized", message: "no" } }), {
         status: 401,
         headers: { "content-type": "application/json" },
       });
+    }
+    if (url.pathname.endsWith("/workspace/files")) {
+      const path = url.searchParams.get("path");
+      if (path === "/missing") {
+        return Response.json({ error: { code: "file_not_found", message: "missing" } }, { status: 404 });
+      }
+      return Response.json({
+        home: "/Users/me",
+        path: path ?? "/Users/me",
+        entries: [{ name: "projects", type: "dir", sizeBytes: null, modifiedAt: "2026-12-19T00:00:00Z" }],
+        truncated: false,
+      });
+    }
+    if (url.pathname.endsWith("/workspace/files/content")) {
+      const path = url.searchParams.get("path");
+      if (path === "/missing") {
+        return Response.json({ error: { code: "file_not_found", message: "missing" } }, { status: 404 });
+      }
+      return Response.json({
+        path,
+        name: "a.md",
+        sizeBytes: 3,
+        modifiedAt: "2026-12-19T00:00:00Z",
+        content: "hi\n",
+        encoding: "utf-8",
+        binary: false,
+        truncated: false,
+      });
+    }
+    if (url.pathname.endsWith("/workspace/directories") && request.method === "POST") {
+      const body = (await request.json()) as { path?: string };
+      if (body.path === "/Users/me/existing") {
+        return Response.json({ error: { code: "path_exists", message: "exists" } }, { status: 409 });
+      }
+      return Response.json({ path: body.path }, { status: 201 });
     }
     if (url.pathname.endsWith("/runs/run-404/files")) {
       return new Response(JSON.stringify({ error: { code: "run_not_found", message: "missing" } }), {
@@ -201,6 +244,64 @@ describe("client 观测面 HTTP 适配器", () => {
       .rejects.toBeInstanceOf(ClientObservabilityUnavailableError);
   });
 
+
+  test("工作区文件面：列目录、读文本、建目录与 4xx 映射", async () => {
+    const client = makeClient();
+    const home = await client.listDirectory({ clientId: "client-1" });
+    expect(home).toEqual({
+      home: "/Users/me",
+      path: "/Users/me",
+      entries: [
+        { name: "projects", type: "dir", sizeBytes: null, modifiedAt: "2026-12-19T00:00:00Z" },
+      ],
+      truncated: false,
+    });
+    expect(seen.find((item) => item.path.endsWith("/workspace/files"))?.path).not.toContain("path=");
+
+    const listing = await client.listDirectory({ clientId: "client-1", path: "/Users/me/projects" });
+    expect(listing.path).toBe("/Users/me/projects");
+    expect(
+      seen.find((item) => item.path.includes("/workspace/files?") && item.path.includes("path="))?.path,
+    ).toContain("path=%2FUsers%2Fme%2Fprojects");
+
+    const content = await client.readWorkspaceFile({
+      clientId: "client-1",
+      path: "/Users/me/projects/a.md",
+    });
+    expect(content).toMatchObject({
+      path: "/Users/me/projects/a.md",
+      name: "a.md",
+      content: "hi\n",
+      encoding: "utf-8",
+      binary: false,
+      truncated: false,
+    });
+
+    const created = await client.createDirectory({ clientId: "client-1", path: "/Users/me/new" });
+    expect(created).toEqual({ path: "/Users/me/new" });
+    const post = seen.filter((item) => item.method === "POST").at(-1);
+    expect(post?.path).toBe("/api/v1/observability/workspace/directories");
+    expect(JSON.parse(post!.body)).toEqual({ path: "/Users/me/new" });
+
+    await expect(
+      client.readWorkspaceFile({ clientId: "client-1", path: "/missing" }),
+    ).rejects.toMatchObject({ status: 404, clientCode: "file_not_found" });
+    await expect(
+      client.createDirectory({ clientId: "client-1", path: "/Users/me/existing" }),
+    ).rejects.toMatchObject({ status: 409, clientCode: "path_exists" });
+    await expect(makeClient(null).listDirectory({ clientId: "client-1" }))
+      .rejects.toBeInstanceOf(ClientObservabilityUnauthorizedError);
+  });
+
+  test("工作区文件面响应缺字段归为 invalid", async () => {
+    const invalid = createObservabilityClient({
+      directory: { register: () => undefined, resolve: () => ({ url: base }) },
+      credentials: { clientToken: async () => "token-1" },
+      fetchImpl: (async () => Response.json({ home: "/h", path: "/h" })) as unknown as typeof fetch,
+    });
+    await expect(invalid.listDirectory({ clientId: "client-1" }))
+      .rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+  });
 
   test("O-02 反查运行中 sessionId", async () => {
     const client = makeClient();

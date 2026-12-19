@@ -98,6 +98,8 @@ updated: 2026-12-19
 | 404 | `not_found` | 资源或引用目标不存在；草稿已清理 |
 | 409 | `name_conflict` | 名称大小写不敏感重复 |
 | 409 | `binding_conflict` | Harness 登记执行节点时 `clientId` 已被其他 Harness 占用（`details.clientId`），或该 token 已被其他节点使用（`details.field=clientToken`，不回显 token 值） |
+| 409 | `workspace_conflict` | 客户端工作区名称或路径重复；`details.field` 为 `name`/`path` |
+| 409 | `client_unsupported` | client 未声明所需能力；`details.capability` 与 `reason`（`client_not_seen`/`capability_missing`） |
 | 409 | `revision_conflict` | `If-Match`/baseRevision 与当前 revision 不一致 |
 | 409 | `referenced` | 删除时仍有引用；`details.references` 非空，可含 `type="run"` 的未终态运行；终态 run 不阻止删除 |
 | 409 | `file_conflict` | 草稿附件改名目标已存在；`details.path`、`newPath` |
@@ -119,7 +121,7 @@ updated: 2026-12-19
 
 ## 4 端点总表
 
-68 个已实现的产品业务端点，`openapi.yaml` 的 `x-api-count` 为 68。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+74 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6），`openapi.yaml` 的 `x-api-count` 为 74。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -210,6 +212,26 @@ updated: 2026-12-19
 - `API-62` 只读、不进 5 秒轮询；run 不存在或 `nodeId` 不在图快照返回 `404`，`nodeId` 形状非法返回 `400`，非 GET 走 `404`；节点存在但从未派发返回 `200` 空 `items`。
 - `API-48`–`API-53` 是 client 观测面的产品代理：消费 `client-observability-v1` 的 `O-06`–`O-11`，内部用 `O-02` 按 taskId 反查运行中 sessionId（不代理 attempt）；session/事件/SSE 响应不包含 client `sessionId`/`attemptId`。文件沿用 client 2000 条 / 1 MiB 截断并以 `truncated` 表达。
 
+### 4.1.2 客户端工作区端点
+
+> 新增于 2026-12-19；领域契约见 [`CMP-client-workspace`](../client-workspace/spec.md)。资源以 client 为父级；client 身份来自 Harness 的 `clientId` 绑定，未绑定返回 404。
+
+| ID | 方法 | 路径 | 用途 | 成功 |
+|---|---|---|---|---|
+| `API-63` | GET | `/clients/{clientId}/workspaces` | 列出该 client 的已登记工作区 | 200 `{items: Workspace[]}` |
+| `API-64` | POST | `/clients/{clientId}/workspaces` | 登记工作区（名称 + 绝对路径）；只校验形状与唯一性，不调用 client | 201 `Workspace` |
+| `API-65` | DELETE | `/clients/{clientId}/workspaces/{workspaceId}` | 解除工作区登记；不删除目录 | 204 |
+| `API-66` | GET | `/clients/{clientId}/files` | 浏览 client 目录；`path` 可省，省略时从 home 起 | 200 `WorkspaceDirectoryListing` |
+| `API-67` | GET | `/clients/{clientId}/files/content` | 读取 client 文本文件；二进制只返回元数据 | 200 `WorkspaceFileContent` |
+| `API-68` | POST | `/clients/{clientId}/directories` | 在 client 上创建一级空目录 | 201 `{path}` |
+
+- `API-63`–`API-65` 只读写 `workspace` 元数据；`API-64` 不触发 client 调用，client 离线也可登记；`API-65` 不删除 client 目录。
+- `API-66`–`API-68` 先校验 client 已绑定 Harness，再要求 client 已 poll 并声明 `workspace-files` 能力；未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`。
+- 路径参数 `path` 必须是绝对、规范化的 POSIX 路径；`API-66` 省略 `path` 时由 client 返回 home，`API-67` 必填；`API-68` 不递归、不覆盖，父目录必须存在。
+- 目录列表最多 2000 条、文本最多 1 MiB，超出由 client 以 `truncated` 表达；文件内容不落盘、不缓存。
+- client HTTP 4xx 保留原状态与 `error.code`（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file` 等）；client 不可达/超时 → 504，client 鉴权/非法响应/其它 4xx → 502，client 未声明能力 → 409；未知 client 或工作区 → 404 `not_found`。
+- 工作区名称/路径重复 → 409 `workspace_conflict`（`details.field`）；`API-63`–`API-65` 不要求 client 具有 `workspace-files` 能力。
+
 ### 4.2 健康检查
 
 | ID | 方法 | 路径 | 用途 | 成功 | 失败 |
@@ -233,7 +255,7 @@ updated: 2026-12-19
 - `EXE-01`–`EXE-07` 均已实现，按 [`executor-http-v3`](../../contracts/executor-http-v3.md) 运行；client 侧 v3 实现与联调见 client 仓库。
 - 七个端点都不计入产品业务端点计数，也不写入 `openapi.yaml` 的产品 `paths`；它们由 `CMP-http-gateway` 的 `executor` 路由实现：`poll` 调 `CMP-scheduler`，`result` 先经 `CMP-run`（有 run 归属时）再调调度器，`skill-packages` 调 `SkillPackageSource`，`session-log`/`archive`/`inputs` 调 `CMP-run`。
 - 鉴权：`Authorization: Bearer <token>`，token → `clientId` 由 `CMP-harness` 的 `ExecutorAuthenticator` 在 `harness.client_token` 上解析；**产品端点不受影响**，仍无鉴权。
-- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前唯一 token 为 `run-inputs`，服务端只读 poll 并记入 presence。旧 client 不发、旧服务端忽略。
+- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs` 与 `workspace-files`（后者由客户端工作区组件读取，用于 `API-66`–`API-68` 的能力门禁），服务端只读 poll 并记入 presence。旧 client 不发、旧服务端忽略。
 - **开发期身份旁路**（`EXECUTOR_AUTH=off`，2026-11-12）：允许 `X-Client-Id: <1–64 个非空白字符>` 直接声明 `clientId`，可选 `X-Client-Address: <1–200 字符>`。解析顺序：能命中的 Bearer 优先，其次身份头，都没有 → `401 unauthorized`。身份来自头且节点不存在时调 `CMP-harness.ensureNode` 自动登记（详见 [`harness/spec.md`](../harness/spec.md) §3.4）；自动登记失败按 §3.3 映射（形状非法 `400`，库不可用 `503`）。`EXECUTOR_AUTH=on` 时身份头被忽略，行为与本节原语义一致。
 - 版本闸门：契约现行版本为 `3`，`X-Executor-Protocol` 必须精确等于 `3`；缺失或不等 → `400 unsupported_protocol`，不进入调度；不保留 v2 兼容窗口。
 - 常量（代码常量，不通过配置协商）：`maxResultBytes=262144`、`maxPromptBytes=1048576`、`maxSkillPackageBytes=67108864`、`maxTasksPerPoll=10`、`pollHoldMs=30000`、`clientPollTimeoutMs=40000`、`clientSilentMs=120000`、`resultGraceMs=60000`；v3 新增 `maxSessionLogBytes=67108864`、`maxArchiveBytes=536870912`、`maxArchiveEntries=100000`、`maxArchiveUncompressedBytes=2147483648`（`API-42` 的 intent 上限仍是产品面 256 KiB，不是执行面常量）。
@@ -647,6 +669,7 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 - 目录：[`../catalog/spec.md`](../catalog/spec.md)
 - 平台：[`../platform/spec.md`](../platform/spec.md)
 - 共享契约：[`../kernel/spec.md`](../kernel/spec.md)
+- 客户端工作区：[`../client-workspace/spec.md`](../client-workspace/spec.md)
 
 | 端点 | 组件方法 |
 |---|---|
@@ -699,6 +722,12 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-40` | `workflow.importDsl` + `catalog.getWorkflow` |
 | `API-59` | `bundle.exportBundle` |
 | `API-60` | `bundle.importBundle` + `catalog.getWorkflow` |
+| `API-63` | `clientWorkspace.list` |
+| `API-64` | `clientWorkspace.register` |
+| `API-65` | `clientWorkspace.unregister` |
+| `API-66` | `clientWorkspace.listDirectory` |
+| `API-67` | `clientWorkspace.readFile` |
+| `API-68` | `clientWorkspace.createDirectory` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
@@ -771,7 +800,24 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`），`x-api-count` 同步为 68。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`），`x-api-count` 同步为 74。
+
+### 5.10 客户端工作区 DTO
+
+**`Workspace`**（`API-63`/`API-64`）：`{id, clientId, name, path, createdAt, createdBy}`；`createdBy` 可为 null；列表按 `createdAt` 升序。
+
+**`WorkspaceList`**：`{items: Workspace[]}`。
+
+**`WorkspaceRegister`**（`API-64` 请求）：`{name, path}`；`name` 为去首尾空白后的 1–80 字；`path` 为绝对、规范化的 POSIX 路径（≤1024）；不检查目录存在。
+
+**`WorkspaceDirectoryListing`**（`API-66` 响应）：`{home, path, entries, truncated}`；`entries` 为一层条目 `{name, type, sizeBytes, modifiedAt}`；`home` 是 client 运行用户 home；`truncated` 是 client 2000 条上限截断。
+
+**`WorkspaceFileContent`**（`API-67` 响应）：`{path, name, sizeBytes, modifiedAt, content, encoding, binary, truncated}`；二进制时 `content=null`、`encoding=null`；1 MiB 上限截断。
+
+**`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
+
+- 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file` 等）。
+- `API-63`–`API-68` 已进入 OpenAPI；`x-api-count` 同步为 74，当前 75 个 operation、56 个 path。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -782,7 +828,8 @@ type PollRequest = {
 | `skills.html` / `CMP-skills` | `SKP-01`～`SKP-15` | 列表、详情、整包下载、启停、删除、专家引用、分类、草稿与保存 |
 | `experts.html` / `CMP-experts` | `API-22`～`API-28`、`API-30` | 列表、详情、职责范围、启停、删除、Skill 装配、聚合保存 |
 | 工作流定义页 | `API-31`～`API-40` | 列表、创建、详情、编辑、删除、复制、图保存/校验、DSL 导入导出 |
-| 其他页面 | 无端点 | Key/工作区、B4 实例/运行、看板不在本仓库 |
+| 客户端工作区（新入口） | `API-63`～`API-68` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表；UI 入口由独立项目接入 |
+| 其他页面 | 无端点 | Key、看板不在本仓库 |
 
 外部 UI 夹具与契约字段不同（如 `k`→`key`、`desc`→`description`、`harness`→`harnessId`/`harnessName`、`usedBy`→`usedByCount`、`CLI/MCP/脚本`→`cli/mcp/script`、中文状态→英文代码）；若接入，由该项目适配层映射，不把 `MOCK` 形状带进契约。
 
@@ -818,11 +865,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、run 详情/列表、取消幂等、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`。
 - 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
+- 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界
 
-- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
+- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`client-workspace` 的工作区登记/浏览方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
 - 禁止：导入任何 store；执行 SQL；直接使用 `FileStore` 或 Bun 文件 API 读写包/草稿；在路由层实现名称唯一、引用保护、版本递增、路径校验等业务规则；直接序列化领域实体；文档子模块接触数据库或领域服务。
 - 执行面路由分工：`poll` 直连 `scheduler` 并合并 `run` 的归档电平；`result` 先经 `run`（无 run 归属时委托调度器）；`session-log`/`archive` 直接经 `run` 透传流；网关不做 verdict/task.db/解包等业务解析。
 - 校验分工：HTTP 校验 multipart/JSON 形状、必填、类型、简单范围、未知字段、请求体大小；领域校验路径、文件数/总量、唯一性、引用、状态与事务不变量。
@@ -832,12 +880,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 68 个产品业务 operation 与 `/healthz`（共 69 个 operation、51 个 path），`x-api-count=68`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 74 个产品业务 operation 与 `/healthz`（共 75 个 operation、56 个 path），`x-api-count=74`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3 与运行编排端点均已实现，运行时 OpenAPI 为 51 个 path、69 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）设计冻结于 2026-11-11，尚未实现；实现后需重启 `3100` 服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排与客户端工作区端点均已实现，运行时 OpenAPI 为 56 个 path、75 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 

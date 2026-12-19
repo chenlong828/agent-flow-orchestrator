@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（68 个），不含 `/healthz`；本文件共 69 个 operation、51 个 path。
+    - `x-api-count` 统计产品业务端点（74 个），不含 `/healthz`；本文件共 75 个 operation、56 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 68
+  x-api-count: 74
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -45,6 +45,8 @@ tags:
   description: 删除前的引用检查页。
 - name: Health
   description: 进程与数据库健康检查。
+- name: ClientWorkspace
+  description: 客户端工作区登记与该 client 可访问目录的只读浏览、新建一级目录。
 paths:
   "/healthz":
     get:
@@ -2561,6 +2563,260 @@ paths:
           "$ref": "#/components/responses/Conflict"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/clients/{clientId}/workspaces":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ClientWorkspace
+      summary: API-63 列出客户端工作区
+      operationId: listClientWorkspaces
+      x-api-id: API-63
+      x-component-method: clientWorkspace.list
+      description: 列出该 client 已登记的工作区；client 未绑定 Harness 时 404。只读元数据，不访问 client 文件系统。
+      responses:
+        '200':
+          description: 工作区列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/WorkspaceList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    post:
+      tags:
+      - ClientWorkspace
+      summary: API-64 登记客户端工作区
+      operationId: registerClientWorkspace
+      x-api-id: API-64
+      x-component-method: clientWorkspace.register
+      description: 登记一个工作区（名称 + 绝对路径）；只校验名称/路径形状与唯一性，不调用 client、不检查目录存在。client 离线也可登记。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/WorkspaceRegister"
+      responses:
+        '201':
+          description: 已登记的工作区。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Workspace"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/clients/{clientId}/workspaces/{workspaceId}":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/WorkspaceId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    delete:
+      tags:
+      - ClientWorkspace
+      summary: API-65 解除客户端工作区登记
+      operationId: unregisterClientWorkspace
+      x-api-id: API-65
+      x-component-method: clientWorkspace.unregister
+      description: 只删除工作区登记，不删除 client 上的目录；工作区不存在或不属于该 client 返回 404。
+      responses:
+        '204':
+          description: 解除登记成功，无响应体。
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/clients/{clientId}/files":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ClientWorkspace
+      summary: API-66 浏览客户端目录
+      operationId: listClientWorkspaceFiles
+      x-api-id: API-66
+      x-component-method: clientWorkspace.listDirectory
+      description: 列出 client 运行用户可访问目录的一层条目；省略 path 时从 home 起。client 必须已 poll 并声明 workspace-files，否则 409 client_unsupported。条目上限 2000，超出 truncated。
+      parameters:
+      - name: path
+        in: query
+        required: false
+        description: 绝对、规范化的 POSIX 路径；省略时由 client 返回 home。
+        schema:
+          type: string
+          maxLength: 1024
+      responses:
+        '200':
+          description: 目录列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/WorkspaceDirectoryListing"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          description: client 返回 file_permission_denied。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client HTTP 面返回其它 4xx、鉴权失败或非法响应；error.code 保留 client 错误码或 client_observability_*。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 不可达或超时（client_observability_unavailable）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+  "/api/v1/clients/{clientId}/files/content":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ClientWorkspace
+      summary: API-67 读取客户端文本文件
+      operationId: getClientWorkspaceFileContent
+      x-api-id: API-67
+      x-component-method: clientWorkspace.readFile
+      description: 读取 client 运行用户可访问的文本文件；二进制只返回元数据，client 侧最多 1 MiB，超出 truncated。路径必须是绝对、规范化的 POSIX 路径。
+      parameters:
+      - name: path
+        in: query
+        required: true
+        description: 绝对、规范化的 POSIX 路径。
+        schema:
+          type: string
+          maxLength: 1024
+      responses:
+        '200':
+          description: 文件内容或二进制元数据。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/WorkspaceFileContent"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          description: client 返回 file_permission_denied。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client HTTP 面返回其它 4xx、鉴权失败或非法响应；error.code 保留 client 错误码或 client_observability_*。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 不可达或超时（client_observability_unavailable）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+  "/api/v1/clients/{clientId}/directories":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    post:
+      tags:
+      - ClientWorkspace
+      summary: API-68 新建客户端一级目录
+      operationId: createClientWorkspaceDirectory
+      x-api-id: API-68
+      x-component-method: clientWorkspace.createDirectory
+      description: 在 client 上创建一级空目录；不递归、不覆盖，父目录必须存在；已存在返回 client 的 409 path_exists。client 必须已 poll 并声明 workspace-files。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/WorkspaceDirectoryCreate"
+      responses:
+        '201':
+          description: 已创建的目录。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/WorkspaceDirectoryCreated"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          description: client 返回 file_permission_denied。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client HTTP 面返回其它 4xx、鉴权失败或非法响应；error.code 保留 client 错误码或 client_observability_*。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 不可达或超时（client_observability_unavailable）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
 components:
   parameters:
     Actor:
@@ -2584,6 +2840,23 @@ components:
       in: path
       required: true
       description: 资源 ID（UUIDv7）；格式不合法返回 400，格式合法但资源不存在返回 404。
+      schema:
+        type: string
+        format: uuid
+    ClientId:
+      name: clientId
+      in: path
+      required: true
+      description: 执行节点 clientId（Harness 绑定的节点身份，1–64 个非空白字符）；未绑定 Harness 返回 404。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      description: 工作区 ID（UUIDv7）；格式不合法返回 400，格式合法但不存在返回 404。
       schema:
         type: string
         format: uuid
@@ -2648,6 +2921,7 @@ components:
       - name_conflict
       - revision_conflict
       - referenced
+      - workspace_conflict
       - file_conflict
       - draft_expired
       - payload_too_large
@@ -4775,6 +5049,177 @@ components:
               "$ref": "#/components/schemas/RunNodeView"
             description: 节点进度，按节点与重访轮次排列。
       description: 运行详情。
+    Workspace:
+      description: 编排侧登记的客户端工作区元数据。
+      type: object
+      required:
+      - id
+      - clientId
+      - name
+      - path
+      - createdAt
+      - createdBy
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 工作区 ID（UUIDv7）
+        clientId:
+          type: string
+          description: 归属 client
+        name:
+          type: string
+          description: 名称；同一 client 内唯一
+        path:
+          type: string
+          description: 绝对 POSIX 路径；同一 client 内唯一
+        createdAt:
+          type: string
+          format: date-time
+          description: 登记时间
+        createdBy:
+          type: string
+          nullable: true
+          description: 登记操作者；未知时为空
+    WorkspaceList:
+      description: 客户端工作区列表。
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Workspace"
+          description: 该 client 的工作区，按登记时间升序
+    WorkspaceRegister:
+      description: 登记客户端工作区请求体。
+      type: object
+      required:
+      - name
+      - path
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 工作区名称，去首尾空白后 1–80 字；同一 client 内唯一
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 绝对、规范化的 POSIX 路径；不检查目录存在
+    WorkspaceFileEntry:
+      description: 客户端工作区目录条目。
+      type: object
+      required:
+      - name
+      - type
+      - sizeBytes
+      - modifiedAt
+      properties:
+        name:
+          type: string
+          description: 条目名
+        type:
+          type: string
+          enum:
+          - file
+          - dir
+          - symlink
+          - other
+          description: 条目类型
+        sizeBytes:
+          type: integer
+          nullable: true
+          description: 普通文件字节数；目录与符号链接为空
+        modifiedAt:
+          type: string
+          description: 最后修改时间
+    WorkspaceDirectoryListing:
+      description: 客户端目录列表；truncated 表示 client 侧 2000 条上限截断。
+      type: object
+      required:
+      - home
+      - path
+      - entries
+      - truncated
+      properties:
+        home:
+          type: string
+          description: client 进程运行用户的 home
+        path:
+          type: string
+          description: 本次列出的绝对路径
+        entries:
+          type: array
+          items:
+            "$ref": "#/components/schemas/WorkspaceFileEntry"
+          description: 一层目录条目
+        truncated:
+          type: boolean
+          description: 是否因条目上限截断
+    WorkspaceFileContent:
+      description: 客户端文本文件内容；二进制或超限时 content=null / truncated。
+      type: object
+      required:
+      - path
+      - name
+      - sizeBytes
+      - modifiedAt
+      - content
+      - encoding
+      - binary
+      - truncated
+      properties:
+        path:
+          type: string
+          description: 文件绝对路径
+        name:
+          type: string
+          description: 文件名
+        sizeBytes:
+          type: integer
+          description: 文件字节数
+        modifiedAt:
+          type: string
+          description: 最后修改时间
+        content:
+          type: string
+          nullable: true
+          description: UTF-8 文本；二进制为 null
+        encoding:
+          type: string
+          enum:
+          - utf-8
+          nullable: true
+          description: 文本编码；二进制为 null
+        binary:
+          type: boolean
+          description: 是否二进制
+        truncated:
+          type: boolean
+          description: 是否因 1 MiB 上限截断
+    WorkspaceDirectoryCreate:
+      description: 新建客户端一级目录请求体。
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 绝对、规范化的 POSIX 路径；父目录必须存在
+    WorkspaceDirectoryCreated:
+      description: 新建的客户端目录。
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+          description: 已创建的绝对路径
     RunFileEntry:
       description: 运行文件/目录条目；path 相对 root。
       type: object
@@ -5071,7 +5516,7 @@ components:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
     Conflict:
-      description: 名称重复、revision/baseRevision 冲突、节点绑定冲突（`binding_conflict`）、附件改名目标已存在，或删除时仍被引用；`error.code` 区分。
+      description: 名称重复、工作区名称/路径重复（`workspace_conflict`）、revision/baseRevision 冲突、节点绑定冲突（`binding_conflict`）、client 能力缺失（`client_unsupported`）、client 返回 `path_exists`、附件改名目标已存在，或删除时仍被引用；`error.code` 区分。
       content:
         application/json:
           schema:
@@ -5089,7 +5534,7 @@ components:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
     UnsupportedMediaType:
-      description: 草稿附件上传不是 `multipart/form-data`；`error.code=unsupported_media_type`。
+      description: 草稿附件上传不是 `multipart/form-data`（`unsupported_media_type`），或 client 返回文件类型不受支持（`unsupported_file`）。
       content:
         application/json:
           schema:

@@ -33,6 +33,7 @@ updated: 2026-12-19
 - 已知欠账：无 CI 门禁；文档校验目前只有场景索引（`docs:check`），完整文档树校验待补。
 
 ## 近期完成
+- `2026-12-17-client-workspace-management`（P1，编排侧）：新增 `CMP-client-workspace` 与 `workspace` 表，落地工作区登记/列表/解除与 client 目录浏览/读文本/建目录（`API-63`–`API-68`）；`SCN-0310` verified、`REQ-0009` delivered，515 pass / 1 skip、quality 0 违规；client 文件接口与 UI 入口按交接件在各自仓库实现。见 [`result.md`](../works/2026-12-17-client-workspace-management/result.md)、[`client-handoff.md`](../works/2026-12-17-client-workspace-management/client-handoff.md)、[`ui-handoff.md`](../works/2026-12-17-client-workspace-management/ui-handoff.md)。
 - `2026-12-18-run-list-intent-preview`（P2，后端）：`RunSummary` 增加列表提交内容预览 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，来源 `workflow_run.intent_markdown`）；`SCN-0311` verified、`REQ-0010` delivered，506 pass / 1 skip、quality 0 违规；UI 两行条目由 `agent-flow-ui` 按提案接入。见 [`result.md`](../works/2026-12-18-run-list-intent-preview/result.md)。
 - `2026-12-11-run-node-prompt-observability`（P2）：`RunDetail.intentMarkdown` 与 `API-62` 节点历次提示词落地；`SCN-0309` verified、`REQ-0008` delivered，无迁移，493 pass / 1 skip、quality 0 违规；UI 按该契约接 live。见 [`result.md`](../works/2026-12-11-run-node-prompt-observability/result.md)、[`design.md`](../works/2026-12-11-run-node-prompt-observability/design.md)。
 - `2026-12-11-oq-cleanup`（P1）：26 条开放问题全部关闭；执行面契约澄清 C-05 终止范围、`timeout` 超时码、摘要不重试与 `downloadUrl`；catalog 列表批量化与调度器取消超时结算落地；485 pass / 1 skip、quality 0 违规。见 [`result.md`](../history/works/2026-12-11-oq-cleanup/result.md)、[`决策记录`](../history/decisions/2026-12-11-oq-cleanup-decisions.md)。

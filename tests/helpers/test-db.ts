@@ -47,6 +47,7 @@ export async function closeTestDb(): Promise<void> {
 }
 
 const BUSINESS_TABLES = [
+  "workspace",
   "run_artifact",
   "run_node",
   "workflow_run",

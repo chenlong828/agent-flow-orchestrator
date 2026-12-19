@@ -4,6 +4,7 @@ import { closeTestDb, getTestDb } from "../helpers/test-db.ts";
 let db: Awaited<ReturnType<typeof getTestDb>>;
 
 const BUSINESS_TABLES = [
+  "workspace",
   "workflow",
   "workflow_definition",
   "workflow_expert_ref",
@@ -36,7 +37,7 @@ afterAll(async () => {
 });
 
 describe("数据库结构", () => {
-  test("业务表恰好 21 张，另有 schema_migrations", async () => {
+  test("业务表恰好 22 张，另有 schema_migrations", async () => {
     const rows = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables
        where table_schema = 'public' and table_type = 'BASE TABLE'
@@ -46,13 +47,14 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("2 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("3 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
     expect(migrations.map((row) => row.version)).toEqual([
       "0001_baseline.sql",
       "0002_run_hidden.sql",
+      "0003_workspace.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(
@@ -65,6 +67,35 @@ describe("数据库结构", () => {
       { code: "testing", position: 3 },
       { code: "process", position: 4 },
       { code: "docs", position: 5 },
+    ]);
+  });
+
+  test("客户端工作区表按 client 归属落库，名称与路径各自唯一", async () => {
+    const columns = await db.query<{ column_name: string; is_nullable: string }>(
+      `select column_name, is_nullable
+       from information_schema.columns
+       where table_schema = 'public' and table_name = 'workspace'
+       order by ordinal_position`,
+    );
+    expect(columns).toEqual([
+      { column_name: "id", is_nullable: "NO" },
+      { column_name: "client_id", is_nullable: "NO" },
+      { column_name: "name", is_nullable: "NO" },
+      { column_name: "path", is_nullable: "NO" },
+      { column_name: "created_at", is_nullable: "NO" },
+      { column_name: "created_by", is_nullable: "YES" },
+    ]);
+
+    const indexes = await db.query<{ indexname: string }>(
+      `select indexname from pg_indexes
+       where schemaname = 'public' and tablename = 'workspace'
+       order by indexname`,
+    );
+    expect(indexes.map((row) => row.indexname)).toEqual([
+      "workspace_client_id_idx",
+      "workspace_client_id_name_key",
+      "workspace_client_id_path_key",
+      "workspace_pkey",
     ]);
   });
 

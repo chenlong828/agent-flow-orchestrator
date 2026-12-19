@@ -1,5 +1,14 @@
 import { ValidationError } from "./errors.ts";
 
+export function ensureClientId(value: unknown): string {
+  if (typeof value !== "string") throw new ValidationError("clientId", "必须是字符串");
+  if (value.trim() === "" || value.trim() !== value || /\s/.test(value)) {
+    throw new ValidationError("clientId", "必须是非空、无空白字符的字符串");
+  }
+  if (value.length > 64) throw new ValidationError("clientId", "长度不能超过 64");
+  return value;
+}
+
 export function ensureText(value: unknown, field: string, maxLength: number): string {
   if (typeof value !== "string") throw new ValidationError(field, "必须是字符串");
   const trimmed = value.trim();

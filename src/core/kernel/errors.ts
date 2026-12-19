@@ -8,6 +8,7 @@ export type ErrorCode =
   | "revision_conflict"
   | "referenced"
   | "binding_conflict"
+  | "workspace_conflict"
   | "file_conflict"
   | "draft_expired"
   | "payload_too_large"
@@ -128,6 +129,16 @@ export class BindingConflictError extends AppError {
       {
         details: isClientId ? { field, clientId } : { field },
       },
+    );
+  }
+}
+
+export class WorkspaceConflictError extends AppError {
+  constructor(field: "name" | "path", value: string) {
+    super(
+      "workspace_conflict",
+      field === "name" ? `工作区名称 ${value} 已存在` : `工作区路径 ${value} 已存在`,
+      { details: { field, value } },
     );
   }
 }

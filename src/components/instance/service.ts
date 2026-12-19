@@ -1,7 +1,14 @@
-import { BindingConflictError, NotFoundError, ValidationError, type Clock, type IdGenerator } from "../../core/kernel/index.ts";
+import {
+  BindingConflictError,
+  NotFoundError,
+  ValidationError,
+  ensureClientId,
+  type Clock,
+  type IdGenerator,
+} from "../../core/kernel/index.ts";
 import type { Db } from "../../core/platform/index.ts";
 import { createInstanceStore, toInstance, type InstanceRow, type InstanceStore } from "./store.ts";
-import { ensureClientId, ensureInstanceId, ensureWorkspacePath } from "./validate.ts";
+import { ensureInstanceId, ensureWorkspacePath } from "./validate.ts";
 import type { EnrollInstance, Instance, InstanceService } from "./types.ts";
 
 export type InstanceDeps = {

@@ -1,4 +1,5 @@
 import type { CatalogRead } from "../../catalog/index.ts";
+import type { ClientWorkspaceService } from "../../client-workspace/index.ts";
 import type { WorkflowBundleService } from "../../bundle/index.ts";
 import type { ExpertService } from "../../expert/index.ts";
 import type { HarnessService } from "../../harness/index.ts";
@@ -16,6 +17,7 @@ export type RouteDeps = {
   workflowService: WorkflowService;
   bundleService: WorkflowBundleService;
   runService?: RunService;
+  clientWorkspaceService?: ClientWorkspaceService;
   actor: string;
 };
 

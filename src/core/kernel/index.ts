@@ -20,6 +20,7 @@ export {
   SkillMdTooLargeError,
   UnsupportedMediaTypeError,
   ValidationError,
+  WorkspaceConflictError,
 } from "./errors.ts";
 export type { ErrorCode, ErrorDetails } from "./errors.ts";
 export {
@@ -58,6 +59,10 @@ export type {
   ClientSessionObservability,
   ClientSessionView,
   ClientStream,
+  ClientWorkspaceDirectoryListing,
+  ClientWorkspaceFileContent,
+  ClientWorkspaceFileEntry,
+  ClientWorkspaceFiles,
   Clock,
   ExecutorAuthenticator,
   ObservabilityDirectory,
@@ -79,6 +84,7 @@ export type {
 } from "./ports.ts";
 export {
   ensureBoolean,
+  ensureClientId,
   ensureEnum,
   ensureOptionalText,
   ensureText,

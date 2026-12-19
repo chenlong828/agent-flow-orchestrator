@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-11-12
+updated: 2026-12-19
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -40,6 +40,7 @@ type ErrorCode =
   | "precondition_required"   // 428
   | "task_not_found"          // 404
   | "binding_conflict"        // 409
+  | "workspace_conflict"      // 409
   | "package_unavailable"     // 500
   | "unsupported_protocol"    // 400
   | "unauthorized"            // 401
@@ -72,6 +73,7 @@ class SkillMdTooLargeError extends AppError {}
 class PreconditionRequiredError extends AppError {}
 class TaskNotFoundError extends AppError {}
 class BindingConflictError extends AppError {}
+class WorkspaceConflictError extends AppError {}
 class PackageUnavailableError extends AppError {}
 class UnsupportedProtocolError extends AppError {}
 class UnauthorizedError extends AppError {}
@@ -94,6 +96,7 @@ class DatabaseUnavailableError extends AppError {}
 - `unauthorized` 只由执行面守护产生：Bearer 缺失或 token 未映射到 `clientId`；产品端点不使用。
 - `task_not_found` 只用于执行面 `P-02`：请求的 `taskId` 不存在或不属于该 client 的实例；其他资源的「不存在」仍用 `not_found`。
 - `binding_conflict` 只用于执行面的节点绑定与实例登记：Harness 登记时 `clientId` 或 token 已被其他节点占用（`details.field` 区分，凭据冲突不回显 token 值）；实例登记时同 `instanceId` 的 `clientId`/`workspacePath` 被改成不同值，或同一 client 下 `workspacePath` 重复登记。不用于任务或资产名称。
+- `workspace_conflict` 只用于客户端工作区登记：同一 client 下名称或路径重复，`details.field` 为 `name` 或 `path`；不用于实例绑定（仍用 `binding_conflict`）或资产名称（仍用 `name_conflict`）。
 - `unsupported_protocol` 只用于 `X-Executor-Protocol` 与当前整数版本不匹配（`executor-http-v3` §3、§13）；请求体形状错误用 `validation_error`。
 - `run_not_found` 只用于执行面 `P-05` 与产品面 run 端点：`runId` 不存在或其所属实例不绑定该 `clientId`；其他资源的「不存在」仍用 `not_found`。
 - `run_conflict` 只用于启动 run：同一工作区（`instanceId`）已有 `running`/`waiting_confirm` 的 run；不用于任务冲突（任务归调度器）。
@@ -290,13 +293,56 @@ type ExecutorAuthenticator = {
 | `NodeDirectory.isDispatchable` | 节点是否可接活 | `clientId` | `boolean` | `DatabaseUnavailableError` | 由 `harness` 实现；`enabled` + 已绑定 |
 | `NodeDirectory.listClientIds` | 可派发节点清单 | 无 | `string[]` | `DatabaseUnavailableError` | 启动交集校验用 |
 | `ExecutorAuthenticator.resolveClientId` | 凭据解析 | `token` | `string \| null` | `DatabaseUnavailableError` | 未登记/已解绑返回 `null` |
+| `ClientWorkspaceFiles.listDirectory` | 列 client 目录 | `{clientId, path?}` | `ClientWorkspaceDirectoryListing` | client HTTP 错误 | `path` 省略时为 home；最多 2000 条 |
+| `ClientWorkspaceFiles.readWorkspaceFile` | 读 client 文本 | `{clientId, path}` | `ClientWorkspaceFileContent` | client HTTP 错误 | 1 MiB 上限；二进制只返回元数据 |
+| `ClientWorkspaceFiles.createDirectory` | 建一级目录 | `{clientId, path}` | `{path}` | client HTTP 错误 | 不递归、不覆盖；已存在 `path_exists` |
+
+### 3.10 client 工作区文件端口
+
+```ts
+type ClientWorkspaceFileEntry = {
+  name: string;
+  type: "file" | "dir" | "symlink" | "other";
+  sizeBytes: number | null;
+  modifiedAt: string;
+};
+
+type ClientWorkspaceDirectoryListing = {
+  home: string;
+  path: string;
+  entries: ClientWorkspaceFileEntry[];
+  truncated: boolean;
+};
+
+type ClientWorkspaceFileContent = {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  content: string | null;
+  encoding: "utf-8" | null;
+  binary: boolean;
+  truncated: boolean;
+};
+
+type ClientWorkspaceFiles = {
+  listDirectory(input: { clientId: string; path?: string }): Promise<ClientWorkspaceDirectoryListing>;
+  readWorkspaceFile(input: { clientId: string; path: string }): Promise<ClientWorkspaceFileContent>;
+  createDirectory(input: { clientId: string; path: string }): Promise<{ path: string }>;
+};
+```
+
+- 端口由 `CMP-observability-client` 实现，组合根注入 `CMP-client-workspace`；对应 client HTTP 面的 `/workspace/files`、`/workspace/files/content`、`/workspace/directories`。
+- `readWorkspaceFile` 命名用于避免与 `ClientRunFiles.readFile` 冲突；`ClientRunFiles`/`ClientSessionObservability` 已是既有端口。
+- 路径是绝对 POSIX 路径（由业务组件校验规范化）；端口只做传输与响应形状校验，不判断 Harness。`path` 省略时由 client 返回 home；客户端错误保留状态与错误码。
+- 结果类型不落盘、不缓存；client 是文件内容的权威。端口不含 HTTP 状态码、URL 或 token 语义。
 
 ## 4. 依赖与边界
 
 - 允许依赖：仅 TypeScript 标准库与纯类型工具。
 - 禁止依赖：`platform`、任何领域组件、`catalog`、`http-gateway`、Bun/PostgreSQL 驱动。
 - 本组件不拥有数据表；`schema_migrations` 属于 `platform`。
-- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`run_conflict`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；其余错误类型与端口不变。
+- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`run_conflict`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；其余错误类型与端口不变。
 - 所有公开类型不得包含 HTTP 状态码、SQL 行类型或框架类型。
 
 ## 5. 单独验证

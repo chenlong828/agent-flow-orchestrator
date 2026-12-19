@@ -166,6 +166,53 @@ export type ClientStream = {
   etag?: string;
 };
 
+/** client 工作区文件接口的目录条目。 */
+export type ClientWorkspaceFileEntry = {
+  name: string;
+  type: "file" | "dir" | "symlink" | "other";
+  sizeBytes: number | null;
+  modifiedAt: string;
+};
+
+/** client 工作区目录列表；`home` 是运行用户的 home，`path` 是本次列出的绝对路径。 */
+export type ClientWorkspaceDirectoryListing = {
+  home: string;
+  path: string;
+  entries: ClientWorkspaceFileEntry[];
+  truncated: boolean;
+};
+
+/** client 工作区文本文件内容；二进制或超限时 content=null / truncated。 */
+export type ClientWorkspaceFileContent = {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  content: string | null;
+  encoding: "utf-8" | null;
+  binary: boolean;
+  truncated: boolean;
+};
+
+/**
+ * client 工作区文件端口：任意绝对路径的只读浏览与一级目录创建。
+ * 由 CMP-observability-client 实现并注入工作区组件；`readWorkspaceFile` 避免与 run 的 `readFile` 冲突。
+ */
+export type ClientWorkspaceFiles = {
+  listDirectory(input: {
+    clientId: string;
+    path?: string;
+  }): Promise<ClientWorkspaceDirectoryListing>;
+  readWorkspaceFile(input: {
+    clientId: string;
+    path: string;
+  }): Promise<ClientWorkspaceFileContent>;
+  createDirectory(input: {
+    clientId: string;
+    path: string;
+  }): Promise<{ path: string }>;
+};
+
 /** client 运行文件只读端口；由 CMP-observability-client 实现并注入 run。 */
 export type ClientRunFiles = {
   listFiles(input: {

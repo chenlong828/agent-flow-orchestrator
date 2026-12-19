@@ -2,6 +2,7 @@ import { NotFoundError } from "../../core/kernel/index.ts";
 import type { Health } from "../../core/platform/index.ts";
 import type { CatalogRead } from "../catalog/index.ts";
 
+import type { ClientWorkspaceService } from "../client-workspace/index.ts";
 import type { ExpertService } from "../expert/index.ts";
 import type { HarnessService } from "../harness/index.ts";
 import type { SkillDraftService } from "../skill/contract.ts";
@@ -10,6 +11,7 @@ import type { WorkflowService } from "../workflow/index.ts";
 import type { ApiDocs } from "./docs.ts";
 import { errorResponse, json } from "./respond.ts";
 import { assertUuid } from "./validation.ts";
+import { handleClientWorkspace } from "./routes/client-workspace.ts";
 import { handleExecutor, type ExecutorDeps } from "./routes/executor.ts";
 import { handleExpert } from "./routes/expert.ts";
 import { handleHarness } from "./routes/harness.ts";
@@ -37,6 +39,7 @@ export type HttpDeps = {
   workflowService: WorkflowService;
   bundleService: RouteDeps["bundleService"];
   runService?: RouteDeps["runService"];
+  clientWorkspaceService?: ClientWorkspaceService;
   health: Health;
   actor: string;
   docs?: ApiDocs;
@@ -74,6 +77,7 @@ function toRouteDeps(deps: HttpDeps): RouteDeps {
     workflowService: deps.workflowService,
     bundleService: deps.bundleService,
     runService: deps.runService,
+    clientWorkspaceService: deps.clientWorkspaceService,
     actor: deps.actor,
   };
 }
@@ -161,6 +165,7 @@ async function handleSkillCategories(
 function assertIdSegment(segments: string[]): void {
   if (segments[1] === undefined) return;
   if (segments[0] === "workflows" && (segments[1] === "import" || segments[1] === "import-bundle")) return;
+  if (segments[0] === "clients") return;
   assertUuid(segments[1], "id");
 }
 
@@ -189,6 +194,8 @@ function dispatch(
       return handleRun(ctx);
     case "run-inputs":
       return handleRunInputs(ctx);
+    case "clients":
+      return handleClientWorkspace(ctx);
     default:
       throw new NotFoundError("路径", path);
   }

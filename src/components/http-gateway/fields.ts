@@ -58,4 +58,6 @@ export const WORKFLOW_IMPORT_FIELDS = [
 export const RUN_START_FIELDS = ["harnessId", "workspacePath", "intentMarkdown", "autoConfirm", "inputs"] as const;
 export const RUN_DECISION_FIELDS = ["decision", "comment"] as const;
 export const RUN_VISIBILITY_FIELDS = ["runIds", "hidden"] as const;
+export const WORKSPACE_REGISTER_FIELDS = ["name", "path"] as const;
+export const WORKSPACE_DIRECTORY_FIELDS = ["path"] as const;
 export const WORKFLOW_SORT = HARNESS_SORT;

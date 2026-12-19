@@ -17,6 +17,8 @@ import {
   RUN_DECISION_FIELDS,
   RUN_START_FIELDS,
   RUN_VISIBILITY_FIELDS,
+  WORKSPACE_DIRECTORY_FIELDS,
+  WORKSPACE_REGISTER_FIELDS,
 } from "../../../src/components/http-gateway/fields.ts";
 
 const specification = Bun.YAML.parse(
@@ -52,6 +54,8 @@ const CASES: [string, readonly string[]][] = [
   ["RunStartRequest", RUN_START_FIELDS],
   ["DecisionRequest", RUN_DECISION_FIELDS],
   ["RunVisibilityPatch", RUN_VISIBILITY_FIELDS],
+  ["WorkspaceRegister", WORKSPACE_REGISTER_FIELDS],
+  ["WorkspaceDirectoryCreate", WORKSPACE_DIRECTORY_FIELDS],
 ];
 
 describe("HTTP 字段白名单与 OpenAPI 请求体一致", () => {
