@@ -339,6 +339,7 @@ describe("CMP-run 启动与推进", () => {
     const list = await h.runService.list({ page: { limit: 10, offset: 0 } });
     expect(list.items).toHaveLength(1);
     expect("intentMarkdown" in list.items[0]!).toBe(false);
+    expect(list.items[0]!.intentPreview).toBe("启动诉求 实现登录接口，保留原有校验。");
   });
 
   test("缺日志报结果返回 session_log_missing，任务不结算", async () => {

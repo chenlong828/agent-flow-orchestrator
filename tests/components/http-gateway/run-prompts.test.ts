@@ -135,6 +135,7 @@ describe("SCN-0309 启动诉求与节点历次提示词", () => {
     const listed = list.body.items.find((item: { runId: string }) => item.runId === runId);
     expect(listed?.runId).toBe(runId);
     expect(Object.hasOwn(listed ?? {}, "intentMarkdown")).toBe(false);
+    expect(listed?.intentPreview).toBe("启动诉求 实现登录接口，保留原有校验。");
 
     const startTask = await completeTask(fixture);
     const agentTask = await completeTask(fixture);

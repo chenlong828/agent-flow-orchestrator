@@ -100,6 +100,8 @@ export type RunSummary = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** 列表展示用单行预览，由 intent_markdown 清洗截断生成；完整原文只在 RunDetail.intentMarkdown。 */
+  intentPreview: string;
 };
 
 export type RunDetail = RunSummary & {

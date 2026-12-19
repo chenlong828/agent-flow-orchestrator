@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-11
+updated: 2026-12-19
 ---
 
 # 路线图
@@ -33,6 +33,7 @@ updated: 2026-12-11
 - 已知欠账：无 CI 门禁；文档校验目前只有场景索引（`docs:check`），完整文档树校验待补。
 
 ## 近期完成
+- `2026-12-18-run-list-intent-preview`（P2，后端）：`RunSummary` 增加列表提交内容预览 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，来源 `workflow_run.intent_markdown`）；`SCN-0311` verified、`REQ-0010` delivered，506 pass / 1 skip、quality 0 违规；UI 两行条目由 `agent-flow-ui` 按提案接入。见 [`result.md`](../works/2026-12-18-run-list-intent-preview/result.md)。
 - `2026-12-11-run-node-prompt-observability`（P2）：`RunDetail.intentMarkdown` 与 `API-62` 节点历次提示词落地；`SCN-0309` verified、`REQ-0008` delivered，无迁移，493 pass / 1 skip、quality 0 违规；UI 按该契约接 live。见 [`result.md`](../works/2026-12-11-run-node-prompt-observability/result.md)、[`design.md`](../works/2026-12-11-run-node-prompt-observability/design.md)。
 - `2026-12-11-oq-cleanup`（P1）：26 条开放问题全部关闭；执行面契约澄清 C-05 终止范围、`timeout` 超时码、摘要不重试与 `downloadUrl`；catalog 列表批量化与调度器取消超时结算落地；485 pass / 1 skip、quality 0 违规。见 [`result.md`](../history/works/2026-12-11-oq-cleanup/result.md)、[`决策记录`](../history/decisions/2026-12-11-oq-cleanup-decisions.md)。
 - `2026-12-10-run-visibility-pagination`（P2）：运行列表隐藏（`workflow_run.hidden` + `API-61` `PATCH /runs`）与后端分页/多状态筛选契约落地；`SCN-0308` verified、`REQ-0007` delivered，479 pass / 1 skip、quality 0 违规；UI 可见性已接，UI 服务端分页未实现（`OQ-9` 未裁定）。见 [`result.md`](../works/2026-12-10-run-visibility-pagination/result.md)、[`ui-handoff.md`](../works/2026-12-10-run-visibility-pagination/ui-handoff.md)。

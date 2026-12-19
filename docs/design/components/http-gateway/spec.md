@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-13
+updated: 2026-12-19
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -183,7 +183,7 @@ updated: 2026-12-13
 |---|---|---|---|---|
 | `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、推进首节点 | 201 `{runId}` + Location |
 | `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态） | 200 `RunDetail` |
-| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`hidden` 过滤，`limit/offset` 分页 | 200 `Page<RunSummary>` |
+| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`hidden` 过滤，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview` | 200 `Page<RunSummary>` |
 | `API-45` | POST | `/runs/{id}/cancel` | 取消 run；幂等 | 200 `RunDetail` |
 | `API-46` | POST | `/runs/{id}/nodes/{nodeId}/decision` | `confirm` 或 `confirmation_request` 确认点决策 `pass` / `reject` | 200 `RunDetail` |
 | `API-47` | GET | `/runs/{id}/nodes/{nodeId}/session-log` | 下载会话日志（gzip JSONL） | 200 + `Content-Encoding: gzip` |
@@ -203,6 +203,7 @@ updated: 2026-12-13
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；同工作区已有活跃 run → `409 run_conflict`；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
 - `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
+- `API-44` 每项返回 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，含末尾省略号），由 `workflow_run.intent_markdown` 清洗截断生成，不缓存、不落库；列表仍不带完整 `intentMarkdown`。详情的 `RunDetail` 因继承 `RunSummary` 同时带 `intentPreview` 与完整 `intentMarkdown`，两者同源；旧客户端可忽略新字段，新 UI 在字段缺失时显示占位，不回调详情做 N+1。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
@@ -749,9 +750,9 @@ type PollRequest = {
 
 **`RunInputView`**（`API-55`/`API-57`）：`{inputId, name, mediaType, sizeBytes, sha256, createdAt}`；`API-56` 返回二进制原图。
 
-**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, hidden, createdAt, startedAt, finishedAt}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名；`hidden` 表示已从默认列表隐藏，不改变运行状态与产物。
+**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, hidden, createdAt, startedAt, finishedAt, intentPreview}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名；`hidden` 表示已从默认列表隐藏，不改变运行状态与产物；`intentPreview` 是启动诉求原文的单行纯文本预览（≤160 个 Unicode 码点，含省略号；空/空白诉求为 `""`），完整原文仍在 `RunDetail.intentMarkdown`。
 
-**`RunDetail`**（`API-42`/`API-43`/`API-45`/`API-46`/`API-54` 响应）：`RunSummary` + `{graph, workspacePath, taskSpacePath, intentMarkdown, autoConfirm, finalMessage, error, nodes: RunNodeView[]}`；`graph` 是启动时冻结的 `WorkflowGraph`，工作流删除后仍可展示；`intentMarkdown` 是启动诉求原文（≤ 256 KiB），只在详情返回，列表不带。
+**`RunDetail`**（`API-42`/`API-43`/`API-45`/`API-46`/`API-54` 响应）：`RunSummary` + `{graph, workspacePath, taskSpacePath, intentMarkdown, autoConfirm, finalMessage, error, nodes: RunNodeView[]}`；`graph` 是启动时冻结的 `WorkflowGraph`，工作流删除后仍可展示；`intentMarkdown` 是启动诉求原文（≤ 256 KiB），只在详情返回，列表不带；`intentPreview` 由 `RunSummary` 继承，与 `intentMarkdown` 同源。
 
 **`RunNodeView`**：`{nodeId, nodeType, visit, state, taskId, verdict, message, error, expertName, dispatchedAt, finishedAt}`；`expertName` 是启动时冻结名（`confirm` 为 null），专家删除后仍保留；`attempt` 归执行面任务，不在 run 视图重复；`state` 闭集 `queued/dispatched/waiting_confirm/waiting_resume/succeeded/rejected/failed`。
 

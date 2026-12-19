@@ -1884,7 +1884,7 @@ paths:
       operationId: listRuns
       x-api-id: API-44
       x-component-method: run.list
-      description: 按工作流、运行状态与可见性筛选；返回分页摘要，不含节点明细。缺省只返回未隐藏的运行。
+      description: 按工作流、运行状态与可见性筛选；返回分页摘要（含提交内容单行预览 intentPreview），不含节点明细与完整诉求原文。缺省只返回未隐藏的运行。
       parameters:
       - name: workflowId
         in: query
@@ -4665,6 +4665,7 @@ components:
       - createdAt
       - startedAt
       - finishedAt
+      - intentPreview
       properties:
         runId:
           type: string
@@ -4725,6 +4726,10 @@ components:
           format: date-time
           nullable: true
           description: 运行结束时间。
+        intentPreview:
+          type: string
+          maxLength: 160
+          description: 列表展示用单行预览，由 intent_markdown 清洗并截断生成；不保证是完整句子，完整原文见 RunDetail.intentMarkdown。最多 160 个 Unicode 码点（含末尾省略号）。
       description: 运行摘要，用于列表。
     RunDetail:
       allOf:

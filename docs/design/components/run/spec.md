@@ -3,14 +3,14 @@ layer: design
 module: run
 status: active
 component: CMP-run
-updated: 2026-12-13
+updated: 2026-12-19
 ---
 
 # `CMP-run` 组件规格
 
-> 范围：一次工作流运行（run）的编排——启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令与列表可见性。
+> 范围：一次工作流运行（run）的编排——启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`）。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`）。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
@@ -67,6 +67,7 @@ updated: 2026-12-13
 - 结果前置：`P-02` 到达时该 `taskId+attempt` 必须有通过校验的 `run_artifact(kind=session_log)`，否则不接受。
 - `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
+- 列表预览 `intentPreview` 是 `intent_markdown` 的只读派生，不落库、不是第二真相；生成规则见 §4.11。
 - **同一 `instance_id`（同一工作区）同一时刻最多一个活跃 run**（`running` / `waiting_confirm` / `waiting_resume`）；启动第二个 run 返回 `409 run_conflict`。原因：`S-06` 要求同实例并发任务同一技能集，而不同 run 的节点专家不同；fan-out 是唯一例外（同一 run、同一专家、同一 digest，第二期）。
 - 不同工作区（不同 `instance_id`）可以各自跑 run，互不影响。
 
@@ -172,6 +173,7 @@ type RunSummary = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  intentPreview: string;       // 列表展示用单行预览；≤160 个 Unicode 码点，空诉求为 ""
 };
 
 type RunQuery = {
@@ -316,7 +318,7 @@ type RunService = {
 | `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；幂等：同决策重复提交返回当前详情 |
 | `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；scheduler 先重开 task，再在同一事务写 run_node/run；已 dispatched 幂等 |
 | `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；先置 run 终态再取消实例任务 |
-| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；`intentMarkdown` 只在详情返回 |
+| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；`intentMarkdown` 只在详情返回，列表返回 `intentPreview` |
 | `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts` 按 run 时间窗取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
@@ -511,6 +513,16 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - 节点不在图快照 → `NotFoundError`；节点在图中但从未派发（含 `confirm`）→ `items: []`，不是 404。
 - 本轮不提供 `visit` 过滤、分页、搜索或下载；若未来允许同一 instance 并发 run，需改在 task 上持久化 `run_id`/`visit`，时间窗方案失效。
 
+### 4.11 列表提交内容预览（只读派生）
+
+- `RunSummary.intentPreview` 由 `intentPreviewOf(row.intent_markdown)` 在响应映射阶段生成；`RunDetail` 继承同一字段，并与 `intentMarkdown` 同源。列表仍不返回 `intentMarkdown`。
+- 唯一来源是 `workflow_run.intent_markdown`（启动时冻结）；不新增表/列/缓存，不访问网络，不另存摘要。
+- 生成规则：统一换行；去掉代码围栏，以及标题、引用、列表、分隔线/表格分隔行的前缀；去掉 HTML 标签、行内代码反引号与粗斜体/删除线/链接标记；图片与链接保留可读文字，代码块内容按纯文本保留。连续空白折叠为一个空格，单行输出。
+- 清洗后为空而原文非空时，退回「原文折叠空白」结果；原文为空或只有空白时返回 `""`，不回落默认文案。
+- 超过 160 个 Unicode 码点时，按字素边界截到最多 159 个码点并追加 `…`，总长不超过 160；不切分代理对与组合字符。
+- 长度与格式是展示约束，不改变 `intentMarkdown` 的完整原文语义，也不新增错误码；过滤、分页、排序与 `total` 均不受影响。旧客户端忽略该字段；字段缺失时由 UI 显示占位，不回调详情做 N+1。
+- 生成函数是纯函数，位于 `src/components/run/intent-preview.ts`；预算是列表每条最多 160 个字符（最坏约 480 B UTF-8），不增加请求数。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -556,6 +568,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
 | 可见性 | 默认列表排除隐藏；`hidden=true/all` 分别查看已隐藏/全部；详情仍可读；批量隐藏/取消隐藏幂等且任一非 `done` 整批拒绝；`state` 多值并集与分页 `total`/`offset` 叠加正确 |
 | 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 连续两次 run 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
+| 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
 | prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行

@@ -1,4 +1,5 @@
 import { toIso, toIsoOrNull } from "../../core/kernel/index.ts";
+import { intentPreviewOf } from "./intent-preview.ts";
 import type { RunNodeRow, RunNodeView, RunRow, RunSummary } from "./types.ts";
 
 function parseJson<T>(value: T | string | null): T | null {
@@ -25,6 +26,7 @@ export function toRunSummary(row: RunRow): RunSummary {
     createdAt: toIso(row.created_at),
     startedAt: toIsoOrNull(row.started_at),
     finishedAt: toIsoOrNull(row.finished_at),
+    intentPreview: intentPreviewOf(row.intent_markdown),
   };
 }
 

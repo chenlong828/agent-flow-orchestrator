@@ -188,6 +188,20 @@ describe("OpenAPI 契约结构", () => {
   });
 });
 
+describe("运行列表摘要契约", () => {
+  test("RunSummary 含 intentPreview，RunDetail 继承且不重复定义", () => {
+    const summary = spec.components.schemas.RunSummary;
+    expect(summary.required).toContain("intentPreview");
+    expect(summary.properties.intentPreview.type).toBe("string");
+    expect(summary.properties.intentPreview.maxLength).toBe(160);
+    expect(summary.properties.intentPreview.description).toContain("RunDetail.intentMarkdown");
+
+    const detail = spec.components.schemas.RunDetail;
+    expect(detail.allOf[0].$ref).toBe("#/components/schemas/RunSummary");
+    expect(detail.allOf[1].properties.intentPreview).toBeUndefined();
+  });
+});
+
 describe("运行提示词契约", () => {
   test("RunDetail 含 intentMarkdown；API-62 与 RunNodePrompt 形状稳定", () => {
     const runDetail = spec.components.schemas.RunDetail;
