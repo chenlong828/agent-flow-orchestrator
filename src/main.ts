@@ -138,7 +138,7 @@ const catalog = createCatalog({
   workflowRead,
 });
 
-// 定义侧引用由 catalog 提供；活跃 run 的历史引用由 CMP-run 提供，二者合成删除前的 guard。
+// 定义侧引用由 catalog 提供；活跃 run 的历史引用由 CMP-run-orchestrator 提供，二者合成删除前的 guard。
 const runReferences = createRunReferenceReader({ db });
 const guard: ReferenceGuard = {
   async check(owner, id) {

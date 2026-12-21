@@ -9,19 +9,19 @@ domain: 工作流编排
 valueStream: 工作流运行
 title: 运行列表提交内容预览
 entries:
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/service.ts
     symbol: createRunService
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/intent-preview.ts
     symbol: intentPreviewOf
   - component: CMP-http-gateway
     path: src/components/http-gateway/app.ts
     symbol: createHttpApp
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 3 公共契约
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4.11 列表提交内容预览（只读派生）
   - path: docs/design/components/http-gateway/spec.md
     heading: 4.1.1 运行编排端点
@@ -53,7 +53,7 @@ externalRefs: []
 
 - HTTP 读：`GET /api/v1/runs`（`API-44`）的 `RunSummary.intentPreview`。
 - HTTP 读：`GET /api/v1/runs/{id}`（`API-43`）的完整 `intentMarkdown` 与继承的 `intentPreview`。
-- 领域：`CMP-run.list` / `get` 经 `toRunSummary` 映射；预览生成纯函数 `intentPreviewOf`。
+- 领域：`CMP-run-orchestrator.list` / `get` 经 `toRunSummary` 映射；预览生成纯函数 `intentPreviewOf`。
 - 唯一来源：`workflow_run.intent_markdown`（启动时冻结，≤256 KiB），不新增存储。
 
 ## 3 运行序
@@ -75,8 +75,8 @@ externalRefs: []
 
 ## 4 不可变引用
 
-- [`CMP-run`](../../../../components/run/spec.md) §3 公共契约：`RunSummary.intentPreview` 与 `RunDetail` 的继承关系。
-- [`CMP-run`](../../../../components/run/spec.md) §4.11 列表提交内容预览（只读派生）：清洗、长度、空值与数据来源。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3 公共契约：`RunSummary.intentPreview` 与 `RunDetail` 的继承关系。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §4.11 列表提交内容预览（只读派生）：清洗、长度、空值与数据来源。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1.1 运行编排端点：`API-44` 每项返回预览、列表不带完整原文。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §5.9 运行编排 DTO：`RunSummary` / `RunDetail` 字段。
 - OpenAPI `RunSummary.required` 与 `properties.intentPreview`（`type: string`、`maxLength: 160`）。

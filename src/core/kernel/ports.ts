@@ -15,7 +15,7 @@ export type Reference = {
   name: string;
 };
 
-/** 历史 run 的活跃引用；由 CMP-run 实现，组合根与 catalog 的引用合并。 */
+/** 历史 run 的活跃引用；由 CMP-run-orchestrator 实现，组合根与 catalog 的引用合并。 */
 export type RunReferenceOwner = "workflow" | "harness" | "expert";
 
 export type RunReferenceReader = {

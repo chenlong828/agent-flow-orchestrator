@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -45,7 +45,6 @@ type ErrorCode =
   | "unsupported_protocol"    // 400
   | "unauthorized"            // 401
   | "run_not_found"           // 404
-  | "run_conflict"            // 409
   | "session_log_missing"     // 409
   | "invalid_state"           // 409
   | "invalid_archive"         // 400
@@ -78,7 +77,6 @@ class PackageUnavailableError extends AppError {}
 class UnsupportedProtocolError extends AppError {}
 class UnauthorizedError extends AppError {}
 class RunNotFoundError extends AppError {}
-class RunConflictError extends AppError {}
 class SessionLogMissingError extends AppError {}
 class InvalidStateError extends AppError {}
 class InvalidArchiveError extends AppError {}
@@ -99,7 +97,6 @@ class DatabaseUnavailableError extends AppError {}
 - `workspace_conflict` 只用于客户端工作区登记：同一 client 下名称或路径重复，`details.field` 为 `name` 或 `path`；不用于实例绑定（仍用 `binding_conflict`）或资产名称（仍用 `name_conflict`）。
 - `unsupported_protocol` 只用于 `X-Executor-Protocol` 与当前整数版本不匹配（`executor-http-v3` §3、§13）；请求体形状错误用 `validation_error`。
 - `run_not_found` 只用于执行面 `P-05` 与产品面 run 端点：`runId` 不存在或其所属实例不绑定该 `clientId`；其他资源的「不存在」仍用 `not_found`。
-- `run_conflict` 只用于启动 run：同一工作区（`instanceId`）已有 `running`/`waiting_confirm` 的 run；不用于任务冲突（任务归调度器）。
 - `session_log_missing` 只用于执行面 `P-02`：结果到达时该 `taskId+attempt` 没有已上传并校验通过的会话日志；任务不结算、不重派。
 - `invalid_state` 用于「当前状态不允许该操作」：`P-05` 的 run 未终态、产品面决策时节点不在 `waiting_confirm`；与 `revision_conflict` 的区别是后者只针对 revision 闸门。
 - `invalid_archive` 只用于 `P-05`：gzip/tar 损坏、含绝对路径/`..`/越界符号链接、超出条目或解压总量上限。
@@ -139,7 +136,7 @@ type Reference = {
   name: string;
 };
 
-/** 未终态 run 的引用；由 CMP-run 实现。 */
+/** 未终态 run 的引用；由 CMP-run-orchestrator 实现。 */
 type RunReferenceReader = {
   active(owner: "workflow" | "harness" | "expert", id: string): Promise<Reference[]>;
 };
@@ -160,7 +157,7 @@ type ReferenceGuard = {
 };
 ```
 
-- `ReferenceGuard` 是端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。`expert` owner 返回引用该专家的去重工作流摘要（`type="workflow"`）与未终态 run（`type="run"`）；`workflow` owner 只返回未终态 run。
+- `ReferenceGuard` 是端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run-orchestrator` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。`expert` owner 返回引用该专家的去重工作流摘要（`type="workflow"`）与未终态 run（`type="run"`）；`workflow` owner 只返回未终态 run。
 - `RunReferenceReader.active` 只返回 `created`/`running`/`waiting_confirm`/`waiting_resume` 的 run；终态 run 不返回，也不负责删除后的补偿。
 - 返回空数组表示可删除；返回非空数组表示被引用，由领域服务抛 `ReferencedError`。
 - 本端口不负责删除后的级联清理；工作流删除级联自身定义/引用，不跨聚合删除专家。
@@ -342,7 +339,7 @@ type ClientWorkspaceFiles = {
 - 允许依赖：仅 TypeScript 标准库与纯类型工具。
 - 禁止依赖：`platform`、任何领域组件、`catalog`、`http-gateway`、Bun/PostgreSQL 驱动。
 - 本组件不拥有数据表；`schema_migrations` 属于 `platform`。
-- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`run_conflict`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；其余错误类型与端口不变。
+- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`run_conflict` 已于 2026-12-21 删除（REQ-0011 允许同工作区多 run）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；其余错误类型与端口不变。
 - 所有公开类型不得包含 HTTP 状态码、SQL 行类型或框架类型。
 
 ## 5. 单独验证

@@ -84,7 +84,6 @@ const STATUS_BY_CODE: Record<AppError["code"], number> = {
   unsupported_protocol: 400,
   unauthorized: 401,
   run_not_found: 404,
-  run_conflict: 409,
   client_unsupported: 409,
   input_not_found: 404,
   session_log_missing: 409,

@@ -1,4 +1,4 @@
-import { NotFoundError, ValidationError } from "../../core/kernel/index.ts";
+import { InvalidStateError, NotFoundError, ValidationError } from "../../core/kernel/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 import type { RunCore } from "./core.ts";
 import { startNode } from "./graph-checks.ts";
@@ -10,10 +10,19 @@ import type { RunNodeRow, RunRow } from "./types.ts";
 export type DispatchOptions = {
   resumeSessionId?: string;
   confirmation?: PromptConfirmation;
+  /** 队列排序事实：由 run 选择结果冻结到任务行；二者互斥。 */
+  answeredAt?: Date;
+  continuationAt?: Date;
 };
 
 export type DispatchOps = {
   dispatch(run: RunRow, node: WorkflowNode, row: RunNodeRow, options?: DispatchOptions): Promise<void>;
+  /** 人工续跑：把 done(timeout) 的同一 task 重开，节点回到 dispatched。 */
+  dispatchResume(
+    run: RunRow,
+    row: RunNodeRow,
+    options: { answeredAt?: Date },
+  ): Promise<void>;
   readExpertOrInvalid(
     nodeId: string,
     expertId: string,
@@ -114,6 +123,7 @@ async function dispatchNode(
         tasks: [
           {
             instanceId: run.instance_id,
+            runId: run.id,
             nodeId: node.id,
             prompt,
             taskSpacePath: run.task_space_path,
@@ -122,6 +132,10 @@ async function dispatchNode(
             ...(resultSignal === undefined ? {} : { resultSignal }),
             ...(confirmationSignal === undefined ? {} : { confirmation: confirmationSignal }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+            ...(options.answeredAt === undefined ? {} : { answeredAt: options.answeredAt }),
+            ...(options.continuationAt === undefined
+              ? {}
+              : { continuationAt: options.continuationAt }),
           },
         ],
       },
@@ -159,9 +173,43 @@ async function readExpertOrInvalid(
   }
 }
 
+async function dispatchResume(
+  core: RunCore,
+  run: RunRow,
+  row: RunNodeRow,
+  options: { answeredAt?: Date },
+): Promise<void> {
+  if (row.task_id === null) throw new InvalidStateError("task_missing");
+  const sessionId = row.session_id;
+  if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
+  const { deps, store } = core;
+  const now = deps.clock.now();
+  await deps.db.transaction(async (tx) => {
+    await deps.scheduler.resumeTask(run.client_id, row.task_id as string, sessionId, {
+      ...(options.answeredAt === undefined ? {} : { answeredAt: options.answeredAt }),
+      runId: run.id,
+      tx,
+    });
+    await store.setNodeDispatched(tx, {
+      runId: run.id,
+      nodeId: row.node_id,
+      visit: row.visit,
+      taskId: row.task_id as string,
+      now,
+    });
+    await store.setRunProgress(tx, run.id, {
+      state: "running",
+      currentNodeId: row.node_id,
+      now,
+    });
+  });
+  deps.scheduler.notifyClient(run.client_id);
+}
+
 export function createDispatchOps(core: RunCore): DispatchOps {
   return {
     dispatch: (run, node, row, options) => dispatchNode(core, run, node, row, options),
+    dispatchResume: (run, row, options) => dispatchResume(core, run, row, options),
     readExpertOrInvalid: (nodeId, expertId) => readExpertOrInvalid(core, nodeId, expertId),
   };
 }

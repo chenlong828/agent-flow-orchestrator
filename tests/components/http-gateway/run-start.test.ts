@@ -285,4 +285,19 @@ describe("SCN-0301 运行启动与节点推进", () => {
     expect(runs.body.total).toBe(0);
     expect(await ctx.instanceService.getByBinding(fixture.clientId, workspacePath)).toBeNull();
   });
+
+  test("TC-RUN-048 同工作区第二个运行不再返回 run_conflict，进入 queued", async () => {
+    const fixture = await createRunFixture(ctx, graphLinear);
+    const first = await startRun(ctx, fixture, { workspacePath: "/work/start-queue" });
+    expect(first.status).toBe(201);
+    const second = await startRun(ctx, fixture, {
+      workspacePath: "/work/start-queue",
+      intentMarkdown: "第二次诉求",
+    });
+    expect(second.status).toBe(201);
+    expect(second.body.error).toBeUndefined();
+    const detail = await getRun(ctx, second.body.runId);
+    expect(detail.body.state).toBe("queued");
+    expect(detail.body.nodes[0].state).toBe("queued");
+  });
 });

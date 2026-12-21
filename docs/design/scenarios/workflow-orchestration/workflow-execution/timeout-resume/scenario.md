@@ -2,14 +2,14 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-18
+updated: 2026-12-21
 flow: FLOW-RUN-003
 scenario: SCN-0306
 domain: 工作流编排
 valueStream: 工作流运行
 title: 超时节点继续跑
 entries:
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/service.ts
     symbol: createRunService
   - component: CMP-scheduler
@@ -19,9 +19,9 @@ entries:
     path: src/components/http-gateway/app.ts
     symbol: createHttpApp
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 3 公共契约
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4 状态机与不变量
   - path: docs/design/components/scheduler/spec.md
     heading: 3 公共契约
@@ -52,30 +52,30 @@ externalRefs: []
 ## 2 入口
 
 - HTTP：`POST /api/v1/runs/{id}/nodes/{nodeId}/resume`。
-- 领域：`CMP-run.resumeNode` → `CMP-scheduler.resumeTask`。
+- 领域：`CMP-run-orchestrator.resumeNode` → `CMP-scheduler.resumeTask`。
 - 读：`GET /api/v1/runs/{id}` 返回 `waiting_resume` 与节点超时错误。
 
 ## 3 运行序
 
-1. client 上报 `timeout`（带 `sessionId`）：scheduler 把 task 结算为 `done(failed)`，`error.class=timeout`；`CMP-run` 把 `run_node` 与 `run` 置 `waiting_resume`，不写 `finished_at`、不归档、不推进。
-2. 等待期没有在跑任务；同工作区新 run 返回 `run_conflict`；可取消（节点 `failed(cancelled)`、run `cancelled`）。
-3. 调用续跑端点：`CMP-run` 校验节点 `waiting_resume`、task/session 非空、实例与节点可派发；调用 `scheduler.resumeTask`。
-4. `resumeTask` 把同一个 task 改为 `queued`、`attempt+1`、写入 `resume_session_id`，清空 `outcome/error/finished_at/dispatched_at`；唤醒该 client 的 poll。
-5. `CMP-run` 把同一 `run_node` 行改回 `dispatched`（visit 不变）、run 改回 `running`。
+1. client 上报 `timeout`（带 `sessionId`）：scheduler 把 task 结算为 `done(failed)`，`error.class=timeout`；`CMP-run-orchestrator` 把 `run_node` 与 `run` 置 `waiting_resume`，不写 `finished_at`、不归档、不推进。
+2. 等待期没有在跑任务，且不占工作区执行位；同工作区可启动其他 run（不返回 `run_conflict`）；可取消（节点 `failed(cancelled)`、run `cancelled`）。
+3. 调用续跑端点：`CMP-run-orchestrator` 校验节点 `waiting_resume`、task/session 非空、实例与节点可派发；调用 `scheduler.resumeTask`。
+4. 取得执行位后由 `resumeTask` 把同一个 task 改为 `queued`、`attempt+1`、写入 `resume_session_id`、`answered_at` 并清空 `continuation_at`；唤醒该 client 的 poll。工作区忙或已有更早答复时节点先保持 `queued`。
+5. `CMP-run-orchestrator` 在 task 重开后把同一 `run_node` 行改回 `dispatched`（visit 不变）、run 改回 `running`。
 6. client 下一次 poll 拿到同一 `taskId` 的新 attempt 与 `resumeSessionId`；`session/resume` 后发送原 prompt，继续同一 session；结果按新 attempt 上传日志并结算。
 7. 再次超时可再次进入 `waiting_resume`，人工可反复续跑；无 TTL、无次数上限。
 
 失败路径：
 
 - timeout 结果没有 `session_id` → 保持现状 `failed`，run 失败。
-- 非 `waiting_resume` 调用续跑 → `409 invalid_state`。
+- 非 `waiting_resume` 调用续跑（含已进入 `queued` 的重复续跑之外的非法状态）→ `409 invalid_state`；已排队续跑幂等返回当前详情。
 - task 不是 `done(timeout)` / 不属于该 client → scheduler 拒绝，节点保持等待。
 - 缺 `task_id` / `session_id`、实例或节点不可派发 → `409 invalid_state`，不偷偷排队。
 - 重开后旧 attempt 的迟到结果 → `acceptResult` 按 attempt 已结算返回 `accepted=false`，不会再次结算。
 
 ## 4 不可变引用
 
-- [`CMP-run`](../../../../components/run/spec.md) §3 公共契约与 §4 状态机：`waiting_resume`、`resumeNode`。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3 公共契约与 §4 状态机：`waiting_resume`、`resumeNode`。
 - [`CMP-scheduler`](../../../../components/scheduler/spec.md) §3 公共契约与 §4 状态机：`resumeTask`、attempt 级结果防重。
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §5：`TaskRequest.resumeSessionId` 驱动 `session/resume`，不新增执行面字段。
 
@@ -83,12 +83,12 @@ externalRefs: []
 
 | 角色 | 测试 ID | 断言 |
 |---|---|---|
-| R1 | `TC-RUN-017` | timeout + `sessionId` → node/run `waiting_resume`，`finishedAt=null`、`outcome=null`；`resumeNode` 后 node `dispatched`、run `running`，scheduler 收到同一 taskId 与 sessionId |
+| R1 | `TC-RUN-017` | timeout + `sessionId` → node/run `waiting_resume`，`finishedAt=null`、`outcome=null`；`resumeNode` 后进入 `queued`，空闲工作区选中后 node `dispatched`、run `running`，scheduler 收到同一 taskId 与 sessionId |
 | R2 | `TC-RUN-018` | HTTP 续跑后 client 拿到同一 `taskId`、`attempt=2`、`resumeSessionId`；上传 attempt 2 日志并回报成功后节点 `succeeded`、后继 `dispatched` |
 | R3 | `TC-RUN-019` | `waiting_resume` 下取消：run `cancelled`、节点 `failed`，不再推进 |
 | N1 | `TC-RUN-020` | timeout 无 `sessionId` 仍按现状 `failed`，不进入 `waiting_resume` |
 
-测试落盘：`tests/components/run/service.test.ts`、`tests/components/http-gateway/run-signals.test.ts`、`tests/components/scheduler/service.test.ts`。
+补充用例：`TC-RUN-043` 覆盖 `waiting_resume` 释放执行位、其他 run 先运行、节点结束后按答复优先恢复。测试落盘：`tests/components/run/service.test.ts`、`tests/components/http-gateway/run-signals.test.ts`、`tests/components/scheduler/service.test.ts`。
 
 ## 6 覆盖边界
 

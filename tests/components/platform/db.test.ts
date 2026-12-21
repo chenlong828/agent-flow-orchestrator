@@ -124,6 +124,8 @@ describe("platform 迁移执行", () => {
       "0001_baseline.sql",
       "0002_run_hidden.sql",
       "0003_workspace.sql",
+      "0004_workspace_run_scheduling.sql",
+      "0005_drop_active_run_index.sql",
     ]);
     const after = await db.query("select version, checksum from schema_migrations order by version");
     expect(after).toEqual(before);

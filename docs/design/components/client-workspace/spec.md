@@ -18,7 +18,7 @@ updated: 2026-12-19
 **不负责**：
 
 - 访问 client 文件系统；目录/文本/建目录只经 `ClientWorkspaceFiles` 端口由 `CMP-observability-client` 代理到 client HTTP 面；
-- 运行启动、实例登记、任务派发、run 文件浏览与归档（`CMP-run`/`CMP-instance`/`CMP-scheduler`）；
+- 运行启动、实例登记、任务派发、run 文件浏览与归档（`CMP-run-orchestrator`/`CMP-instance`/`CMP-scheduler`）；
 - 工作区目录内容、git 仓库或容器布局校验；运行前仍由 client 的 `CMP-workspace` 校验；
 - UI 的选择器、目录树渲染与工作区管理页面；
 - 鉴权、多租户隔离、删除 client 目录。

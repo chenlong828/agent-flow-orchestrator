@@ -74,11 +74,17 @@ function ensurePositiveInt(value: unknown, field: string, max: number): number {
   return value;
 }
 
-type DraftBase = Pick<TaskDraft, "instanceId" | "nodeId" | "prompt" | "timeoutMs" | "skillIds" | "taskSpacePath">;
-type DraftOptional = Pick<TaskDraft, "resultSignal" | "confirmation" | "resumeSessionId">;
+type DraftBase = Pick<TaskDraft, "instanceId" | "nodeId" | "prompt" | "timeoutMs" | "skillIds" | "taskSpacePath"> & {
+  runId?: string;
+};
+type DraftOptional = Pick<TaskDraft, "resultSignal" | "confirmation" | "resumeSessionId"> & {
+  answeredAt?: Date;
+  continuationAt?: Date;
+};
 
 function validateDraftBase(draft: TaskDraft): DraftBase {
   const instanceId = ensureUuid(draft.instanceId, "instanceId");
+  const runId = draft.runId === undefined ? undefined : ensureUuid(draft.runId, "runId");
   if (typeof draft.nodeId !== "string" || draft.nodeId.trim() === "" || draft.nodeId.length > 200) {
     throw new ValidationError("nodeId", "长度必须是 1–200");
   }
@@ -100,6 +106,7 @@ function validateDraftBase(draft: TaskDraft): DraftBase {
   }
   return {
     instanceId,
+    ...(runId === undefined ? {} : { runId }),
     nodeId: draft.nodeId,
     prompt: draft.prompt,
     timeoutMs,
@@ -108,8 +115,21 @@ function validateDraftBase(draft: TaskDraft): DraftBase {
   };
 }
 
+function ensureOptionalDate(value: unknown, field: string): Date | undefined {
+  if (value === undefined) return undefined;
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    throw new ValidationError(field, "必须是有效时间");
+  }
+  return value;
+}
+
 function validateDraftOptional(draft: TaskDraft): DraftOptional {
   const resultSignal = draft.resultSignal === undefined ? undefined : validateResultSignal(draft.resultSignal);
+  const answeredAt = ensureOptionalDate(draft.answeredAt, "answeredAt");
+  const continuationAt = ensureOptionalDate(draft.continuationAt, "continuationAt");
+  if (answeredAt !== undefined && continuationAt !== undefined) {
+    throw new ValidationError("answeredAt", "answeredAt 与 continuationAt 不能同时存在");
+  }
   const confirmation = draft.confirmation === undefined ? undefined : validateConfirmation(draft.confirmation);
   if (
     draft.resumeSessionId !== undefined
@@ -121,6 +141,8 @@ function validateDraftOptional(draft: TaskDraft): DraftOptional {
     ...(resultSignal === undefined ? {} : { resultSignal }),
     ...(confirmation === undefined ? {} : { confirmation }),
     ...(draft.resumeSessionId === undefined ? {} : { resumeSessionId: draft.resumeSessionId }),
+    ...(answeredAt === undefined ? {} : { answeredAt }),
+    ...(continuationAt === undefined ? {} : { continuationAt }),
   };
 }
 

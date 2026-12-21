@@ -4,7 +4,7 @@ import {
   toIso,
   toIsoOrNull,
 } from "../../core/kernel/index.ts";
-import { createCancelHandler } from "./control.ts";
+import { createCancelHandler, createTaskCancelHandler } from "./control.ts";
 import type { SchedulerDeps } from "./deps.ts";
 import { createEnqueueHandler } from "./enqueue.ts";
 import { snapshot } from "./mappers.ts";
@@ -52,6 +52,7 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
     resumeTask: createResumeHandler(deps, store, waiters.notify),
     requestStop: async (clientId) => tracker.requestStop(ensureClientId(clientId)),
     cancelInstances: createCancelHandler(deps, store, waiters.notifyAll),
+    cancelTasks: createTaskCancelHandler(deps, store, waiters.notifyAll),
     inspect: async (taskId): Promise<TaskSnapshot> => {
       const row = await store.findById(ensureUuid(taskId, "taskId"));
       if (row === null) throw new TaskNotFoundError(taskId);
@@ -62,7 +63,7 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
       return tracker.views(clientIds);
     },
     listTaskPrompts: async (input) => {
-      const instanceId = ensureUuid(input.instanceId, "instanceId");
+      const runId = ensureUuid(input.runId, "runId");
       if (
         typeof input.nodeId !== "string"
         || input.nodeId.trim() === ""
@@ -70,12 +71,7 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
       ) {
         throw new ValidationError("nodeId", "长度必须是 1–200");
       }
-      const rows = await store.listByInstanceNodeBetween(
-        instanceId,
-        input.nodeId,
-        input.from,
-        input.to,
-      );
+      const rows = await store.listByRunNode(runId, input.nodeId);
       return rows.map(promptView);
     },
   };

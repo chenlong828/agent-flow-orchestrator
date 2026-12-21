@@ -7,13 +7,6 @@ export class RunNotFoundError extends AppError {
   }
 }
 
-/** 同一工作区已有活跃 run（running / waiting_confirm）。 */
-export class RunConflictError extends AppError {
-  constructor(instanceId: string) {
-    super("run_conflict", "该工作区已有活跃运行", { details: { instanceId } });
-  }
-}
-
 /** 启动带初始资料，但 client 未声明 `run-inputs` 能力；不建 run。 */
 export class ClientUnsupportedError extends AppError {
   constructor(capability: string, reason: "client_not_seen" | "capability_missing") {

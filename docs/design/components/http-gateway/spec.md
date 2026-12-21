@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -179,14 +179,14 @@ updated: 2026-12-19
 
 ### 4.1.1 运行编排端点
 
-> 设计冻结于 2026-11-11，`T-RUN-06` 实现（[`2026-11-11-workflow-run-orchestration`](../../../history/works/2026-11-11-workflow-run-orchestration/result.md)）。领域契约见 [`CMP-run`](../run/spec.md) §3；本节只定传输落点与 DTO 形状。
+> 设计冻结于 2026-11-11，`T-RUN-06` 实现（[`2026-11-11-workflow-run-orchestration`](../../../history/works/2026-11-11-workflow-run-orchestration/result.md)）。领域契约见 [`CMP-run-orchestrator`](../run-orchestrator/spec.md) §3；本节只定传输落点与 DTO 形状。
 
 | ID | 方法 | 路径 | 用途 | 成功 |
 |---|---|---|---|---|
-| `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、推进首节点 | 201 `{runId}` + Location |
+| `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、进入工作区队列；空闲时选中并派发首节点 | 201 `{runId}` + Location |
 | `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态） | 200 `RunDetail` |
 | `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`hidden` 过滤，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview` | 200 `Page<RunSummary>` |
-| `API-45` | POST | `/runs/{id}/cancel` | 取消 run；幂等 | 200 `RunDetail` |
+| `API-45` | POST | `/runs/{id}/cancel` | 取消 run；只取消目标 run 的任务；幂等 | 200 `RunDetail` |
 | `API-46` | POST | `/runs/{id}/nodes/{nodeId}/decision` | `confirm` 或 `confirmation_request` 确认点决策 `pass` / `reject` | 200 `RunDetail` |
 | `API-47` | GET | `/runs/{id}/nodes/{nodeId}/session-log` | 下载会话日志（gzip JSONL） | 200 + `Content-Encoding: gzip` |
 | `API-48` | GET | `/runs/{id}/files` | client 运行文件列表（`root=task-space/workspace`） | 200 `RunFileListing` |
@@ -195,7 +195,7 @@ updated: 2026-12-19
 | `API-51` | GET | `/runs/{id}/nodes/{nodeId}/session/events` | 代理 session preview 事件 | 200 `RunSessionEventPage` |
 | `API-52` | GET | `/runs/{id}/nodes/{nodeId}/session/events/stream` | 代理 client O-11 富事件 SSE | 200 `text/event-stream` |
 | `API-53` | GET | `/runs/{id}/nodes/{nodeId}/session/raw` | 代理 client raw（zstd） | 200 `application/zstd` |
-| `API-54` | POST | `/runs/{id}/nodes/{nodeId}/resume` | `waiting_resume` 节点继续跑：同一 task 重开 attempt，写 `resumeSessionId` | 200 `RunDetail` |
+| `API-54` | POST | `/runs/{id}/nodes/{nodeId}/resume` | `waiting_resume` 节点继续跑：进入就绪队列，取得执行位后同一 task 重开 attempt、写 `resumeSessionId` | 200 `RunDetail` |
 | `API-55` | GET | `/runs/{id}/inputs` | 列出 run 的图片初始资料 | 200 `{items: RunInputView[]}` |
 | `API-56` | GET | `/runs/{id}/inputs/{inputId}/content` | 读取初始资料原图 | 200 二进制 |
 | `API-57` | POST | `/run-inputs` | 暂存单张图片（multipart，字段 `file`） | 201 `RunInputView` |
@@ -203,8 +203,8 @@ updated: 2026-12-19
 | `API-61` | PATCH | `/runs` | 批量设置运行可见性（隐藏/取消隐藏）；隐藏只允许 `done`，整批原子且幂等 | 200 `{hidden,updated}` |
 | `API-62` | GET | `/runs/{id}/nodes/{nodeId}/prompts` | 节点历次提示词；按 `visit` 与实际下发顺序，同一 `visit` 可多条 | 200 `RunNodePromptList` |
 
-- 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；同工作区已有活跃 run → `409 run_conflict`；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
-- `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
+- 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
+- `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容；`queued` 可作为状态过滤值。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
 - `API-44` 每项返回 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，含末尾省略号），由 `workflow_run.intent_markdown` 清洗截断生成，不缓存、不落库；列表仍不带完整 `intentMarkdown`。详情的 `RunDetail` 因继承 `RunSummary` 同时带 `intentPreview` 与完整 `intentMarkdown`，两者同源；旧客户端可忽略新字段，新 UI 在字段缺失时显示占位，不回调详情做 N+1。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
@@ -253,14 +253,14 @@ updated: 2026-12-19
 | `EXE-07` | GET | `/api/v1/executor/runs/{runId}/inputs/{inputId}` | 下载单张初始资料 | 200 二进制 |
 
 - `EXE-01`–`EXE-07` 均已实现，按 [`executor-http-v3`](../../contracts/executor-http-v3.md) 运行；client 侧 v3 实现与联调见 client 仓库。
-- 七个端点都不计入产品业务端点计数，也不写入 `openapi.yaml` 的产品 `paths`；它们由 `CMP-http-gateway` 的 `executor` 路由实现：`poll` 调 `CMP-scheduler`，`result` 先经 `CMP-run`（有 run 归属时）再调调度器，`skill-packages` 调 `SkillPackageSource`，`session-log`/`archive`/`inputs` 调 `CMP-run`。
+- 七个端点都不计入产品业务端点计数，也不写入 `openapi.yaml` 的产品 `paths`；它们由 `CMP-http-gateway` 的 `executor` 路由实现：`poll` 调 `CMP-scheduler`，`result` 先经 `CMP-run-orchestrator`（有 run 归属时）再调调度器，`skill-packages` 调 `SkillPackageSource`，`session-log`/`archive`/`inputs` 调 `CMP-run-orchestrator`。
 - 鉴权：`Authorization: Bearer <token>`，token → `clientId` 由 `CMP-harness` 的 `ExecutorAuthenticator` 在 `harness.client_token` 上解析；**产品端点不受影响**，仍无鉴权。
 - poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs` 与 `workspace-files`（后者由客户端工作区组件读取，用于 `API-66`–`API-68` 的能力门禁），服务端只读 poll 并记入 presence。`workspace-files` 仅在 client 观测 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明；旧 client 不发、旧服务端忽略。
 - **开发期身份旁路**（`EXECUTOR_AUTH=off`，2026-11-12）：允许 `X-Client-Id: <1–64 个非空白字符>` 直接声明 `clientId`，可选 `X-Client-Address: <1–200 字符>`。解析顺序：能命中的 Bearer 优先，其次身份头，都没有 → `401 unauthorized`。身份来自头且节点不存在时调 `CMP-harness.ensureNode` 自动登记（详见 [`harness/spec.md`](../harness/spec.md) §3.4）；自动登记失败按 §3.3 映射（形状非法 `400`，库不可用 `503`）。`EXECUTOR_AUTH=on` 时身份头被忽略，行为与本节原语义一致。
 - 版本闸门：契约现行版本为 `3`，`X-Executor-Protocol` 必须精确等于 `3`；缺失或不等 → `400 unsupported_protocol`，不进入调度；不保留 v2 兼容窗口。
 - 常量（代码常量，不通过配置协商）：`maxResultBytes=262144`、`maxPromptBytes=1048576`、`maxSkillPackageBytes=67108864`、`maxTasksPerPoll=10`、`pollHoldMs=30000`、`clientPollTimeoutMs=40000`、`clientSilentMs=120000`、`resultGraceMs=60000`；v3 新增 `maxSessionLogBytes=67108864`、`maxArchiveBytes=536870912`、`maxArchiveEntries=100000`、`maxArchiveUncompressedBytes=2147483648`（`API-42` 的 intent 上限仍是产品面 256 KiB，不是执行面常量）。
-- `P-01` 长轮询：网关按 `pollHoldMs` 调 `SchedulerService.poll`，返回后合并 `CMP-run.archiveRequestsFor(clientId)`；**不因归档指令缩短挂起**（首次下发的同一跳由编排侧唤醒一次）。请求体透传 `capacity`/`running`/`finished`/`archivedRuns`，响应透传 `tasks`/`stop`/`cancelInstances`/`nextPollAfterMs` + `archiveRequests`。
-- `P-02`：网关先调 `CMP-run.handleTaskResult(clientId, result)`；有 run 归属时由编排校验日志并结算，无归属时委托调度器。缺日志 → `409 session_log_missing`，任务不结算。结果体可带 `signals`（只在 `succeeded`），网关校验形状/条数/字节后透传。
+- `P-01` 长轮询：网关按 `pollHoldMs` 调 `SchedulerService.poll`，返回后合并 `CMP-run-orchestrator.archiveRequestsFor(clientId)`；**不因归档指令缩短挂起**（首次下发的同一跳由编排侧唤醒一次）。请求体透传 `capacity`/`running`/`finished`/`archivedRuns`，响应透传 `tasks`/`stop`/`cancelInstances`/`nextPollAfterMs` + `archiveRequests`。
+- `P-02`：网关先调 `CMP-run-orchestrator.handleTaskResult(clientId, result)`；有 run 归属时由编排校验日志并结算，无归属时委托调度器。缺日志 → `409 session_log_missing`，任务不结算。结果体可带 `signals`（只在 `succeeded`），网关校验形状/条数/字节后透传。
 - `P-03` 头部：`Content-Length`、`ETag`（来自 `SkillPackageRef.etag`）、`X-Checksum-Sha256`、`Cache-Control: private, max-age=3600`；`If-None-Match` 与 ETag 相等 → `304`，无响应体。`304` 只在客户端本地已有副本时有意义（`VR-01`，client 侧修复）。
 - `P-03` 的 `packageId` 与内容一一对应：Skill 保存新版本后旧 `packageId` 返回 `404`；包缺失/损坏返回 `500 package_unavailable`，不返回部分字节。
 - `EXE-04`：`Content-Type: application/x-ndjson` + `Content-Encoding: gzip`；按 `taskId+attempt` 后到覆盖，响应 `stored`（`created`/`replaced`/`unchanged`）；允许 0 行；超限 `413`（`details.limit=session_log_bytes`）；先写临时键再原子改名。
@@ -762,7 +762,7 @@ type PollRequest = {
 
 **`SkillPackage`**（下发项与 `P-03` 元数据）：`{packageId, name, version, digest, sizeBytes, downloadUrl, etag?}`；`ETag` 与 `etag` 同源，均来自 `SkillPackageRef.etag`。
 
-- DTO ↔ 领域映射只在路由层完成：`PollRequest` → `ClientReport`，`PollResponse` ← `DispatchDecision` + `ArchiveRequest[]`，`TaskResult` → 领域 `TaskResult`，`SkillPackage` ← `SkillPackageRef`；`P-04`/`P-05` 以流透传给 `CMP-run`，网关不缓冲整包。
+- DTO ↔ 领域映射只在路由层完成：`PollRequest` → `ClientReport`，`PollResponse` ← `DispatchDecision` + `ArchiveRequest[]`，`TaskResult` → 领域 `TaskResult`，`SkillPackage` ← `SkillPackageRef`；`P-04`/`P-05` 以流透传给 `CMP-run-orchestrator`，网关不缓冲整包。
 - 执行面 DTO 不写 `openapi.yaml`（契约由 `executor-http-v3` 文件承载）；`EXE-01`–`EXE-05` 均已实现。
 
 ### 5.9 运行编排 DTO
@@ -862,7 +862,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 工作流：列表/详情、复制后缀、图保存/校验、DSL JSON/YAML、导入缺失专家、revision 冲突、validate 404。
 - 契约快照：响应字段集合与 DTO 表一致；新增字段必须更新本文。
 - 执行面（§4.3）：协议版本闸门、Bearer → `clientId`、未知字段 400、`maxResultBytes` 413、`P-03` 的 ETag/304/`X-Checksum-Sha256`/404/500；三个已实现端点各自 3 正 1 反，断言见场景 `SCN-0201`–`SCN-0205`。
-- 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、run 详情/列表、取消幂等、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`。
+- 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、同工作区多 run 排队与 `queued` 状态过滤、run 详情/列表、取消幂等且只影响目标 run、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`、`SCN-0312`。
 - 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。

@@ -4,6 +4,7 @@ import type { SkillSet, TaskError, TaskOutcome, TaskSignalBundle, TaskState } fr
 export type TaskRow = {
   id: string;
   instance_id: string;
+  run_id: string | null;
   client_id: string;
   node_id: string;
   attempt: number;
@@ -16,6 +17,8 @@ export type TaskRow = {
   skill_set_digest: string;
   result_signal: Record<string, unknown> | string | null;
   resume_session_id: string | null;
+  answered_at: Date | string | null;
+  continuation_at: Date | string | null;
   outcome: TaskOutcome | null;
   error: TaskError | string | null;
   not_before: Date | string;
@@ -29,6 +32,7 @@ export type TaskRow = {
 export type NewTaskRow = {
   id: string;
   instanceId: string;
+  runId: string | null;
   nodeId: string;
   prompt: string;
   workspacePath: string;
@@ -38,6 +42,8 @@ export type NewTaskRow = {
   skillSetDigest: string;
   signalBundle: TaskSignalBundle | null;
   resumeSessionId: string | null;
+  answeredAt: Date | null;
+  continuationAt: Date | null;
   notBefore: Date;
   now: Date;
 };
@@ -50,22 +56,24 @@ export type SettleInput = {
 };
 
 const SELECT = `
-  select t.id, t.instance_id, i.client_id, t.node_id, t.attempt, t.state, t.prompt,
+  select t.id, t.instance_id, t.run_id, i.client_id, t.node_id, t.attempt, t.state, t.prompt,
          t.workspace_path, t.task_space_path, t.timeout_ms, t.skill_set, t.skill_set_digest,
-         t.result_signal, t.resume_session_id, t.outcome, t.error, t.not_before,
+         t.result_signal, t.resume_session_id, t.answered_at, t.continuation_at,
+         t.outcome, t.error, t.not_before,
          t.dispatched_at, t.cancel_requested_at, t.finished_at, t.created_at, t.updated_at
     from task t join instance i on i.id = t.instance_id`;
 
 async function insertTask(tx: Db, row: NewTaskRow): Promise<void> {
   await tx.query(
     `insert into task
-       (id, instance_id, node_id, attempt, state, prompt, workspace_path, task_space_path,
+       (id, instance_id, run_id, node_id, attempt, state, prompt, workspace_path, task_space_path,
         timeout_ms, skill_set, skill_set_digest, result_signal, resume_session_id,
-        not_before, created_at, updated_at)
-     values ($1, $2, $3, 1, 'queued', $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12, $13, $13)`,
+        answered_at, continuation_at, not_before, created_at, updated_at)
+     values ($1, $2, $3, $4, 1, 'queued', $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $16)`,
     [
       row.id,
       row.instanceId,
+      row.runId,
       row.nodeId,
       row.prompt,
       row.workspacePath,
@@ -75,6 +83,8 @@ async function insertTask(tx: Db, row: NewTaskRow): Promise<void> {
       row.skillSetDigest,
       row.signalBundle,
       row.resumeSessionId,
+      row.answeredAt,
+      row.continuationAt,
       row.notBefore,
       row.now,
     ],
@@ -159,9 +169,17 @@ function createTaskReads(db: Db) {
       db.query<TaskRow>(
         `${SELECT} where t.state = 'queued' and i.client_id = $1
             and i.state = 'active' and t.not_before <= $2
-          order by t.created_at asc, t.id asc`,
+          order by
+            case when t.answered_at is not null then 0 else 1 end,
+            t.answered_at asc nulls last,
+            case when t.continuation_at is not null then 0 else 1 end,
+            t.continuation_at desc nulls last,
+            t.created_at asc, t.id asc`,
         [clientId, now],
       ),
+
+    findByIdIn: (executor: Db, id: string) =>
+      executor.one<TaskRow>(`${SELECT} where t.id = $1`, [id]),
 
     hasDispatchedDigestConflict: async (instanceId: string, digest: string): Promise<boolean> => {
       const row = await db.one<{ id: string }>(
@@ -181,13 +199,12 @@ function createTaskReads(db: Db) {
         [clientId],
       ),
 
-    /** 提示词历史只读：同一 instance 上的串行 run 共享 instance，调用方用时间窗限定本次 run。 */
-    listByInstanceNodeBetween: (instanceId: string, nodeId: string, from: Date, to: Date) =>
+    /** 提示词历史只读：按 run 归属与节点过滤，重叠 run 不串数据。 */
+    listByRunNode: (runId: string, nodeId: string) =>
       db.query<TaskRow>(
-        `${SELECT} where t.instance_id = $1 and t.node_id = $2
-            and t.created_at >= $3 and t.created_at <= $4
+        `${SELECT} where t.run_id = $1 and t.node_id = $2
           order by t.created_at asc, t.id asc`,
-        [instanceId, nodeId, from, to],
+        [runId, nodeId],
       ),
   };
 }
@@ -209,19 +226,30 @@ function createTaskWrites(db: Db) {
           where id = $1 and state = 'dispatched'`,
         [id, notBefore, now],
       ),
+  };
+}
 
+/** 人工续跑与工作区失败的结算。 */
+function createTaskRecoveryWrites() {
+  return {
     /** 人工续跑：只允许把已超时的 done 任务重开为下一 attempt。 */
     reopen: async (
       tx: Db,
       id: string,
-      resumeSessionId: string,
-      now: Date,
+      input: {
+        resumeSessionId: string;
+        answeredAt: Date;
+        runId?: string;
+        now: Date;
+      },
     ): Promise<number | null> => {
       const row = await tx.one<{ attempt: number }>(
         `update task
             set state = 'queued', attempt = attempt + 1, resume_session_id = $2,
                 outcome = null, error = null, finished_at = null,
                 dispatched_at = null, cancel_requested_at = null,
+                answered_at = $4, continuation_at = null,
+                run_id = coalesce(run_id, $5),
                 not_before = $3, updated_at = $3
           where id = $1 and state = 'done' and outcome = 'failed'
             and (
@@ -229,24 +257,35 @@ function createTaskWrites(db: Db) {
               or error->>'code' in ('timeout', 'prompt_timeout', 'idle_timeout')
             )
           returning attempt`,
-        [id, resumeSessionId, now],
+        [id, input.resumeSessionId, input.now, input.answeredAt, input.runId ?? null],
       );
       return row?.attempt ?? null;
     },
 
-    settleQueuedByInstance: async (tx: Db, instanceId: string, now: Date): Promise<number> => {
+    settleQueuedByInstance: async (
+      tx: Db,
+      instanceId: string,
+      runId: string | null,
+      now: Date,
+    ): Promise<number> => {
       const rows = await tx.query<{ id: string }>(
         `update task
             set state = 'done', outcome = 'failed',
                 error = '{"class":"workspace","code":"instance_unavailable","message":"实例不可用"}'::jsonb,
                 finished_at = $2, updated_at = $2
           where instance_id = $1 and state in ('queued', 'dispatched')
+            and ($3::uuid is null or run_id = $3::uuid)
           returning id`,
-        [instanceId, now],
+        [instanceId, now, runId],
       );
       return rows.length;
     },
+  };
+}
 
+/** 任务级与实例级取消的写入。 */
+function createTaskCancelWrites() {
+  return {
     cancelQueuedByInstances: async (tx: Db, instanceIds: string[], now: Date): Promise<number> => {
       if (instanceIds.length === 0) return 0;
       const rows = await tx.query<{ id: string }>(
@@ -270,9 +309,38 @@ function createTaskWrites(db: Db) {
       );
       return rows.length;
     },
+
+    cancelQueuedByTaskIds: async (tx: Db, taskIds: string[], now: Date): Promise<number> => {
+      if (taskIds.length === 0) return 0;
+      const rows = await tx.query<{ id: string }>(
+        `update task
+            set state = 'done', outcome = 'cancelled', finished_at = $2, updated_at = $2
+          where id = any($1::uuid[]) and state = 'queued'
+          returning id`,
+        [taskIds, now],
+      );
+      return rows.length;
+    },
+
+    requestCancelDispatchedByTaskIds: async (tx: Db, taskIds: string[], now: Date): Promise<number> => {
+      if (taskIds.length === 0) return 0;
+      const rows = await tx.query<{ id: string }>(
+        `update task
+            set cancel_requested_at = coalesce(cancel_requested_at, $2), updated_at = $2
+          where id = any($1::uuid[]) and state = 'dispatched'
+          returning id`,
+        [taskIds, now],
+      );
+      return rows.length;
+    },
   };
 }
 
 export function createSchedulerStore(db: Db) {
-  return { ...createTaskReads(db), ...createTaskWrites(db) };
+  return {
+    ...createTaskReads(db),
+    ...createTaskWrites(db),
+    ...createTaskRecoveryWrites(),
+    ...createTaskCancelWrites(),
+  };
 }

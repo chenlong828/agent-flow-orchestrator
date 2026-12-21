@@ -8,8 +8,14 @@ import {
 } from "./graph-checks.ts";
 import type { EnterReason, RunNodeRow, RunRow } from "./types.ts";
 import type { RunRuntime } from "./runtime.ts";
+import { scheduleInstance } from "./run-queue.ts";
 
-type Step = { type: "stop" } | { type: "next"; currentId: string };
+type Step =
+  | { type: "stop" }
+  | { type: "ready" }
+  | { type: "next"; currentId: string };
+
+export type AdvanceOutcome = "ready" | "waiting" | "done";
 
 function pathBetween(graph: WorkflowGraph, from: string, to: string): WorkflowNode[] {
   const path: WorkflowNode[] = [];
@@ -137,8 +143,7 @@ async function stepNode(
   if (row === null) return { type: "stop" };
   switch (row.state) {
     case "queued":
-      await runtime.dispatch(run, node, row);
-      return { type: "stop" };
+      return { type: "ready" };
     case "dispatched":
       return { type: "stop" };
     case "waiting_confirm":
@@ -157,9 +162,21 @@ async function stepNode(
   }
 }
 
-export async function advanceLocked(runtime: RunRuntime, runId: string): Promise<void> {
+async function outcomeAfterStop(runtime: RunRuntime, runId: string): Promise<AdvanceOutcome> {
+  const latest = await runtime.loadRun(runId);
+  if (latest.state === "done") return "done";
+  if (latest.state === "waiting_confirm" || latest.state === "waiting_resume") return "waiting";
+  const row = latest.current_node_id === null
+    ? null
+    : await runtime.store.findNode(runtime.deps.db, latest.id, latest.current_node_id);
+  return row?.state === "queued" ? "ready" : "waiting";
+}
+
+/** 推进图到下一种状态：只做到下一节点就绪，不派发任务（派发由工作区选择决定）。 */
+export async function advanceToReady(runtime: RunRuntime, runId: string): Promise<AdvanceOutcome> {
   const run = await runtime.loadRun(runId);
-  if (run.state === "done" || run.state === "waiting_resume") return;
+  if (run.state === "done") return "done";
+  if (run.state === "waiting_resume") return "waiting";
   const graph = runtime.graphFor(run);
   const start = startNode(graph);
   if (start === null) throw new ValidationError("graph.nodes", "缺少开始节点");
@@ -169,18 +186,43 @@ export async function advanceLocked(runtime: RunRuntime, runId: string): Promise
     const node = nodeById(graph, currentId);
     if (node === null) {
       await runtime.finish(run.id, "failed", { code: "missing_node", message: currentId }, null);
-      return;
+      return "done";
     }
     const step = await stepNode(runtime, run, graph, node);
-    if (step.type === "stop") return;
+    if (step.type === "ready") return "ready";
+    if (step.type === "stop") return outcomeAfterStop(runtime, runId);
     currentId = step.currentId;
   }
   await runtime.finish(run.id, "failed", { code: "advance_loop", message: "推进超过上限" }, null);
+  return "done";
 }
 
 /** 逐节点推进（幂等）；终态直接返回。 */
 export function createAdvance(runtime: RunRuntime) {
   return async function advance(runId: string): Promise<void> {
-    await runtime.withLock(runId, () => advanceLocked(runtime, runId));
+    await runtime.withLock(runId, async () => {
+      const run = await runtime.loadRun(runId);
+      if (run.state === "done" || run.state === "waiting_resume") return;
+      if (run.state === "queued") {
+        await scheduleInstance(runtime, run.instance_id);
+        return;
+      }
+      if (run.state === "waiting_confirm") {
+        await scheduleInstance(runtime, run.instance_id);
+        return;
+      }
+      if (run.state !== "running") return;
+      const row = run.current_node_id === null
+        ? null
+        : await runtime.store.findNode(runtime.deps.db, run.id, run.current_node_id);
+      if (row?.state === "waiting_confirm") {
+        await runtime.setWaitingConfirm(run.id);
+        await scheduleInstance(runtime, run.instance_id);
+        return;
+      }
+      if (row?.state === "waiting_resume") {
+        await scheduleInstance(runtime, run.instance_id);
+      }
+    });
   };
 }

@@ -2,7 +2,7 @@
 layer: requirements
 module: workflow-execution
 status: delivered
-updated: 2026-12-11
+updated: 2026-12-21
 req: REQ-0008
 ---
 
@@ -28,7 +28,7 @@ req: REQ-0008
 
 ## 4 约束
 
-- `task` 表归 `CMP-scheduler`，是 prompt 的唯一权威与唯一写入口；`CMP-run` 只经 `SchedulerPromptRead.listTaskPrompts` 只读端口访问，不直连 store、不写 task。
+- `task` 表归 `CMP-scheduler`，是 prompt 的唯一权威与唯一写入口；`CMP-run-orchestrator` 只经 `SchedulerPromptRead.listTaskPrompts` 只读端口访问，不直连 store、不写 task。
 - 「最初请求」的唯一来源是 `workflow_run.intent_markdown`；启动时冻结，与 start 节点 prompt 的 `[启动诉求原文]` 同源。
 - 同一 `instance_id` 会被同一工作区的串行 run 复用，task 归属必须带 `run.created_at` → `run.finished_at`（active 到 `now`）时间窗；同工作区并发 run 由 `run_conflict` 阻止。
 - 一条 item 对应一次实际下发；确认点续跑会替换 `run_node.task_id`，旧 task 必须保留在结果里。
@@ -49,7 +49,10 @@ req: REQ-0008
 | 2026-12-11 | 端点与 DTO 命名 | 采用 UI 提案默认值：`GET .../prompts`、`RunNodePrompt*`、`API-62`；后端评审如改名再同步 |
 | 2026-12-11 | 是否把 `intentMarkdown` 放进 `RunSummary` | 不：列表与 5 秒轮询不需要，只在 `RunDetail` 返回 |
 | 2026-12-11 | 是否复用会话 SSE 的 prompt 事件 | 不：只在实时流、会截断、不是历史证据 |
+| 2026-12-21 | 同工作区并发 run 后的提示词归属 | 由 `REQ-0011` 取代时间窗方案：`task.run_id` + `run_node.task_id` 锚点；迁移 `0004` 回填，不再有 `run_conflict` |
 
 ## 7 状态
 
 `delivered`（2026-12-11）：`SCN-0309` 的 `TC-RUN-033`～`036` 通过；OpenAPI、run/scheduler/http-gateway 规格与实现一致。
+
+2026-12-21 后续：`REQ-0011` 允许同工作区重叠 run，提示词归属改按 `task.run_id`；本卡的时间窗非目标/约束由该需求取代。

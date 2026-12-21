@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # B1+B3 架构与契约边界
@@ -38,7 +38,7 @@ updated: 2026-12-19
 ### 2.2 项目内部组件
 
 - 组件之间只通过公开契约交互；领域组件不互相调用写服务，不互相读表。
-- 跨聚合读通过 `catalog` 的只读契约组合；跨聚合删除保护通过 `kernel` 的 `ReferenceGuard` 端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run` 的 `RunReferenceReader` 实现，组合根合成。
+- 跨聚合读通过 `catalog` 的只读契约组合；跨聚合删除保护通过 `kernel` 的 `ReferenceGuard` 端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run-orchestrator` 的 `RunReferenceReader` 实现，组合根合成。
 - `http-gateway` 只做协议翻译与错误映射，不承载业务规则；业务规则在领域组件。
 - 数据只有一个写入口；其他组件只能读，不得写别人的表。
 - 每个组件规格页只写自己的公共契约、数据所有权、依赖与验证；不写另一个组件的内部实现，不复制另一份契约。组件规格页之间只通过 `component` ID 和契约名引用。
@@ -61,12 +61,12 @@ updated: 2026-12-19
 | `CMP-scheduler` | 维护执行面任务列表（`queued`/`dispatched`/`done`）、派发裁决、重派与结果接受 | `task`、`task_attempt` | `instance`（读）、`kernel`（`SkillPackageSource` 端口）、`platform` |
 | `CMP-instance` | 维护执行实例：工作区路径、client 绑定与可用性状态 | `instance` | `platform`、`kernel` |
 | `CMP-client-workspace` | 维护客户端工作区登记（名称 + 路径），并通过 client 文件端口提供目录浏览、文本读取与一级建目录用例 | `workspace` | `platform`、`kernel`、`harness`（读）、`scheduler`（presence 读） |
-| `CMP-run` | 维护一次工作流运行的编排：启动快照、节点推进、判定与回退、人工确认、取消、初始资料、制品登记与归档指令，以及运行文件/session 产品读 | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
+| `CMP-run-orchestrator` | 维护工作区运行队列与单次运行的编排：启动快照、节点推进、判定与回退、人工确认、取消、初始资料、制品登记与归档指令，以及运行文件/session 产品读 | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
 | `CMP-observability-client` | client 入站 HTTP 面的适配器（观测面 + 工作区文件面）：URL/token/SSRF/超时/流式与 DTO 映射 | 无 | `kernel`（端口）、`platform`（内存地址目录）、`harness`（client token 读）、fetch |
 | `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由 | 无 | `catalog`、四类资产与工作流写服务、`run`、`scheduler`、`client-workspace`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
 
-- `CMP-scheduler`、`CMP-instance`、`CMP-run`、`CMP-bundle` 与 `CMP-client-workspace` 是 `active` 组件（前两者 2026-11-11、运行编排 2026-11-12、整体包 2026-12-08、客户端工作区 2026-12-19 实现）；其余 11 个组件状态 `current`。
-- 执行面端点 `EXE-01`–`EXE-07` 由 `CMP-http-gateway` 承载，运行编排端点 `API-42`–`API-58` 由 `CMP-run` 承载，客户端工作区端点 `API-63`–`API-68` 由 `CMP-client-workspace` 承载；契约权威分别是 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md) 与 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4.1.1、§4.1.2。组件落点见 [`components/scheduler/spec.md`](components/scheduler/spec.md)、[`components/instance/spec.md`](components/instance/spec.md)、[`components/run/spec.md`](components/run/spec.md) 与 [`components/client-workspace/spec.md`](components/client-workspace/spec.md)。
+- `CMP-scheduler`、`CMP-instance`、`CMP-run-orchestrator`、`CMP-bundle` 与 `CMP-client-workspace` 是 `active` 组件（前两者 2026-11-11、运行编排 2026-11-12、整体包 2026-12-08、客户端工作区 2026-12-19 实现）；其余 11 个组件状态 `current`。
+- 执行面端点 `EXE-01`–`EXE-07` 由 `CMP-http-gateway` 承载，运行编排端点 `API-42`–`API-58` 由 `CMP-run-orchestrator` 承载，客户端工作区端点 `API-63`–`API-68` 由 `CMP-client-workspace` 承载；契约权威分别是 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md) 与 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4.1.1、§4.1.2。组件落点见 [`components/scheduler/spec.md`](components/scheduler/spec.md)、[`components/instance/spec.md`](components/instance/spec.md)、[`components/run-orchestrator/spec.md`](components/run-orchestrator/spec.md) 与 [`components/client-workspace/spec.md`](components/client-workspace/spec.md)。
 - 节点目录（Harness 绑定 `clientId`、`NodeDirectory` 端口、Harness 派生在线状态）见 [`components/harness/spec.md`](components/harness/spec.md) §3.3、[`components/catalog/spec.md`](components/catalog/spec.md) §4。
 
 组件 ID 与目录：`CMP-*` 对应 `docs/design/components/<short-name>/spec.md`；任务表可用去掉 `CMP-` 的简称。`kernel`、`config`、`platform` 是三个独立组件；物理目录可用 `src/core/{kernel,config,platform}` 收口，但 `core` 只是容器，不是组件。
@@ -96,7 +96,7 @@ run
   ├── expert                    （读：get 取 skillIds 与 enabled）
   ├── harness                   （读：get 取 clientId 与 enabled）
   ├── instance                  （getByBinding / enroll / get）
-  ├── scheduler                 （enqueue / cancelInstances / inspect）
+  ├── scheduler                 （enqueue / resumeTask / cancelTasks / inspect / notifyClient）
   ├── platform                  （Db、Clock、ID 实现）
   └── kernel                    （FileStore 端口、错误类型、分页）
 
@@ -143,8 +143,8 @@ config
 - 依赖方向只能向下：`http-gateway` → `catalog`/领域写服务/`bundle`/`run`/`scheduler`/`client-workspace`/`platform`（健康检查）/`kernel`；`bundle` → `workflow`/`expert`/`skill`（读/写）/`kernel`；`run` → `workflow`/`expert`/`harness`（读）/`instance`/`scheduler`/`platform`/`kernel`；`scheduler` → `instance`（读契约）/`platform`/`kernel`；`instance` → `platform`/`kernel`；`client-workspace` → `harness`（读）/`scheduler`（presence 读）/`platform`/`kernel`；`catalog` → 领域读契约/`scheduler`（presence 读）/`kernel`；领域 → `platform`/`kernel`；`platform` → `kernel`；`main`/脚本 → `config`/`platform`；`config`/`kernel` → 无外部依赖。
 - 禁止：领域组件互相导入写服务或 store；`http-gateway` 直接导入 store 或 `FileStore`；`catalog` 直接写表；循环依赖；同层横向写调用；`scheduler`/`instance` 互相写对方表；`instance` 导入 `scheduler`；`scheduler` 依赖 `workflow`/`run`；`run` 直接读写 `task` 表。
 - `scheduler` 只在读侧依赖 `instance`：取 `workspacePath`、判定可派发、实例失败时 `block`；`instance` 不知道任务与派发。
-- `run` 是编排层：只通过 `workflow`/`expert`/`harness` 的读契约取快照与装配，通过 `scheduler` 的公开方法入队/取消/对账；它不拥有 `task` 表，也不被 `scheduler` 感知（`scheduler → run` 是禁止边）。
-- `ReferenceGuard` 端口定义在 `kernel`：`catalog` 实现定义侧引用，`CMP-run` 的 `RunReferenceReader` 实现未终态 run 引用；组合根合成后注入领域删除服务。领域服务只依赖端口，不依赖 `catalog`/`run` 类型。
+- `run-orchestrator` 是编排层：只通过 `workflow`/`expert`/`harness` 的读契约取快照与装配，通过 `scheduler` 的公开方法入队/重开/取消/对账；它拥有工作区 run 队列与执行位，但不拥有 `task` 表，也不被 `scheduler` 感知（`scheduler → run-orchestrator` 是禁止边）。
+- `ReferenceGuard` 端口定义在 `kernel`：`catalog` 实现定义侧引用，`CMP-run-orchestrator` 的 `RunReferenceReader` 实现未终态 run 引用；组合根合成后注入领域删除服务。领域服务只依赖端口，不依赖 `catalog`/`run` 类型。
 - `NodeDirectory` 与 `ExecutorAuthenticator` 端口定义在 `kernel`，`harness` 实现；`scheduler` 派发前与执行端鉴权只依赖端口。`catalog` 通过 `scheduler` 的 presence 读派生 Harness 在线状态，`harness` 不感知 `scheduler`。
 - Harness 的 `client_id` 是执行节点绑定（可空、唯一），是节点目录的唯一写入口（`bindClient`/`unbindClient`）；`health`/`last_heartbeat_at` 列保留但不再作为权威。
 - `FileStore` 端口定义在 `kernel`，`platform` 实现；`skill` 与 `run` 只依赖端口，不直接使用 Bun 文件 API；组合根把存储根与适配器注入两者。
@@ -171,7 +171,7 @@ config
 | `CMP-scheduler` | `task`、`task_attempt` | 调度器服务 |
 | `CMP-instance` | `instance` | 实例服务 |
 | `CMP-client-workspace` | `workspace` | 客户端工作区服务（登记、解除；目录内容不落库） |
-| `CMP-run` | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、日志与归档字节（经 `FileStore`） | 运行编排服务 |
+| `CMP-run-orchestrator` | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、日志与归档字节（经 `FileStore`） | 运行编排服务 |
 | `CMP-http-gateway` | 无 | 无，只做协议翻译与 OpenAPI / Swagger UI 托管 |
 | `CMP-observability-client` | 无 | 无，client 入站 HTTP 面（观测 + 工作区文件）适配器 |
 
@@ -196,7 +196,7 @@ config
 - 方法定义在各组件 `spec.md`；`http-gateway` 的 DTO 只是传输形状，不是领域方法或领域类型的定义来源。
 - `catalog` 对外暴露读模型契约；不暴露领域内部类型。
 - `http-gateway` 对外暴露 REST DTO；不把领域实体直接序列化，避免内部字段泄漏。
-- 错误按层映射：领域错误（`ValidationError`、`NotFoundError`、`NameConflictError`、`RevisionConflictError`、`ReferencedError`、`BindingConflictError`、`WorkspaceConflictError`、`FileConflictError`、`DraftExpiredError`、`PayloadTooLargeError`、`UnsupportedMediaTypeError`、`SkillMdTooLargeError`、`PreconditionRequiredError`、`PackageUnavailableError`、`RunNotFoundError`、`RunConflictError`、`SessionLogMissingError`、`InvalidStateError`、`InvalidArchiveError`、`UnsupportedNodeTypeError`、`DatabaseUnavailableError`）→ HTTP 错误码；`http-gateway` 不解析数据库错误文本。
+- 错误按层映射：领域错误（`ValidationError`、`NotFoundError`、`NameConflictError`、`RevisionConflictError`、`ReferencedError`、`BindingConflictError`、`WorkspaceConflictError`、`FileConflictError`、`DraftExpiredError`、`PayloadTooLargeError`、`UnsupportedMediaTypeError`、`SkillMdTooLargeError`、`PreconditionRequiredError`、`PackageUnavailableError`、`RunNotFoundError`、`SessionLogMissingError`、`InvalidStateError`、`InvalidArchiveError`、`UnsupportedNodeTypeError`、`DatabaseUnavailableError`）→ HTTP 错误码；`http-gateway` 不解析数据库错误文本。
 - 契约中只出现稳定概念；数据库列名、索引名、迁移文件名不进 REST DTO。
 
 ## 8 契约变更流程
@@ -218,12 +218,13 @@ config
 
 ## 10 实施状态
 
-- 当前 16 个已实现组件、22 张表、3 个只向前迁移；REST 74 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
+- 当前 16 个已实现组件、22 张表、4 个只向前迁移；REST 74 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
 - B1 资产注册中心与 B3 工作流定义已实现并通过验证；节点目录（`API-41` + `client_id`/`client_token` + `NodeDirectory`/`ExecutorAuthenticator` + 派生 `health`/`lastHeartbeatAt`）、执行面调度层（`P-01`–`P-03` + `S-01`–`S-08`）、B4 运行编排（`API-42`–`API-53`、`P-04`/`P-05`、DSL 7 类节点）、client 观测面代理（文件 + session）与客户端工作区（`workspace` 表 + `API-63`–`API-68` + `workspace-files` 能力）已实现；B2 的 Key 管理、看板与 ACP 执行模型未实现。
 - Skill 包形态 v2 已落地：草稿/保存/下载与 `GET /skills/{id}/document`；不再提供 `POST /skills`、`PUT /skills/{id}`。
-- `ReferenceGuard` 按端口方案实现：端口在 `kernel`，定义侧由 `catalog` 实现、未终态 run 由 `CMP-run` 实现，组合根合成后注入领域删除服务。
-- 组件状态：11 个 `current` + `CMP-scheduler`/`CMP-instance`/`CMP-run`/`CMP-bundle`/`CMP-client-workspace` 五个 `active`；历史实现见 [`result.md`](../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
+- `ReferenceGuard` 按端口方案实现：端口在 `kernel`，定义侧由 `catalog` 实现、未终态 run 由 `CMP-run-orchestrator` 实现，组合根合成后注入领域删除服务。
+- 组件状态：11 个 `current` + `CMP-scheduler`/`CMP-instance`/`CMP-run-orchestrator`/`CMP-bundle`/`CMP-client-workspace` 五个 `active`；历史实现见 [`result.md`](../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
 - 2026-12-19：新增 `CMP-client-workspace` 与 `workspace` 表（迁移 `0003`），落地 `API-63`–`API-68`、`workspace-files` 能力消费与 client 工作区文件端口；客户端接口与 UI 入口分别由 client、UI 仓库按交接件实现。
+- 2026-12-21：`CMP-run` 更名为 `CMP-run-orchestrator`；同工作区多 run 排队、人工等待释放执行位、答复优先与跨工作区并发（迁移 `0004`、`REQ-0011`）。
 - 2026-12-08：新增 `CMP-bundle`，实现工作流整体包导出/导入；Skill zip 编解码改为 `fflate` 并新增包导入契约；见 [`workflow-bundle/result.md`](../works/2026-12-08-workflow-bundle/result.md)。
 - 2026-10-29：`CMP-workflow` P1 冻结，10 个端点与三张表已实现；B4 运行不在本批。
 - 2026-11-11：节点类型收敛为 7 类（删 `fanin`），运行编排与执行面 v3 设计冻结；见 [`decisions/2026-11-11-workflow-run-orchestration.md`](../history/decisions/2026-11-11-workflow-run-orchestration.md)。

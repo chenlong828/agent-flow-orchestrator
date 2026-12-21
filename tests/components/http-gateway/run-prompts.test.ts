@@ -256,6 +256,10 @@ describe("SCN-0309 启动诉求与节点历次提示词", () => {
     const cancelled = await call(ctx.app, "POST", `/api/v1/runs/${runId}/cancel`, {});
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.state).toBe("done");
+    // 模拟 client 收到取消信号后回报：同一工作区的下一任务要等被取消任务结算后才能执行。
+    await uploadSessionLog(ctx, fixture.token, replay.taskId, replay.attempt);
+    const cancelReport = await reportTask(ctx, fixture.token, replay, "cancelled", "已取消");
+    expect(cancelReport.status).toBe(200);
 
     const second = await startRun(ctx, fixture, {
       workspacePath: "/work/prompts-seq",
@@ -280,6 +284,37 @@ describe("SCN-0309 启动诉求与节点历次提示词", () => {
       firstRunPrompts.body.items.map((item: { taskId: string }) => item.taskId),
     );
     expect(firstRunTaskIds.has(secondRunPrompts.body.items[0].taskId)).toBe(false);
+  });
+
+  test("TC-RUN-045 同工作区时间重叠的两个运行提示词互不串数据", async () => {
+    const fixture = await createRunFixture(ctx, graphConfirm);
+    const first = await startRun(ctx, fixture, {
+      workspacePath: "/work/prompts-overlap",
+      intentMarkdown: "第一次诉求",
+    });
+    const firstRunId = first.body.runId as string;
+    await completeTask(fixture);
+    expect((await getRun(ctx, firstRunId)).body.state).toBe("waiting_confirm");
+
+    const second = await startRun(ctx, fixture, {
+      workspacePath: "/work/prompts-overlap",
+      intentMarkdown: "第二次诉求",
+    });
+    const secondRunId = second.body.runId as string;
+    await completeTask(fixture);
+    expect((await getRun(ctx, secondRunId)).body.state).toBe("waiting_confirm");
+
+    const firstPrompts = await prompts(firstRunId, "n1");
+    const secondPrompts = await prompts(secondRunId, "n1");
+    expect(firstPrompts.status).toBe(200);
+    expect(secondPrompts.status).toBe(200);
+    expect(firstPrompts.body.items).toHaveLength(1);
+    expect(secondPrompts.body.items).toHaveLength(1);
+    expect(firstPrompts.body.items[0].prompt).toContain("第一次诉求");
+    expect(firstPrompts.body.items[0].prompt).not.toContain("第二次诉求");
+    expect(secondPrompts.body.items[0].prompt).toContain("第二次诉求");
+    expect(secondPrompts.body.items[0].prompt).not.toContain("第一次诉求");
+    expect(firstPrompts.body.items[0].taskId).not.toBe(secondPrompts.body.items[0].taskId);
   });
 
   test("TC-RUN-036 confirm 与未派发节点返回空列表；404/400；查询只读", async () => {

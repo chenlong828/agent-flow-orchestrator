@@ -9,7 +9,7 @@ domain: 工作流编排
 valueStream: 工作流运行
 title: 运行归档
 entries:
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/service.ts
     symbol: createRunService
   - component: CMP-http-gateway
@@ -19,11 +19,11 @@ entries:
     path: src/components/scheduler/service.ts
     symbol: createScheduler
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4 状态机与不变量
   - path: docs/design/contracts/executor-http-v3.md
     heading: 4.5 `P-05` 上传运行归档
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4.7 归档
 tests:
   - role: R1
@@ -50,7 +50,7 @@ run 进入终态（`succeeded` / `failed` / `cancelled`）后，调度器通过 
 ## 2 入口
 
 - HTTP（执行面）：`P-01` `POST /api/v1/executor/poll` 的 `archiveRequests` / `archivedRuns` 字段；`P-05` `POST /api/v1/executor/runs/{runId}/archive`。
-- 领域：`CMP-run` 的 `archiveRequestsFor` / `storeArchive`。
+- 领域：`CMP-run-orchestrator` 的 `archiveRequestsFor` / `storeArchive`。
 - 存储：`FileStore`（`CMP-platform` 实现）写 `<archive.root>/history/...`。
 
 ## 3 运行序
@@ -75,9 +75,9 @@ run 进入终态（`succeeded` / `failed` / `cancelled`）后，调度器通过 
 
 ## 4 不可变引用
 
-- [`CMP-run`](../../../../components/run/spec.md) §4.7 归档：`archive.root` 目录约定与电平下发。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §4.7 归档：`archive.root` 目录约定与电平下发。
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §4.1 `P-01`、§4.5 `P-05`、§3 常量。
-- [`CMP-run`](../../../../components/run/spec.md) §2 不变量：`archive_state` 不参与 run 状态判定。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §2 不变量：`archive_state` 不参与 run 状态判定。
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §4.1 `P-01`：长轮询与电平信号的基本语义（v3 在其上加字段）。
 
 ## 5 测试方案

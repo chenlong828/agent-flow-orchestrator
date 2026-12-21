@@ -9,12 +9,28 @@ export function createRunReads() {
       return db.one<RunRow>(`select ${RUN_COLUMNS} from workflow_run where id = $1`, [runId]);
     },
 
-    async findActiveByInstance(db: Db, instanceId: string): Promise<RunRow | null> {
+    async findRunningByInstance(db: Db, instanceId: string): Promise<RunRow | null> {
       return db.one<RunRow>(
         `select ${RUN_COLUMNS} from workflow_run
-          where instance_id = $1 and state in ('running', 'waiting_confirm', 'waiting_resume')`,
+          where instance_id = $1 and state = 'running'`,
         [instanceId],
       );
+    },
+
+    async listQueuedByInstance(db: Db, instanceId: string): Promise<RunRow[]> {
+      return db.query<RunRow>(
+        `select ${RUN_COLUMNS} from workflow_run
+          where instance_id = $1 and state = 'queued'
+          order by queued_at asc nulls last, id asc`,
+        [instanceId],
+      );
+    },
+
+    async listQueuedInstanceIds(db: Db): Promise<string[]> {
+      const rows = await db.query<{ instance_id: string }>(
+        `select distinct instance_id from workflow_run where state = 'queued'`,
+      );
+      return rows.map((row) => row.instance_id);
     },
 
     async listRuns(db: Db, query: RunListQuery): Promise<RunRowList> {
@@ -49,7 +65,8 @@ export function createRunReads() {
     async listActive(db: Db): Promise<RunRow[]> {
       return db.query<RunRow>(
         `select ${RUN_COLUMNS} from workflow_run
-          where state in ('running', 'waiting_confirm') order by created_at`,
+          where state in ('queued', 'running', 'waiting_confirm')
+          order by created_at`,
       );
     },
   };

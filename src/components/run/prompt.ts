@@ -1,7 +1,7 @@
 import { MAX_PROMPT_BYTES, PayloadTooLargeError } from "../../core/kernel/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 
-/** prompt 只需要的专家字段；`CMP-run` 从 `CMP-expert` 的读模型里裁剪。 */
+/** prompt 只需要的专家字段；`CMP-run-orchestrator` 从 `CMP-expert` 的读模型里裁剪。 */
 export type PromptExpert = {
   name: string;
   role: string;

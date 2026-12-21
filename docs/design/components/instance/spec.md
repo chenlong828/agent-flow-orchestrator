@@ -3,7 +3,7 @@ layer: design
 module: instance
 status: active
 component: CMP-instance
-updated: 2026-11-11
+updated: 2026-12-21
 ---
 
 # `CMP-instance` 组件规格
@@ -107,7 +107,7 @@ enroll ──▶ active ──retire──▶ retired
 ```
 
 - `active`：可派发；`scheduler` 只从这里取实例。
-- 工作区类失败（`failed(workspace)`）**不再改变实例状态**：同一实例剩余的 `queued` 任务由 [`CMP-scheduler` §4.5](../scheduler/spec.md) 结算为失败，实例保持 `active`，下一次 run 在同一工作区照常派发。
+- 工作区类失败（`failed(workspace)`）**不再改变实例状态**：同一 run 剩余的 `queued`/`dispatched` 任务由 [`CMP-scheduler` §4.5](../scheduler/spec.md) 结算为失败，其他 run 的排队任务保留；实例保持 `active`，下一次 run 在同一工作区照常派发。
 - `retired`：终态；工作区目录与进程由运维按 `instanceId` 回收，本组件不删数据。`retire` 前调度器应先把该实例的 `dispatched` 任务取消、`queued` 任务结算为失败，避免任务停在不可派发的实例上；顺序见 §4.2。
 
 ### 4.2 与其他组件的边界
@@ -115,7 +115,7 @@ enroll ──▶ active ──retire──▶ retired
 | 消费方 | 用法 |
 |---|---|
 | `CMP-scheduler` | `get`（取 `workspacePath`）、`isDispatchable`（派发复核）、`listDispatchable`（批量筛选） |
-| `CMP-run`（运行编排） | `getByBinding`（复用同工作区实例）、`enroll`（首次启动登记实例，目录提前建好） |
+| `CMP-run-orchestrator`（运行编排） | `getByBinding`（复用同工作区实例）、`enroll`（首次启动登记实例，目录提前建好） |
 | 运维脚本 | `retire`；`retire` 前先经调度器取消该实例在跑任务、结算排队任务 |
 | `CMP-http-gateway` | 不直接依赖；执行面三个端点只经 `CMP-scheduler` |
 

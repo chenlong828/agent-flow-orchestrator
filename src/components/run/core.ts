@@ -10,6 +10,7 @@ export type RunCore = {
   deps: RunDeps;
   store: RunStore;
   withLock<T>(runId: string, fn: () => Promise<T>): Promise<T>;
+  withInstanceLock<T>(instanceId: string, fn: () => Promise<T>): Promise<T>;
   loadRun(runId: string): Promise<RunRow>;
   graphFor(run: RunRow): WorkflowGraph;
   finish(
@@ -25,6 +26,7 @@ export type RunCore = {
 export function createCore(deps: RunDeps): RunCore {
   const store = createRunStore();
   const locks = new Map<string, Promise<unknown>>();
+  const instanceLocks = new Map<string, Promise<unknown>>();
 
   async function withLock<T>(runId: string, fn: () => Promise<T>): Promise<T> {
     const previous = locks.get(runId) ?? Promise.resolve();
@@ -34,6 +36,17 @@ export function createCore(deps: RunDeps): RunCore {
       return await current;
     } finally {
       if (locks.get(runId) === current) locks.delete(runId);
+    }
+  }
+
+  async function withInstanceLock<T>(instanceId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = instanceLocks.get(instanceId) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(fn);
+    instanceLocks.set(instanceId, current);
+    try {
+      return await current;
+    } finally {
+      if (instanceLocks.get(instanceId) === current) instanceLocks.delete(instanceId);
     }
   }
 
@@ -72,5 +85,5 @@ export function createCore(deps: RunDeps): RunCore {
     );
   }
 
-  return { deps, store, withLock, loadRun, graphFor, finish, setWaitingConfirm };
+  return { deps, store, withLock, withInstanceLock, loadRun, graphFor, finish, setWaitingConfirm };
 }

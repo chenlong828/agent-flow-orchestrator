@@ -296,4 +296,25 @@ describe("SCN-0303 人工确认与运行控制", () => {
 
     expect((await getRun(ctx, runId)).body.nodes).toHaveLength(2);
   });
+
+  test("TC-RUN-049 取消运行中的 run 只影响目标，同工作区排队 run 继续被选中", async () => {
+    const fixture = await createRunFixture(ctx, graphConfirmRollback);
+    const first = await startRun(ctx, fixture, { workspacePath: "/work/cancel-target" });
+    const second = await startRun(ctx, fixture, {
+      workspacePath: "/work/cancel-target",
+      intentMarkdown: "第二个运行",
+    });
+    const secondDetail = await getRun(ctx, second.body.runId);
+    expect(secondDetail.body.state).toBe("queued");
+
+    const cancelled = await call(ctx.app, "POST", `/api/v1/runs/${first.body.runId}/cancel`, {
+      body: {},
+    });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.state).toBe("done");
+    expect(cancelled.body.outcome).toBe("cancelled");
+    const next = await getRun(ctx, second.body.runId);
+    expect(next.body.state).toBe("running");
+    expect(next.body.nodes[0].state).toBe("dispatched");
+  });
 });

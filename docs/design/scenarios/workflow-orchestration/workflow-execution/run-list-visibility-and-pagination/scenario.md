@@ -12,13 +12,13 @@ entries:
   - component: CMP-http-gateway
     path: src/components/http-gateway/app.ts
     symbol: createHttpApp
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/commands.ts
     symbol: createCommands
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 3 公共契约
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4 状态机与不变量
   - path: docs/design/components/http-gateway/spec.md
     heading: 4.1.1 运行编排端点
@@ -50,7 +50,7 @@ externalRefs: []
 
 - HTTP 读：`GET /api/v1/runs`（`hidden`、可重复 `state`、`limit`/`offset`）。
 - HTTP 写：`PATCH /api/v1/runs`（`runIds`、`hidden`）。
-- 领域：`CMP-run` 的 `list` 与 `setVisibility`。
+- 领域：`CMP-run-orchestrator` 的 `list` 与 `setVisibility`。
 - 详情：`GET /api/v1/runs/{id}` 返回 `hidden`，隐藏不阻止直接访问。
 
 ## 3 运行序
@@ -73,8 +73,8 @@ externalRefs: []
 
 ## 4 不可变引用
 
-- [`CMP-run`](../../../../components/run/spec.md) §3 公共契约：`RunSummary`/`RunQuery`/`setVisibility`。
-- [`CMP-run`](../../../../components/run/spec.md) §4 状态机与不变量：`hidden` 不参与状态机、节点推进、归档与实例占用。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3 公共契约：`RunSummary`/`RunQuery`/`setVisibility`。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §4 状态机与不变量：`hidden` 不参与状态机、节点推进、归档与实例占用。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1.1 运行编排端点：`API-44`、`API-61` 与错误映射。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §5.9 运行编排 DTO：`RunSummary.hidden` 与 `RunVisibilityPatch`/`RunVisibilityResult`。
 

@@ -30,7 +30,7 @@ req: REQ-0002
 
 - 服务端不直接访问 client 工作区；文件由 client 的只读观测面提供，orchestrator 通过其 API 获取（`REQ-0001` §4）。
 - client 只新增**只读观测面**，不是控制面；orchestrator 直连观测面取文件；client 必须可被调度器访问（同机/同网段/隧道）。
-- `CMP-run` 不直接向 client 发网络请求；由 `CMP-observability-client` 适配器调用观测面。
+- `CMP-run-orchestrator` 不直接向 client 发网络请求；由 `CMP-observability-client` 适配器调用观测面。
 - 只读、run 级：只能读该 run 的 `workspace_path` 与 `task_space_path`；路径相对、拒绝 `..`/绝对路径、符号链接不得越界。
 - 接受 client v1 的 2000 条 / 1 MiB 文件限制；2 MiB/5s 由适配器/UI BFF 侧体现；后续按观察再调。
 - 执行面契约只做加法（`TaskRequest.runId?` + poll `X-Observability-Url` 头），不新增执行面端点、不升 `X-Executor-Protocol` 版本；不落库、不改表。

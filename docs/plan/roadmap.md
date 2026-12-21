@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # 路线图
@@ -33,6 +33,7 @@ updated: 2026-12-19
 - 已知欠账：无 CI 门禁；文档校验目前只有场景索引（`docs:check`），完整文档树校验待补。
 
 ## 近期完成
+- `2026-12-21-workspace-run-scheduling`（P1）：同工作区多 run 排队、人工等待释放执行位、答复优先与跨工作区并发（`REQ-0011`）；组件更名 `CMP-run-orchestrator`；迁移 `0004`/`0005`；`SCN-0312` verified、`REQ-0011` delivered，530 pass / 1 skip、quality 0 违规；`/healthz` 与 `/openapi.yaml` 已含 `RunState.queued`、无 `run_conflict`。见 [`result.md`](../works/2026-12-21-workspace-run-scheduling/result.md)。
 - `2026-12-19-workspace-files-convergence`（P2，编排侧）：client 完成工作区文件面后，适配器 JSON 上限 2 MiB → 8 MiB（含 1 MiB 引号文本联调）、同步 `executor-http-v3` 的 `workspace-files` 能力声明，并在真实 client HTTP 面与运行中 dev client serve 完成 `API-63`–`API-68` 联调；516 pass / 1 skip、quality 0 违规。见 [`result.md`](../works/2026-12-19-workspace-files-convergence/result.md)、[`client 契约`](../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)。
 - `2026-12-17-client-workspace-management`（P1，编排侧）：新增 `CMP-client-workspace` 与 `workspace` 表，落地工作区登记/列表/解除与 client 目录浏览/读文本/建目录（`API-63`–`API-68`）；`SCN-0310` verified、`REQ-0009` delivered，515 pass / 1 skip、quality 0 违规；client 已实现并完成联调，UI 入口待接入。见 [`result.md`](../works/2026-12-17-client-workspace-management/result.md)、[`client-handoff.md`](../works/2026-12-17-client-workspace-management/client-handoff.md)、[`ui-handoff.md`](../works/2026-12-17-client-workspace-management/ui-handoff.md)。
 - `2026-12-18-run-list-intent-preview`（P2，后端）：`RunSummary` 增加列表提交内容预览 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，来源 `workflow_run.intent_markdown`）；`SCN-0311` verified、`REQ-0010` delivered，506 pass / 1 skip、quality 0 违规；UI 两行条目由 `agent-flow-ui` 按提案接入。见 [`result.md`](../works/2026-12-18-run-list-intent-preview/result.md)。

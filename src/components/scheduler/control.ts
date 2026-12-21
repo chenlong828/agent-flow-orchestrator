@@ -23,3 +23,24 @@ export function createCancelHandler(
     return { requested };
   };
 }
+
+export function createTaskCancelHandler(
+  deps: SchedulerDeps,
+  store: SchedulerStore,
+  notifyAll: () => void,
+) {
+  return async function cancelTasks(taskIds: string[]): Promise<{ requested: number }> {
+    if (!Array.isArray(taskIds) || taskIds.length === 0) {
+      throw new ValidationError("taskIds", "必须是非空 UUID 数组");
+    }
+    const ids = [...new Set(taskIds.map((id) => ensureUuid(id, "taskIds")))];
+    const now = deps.clock.now();
+    const requested = await deps.db.transaction(async (tx) => {
+      const cancelled = await store.cancelQueuedByTaskIds(tx, ids, now);
+      const marked = await store.requestCancelDispatchedByTaskIds(tx, ids, now);
+      return cancelled + marked;
+    });
+    notifyAll();
+    return { requested };
+  };
+}

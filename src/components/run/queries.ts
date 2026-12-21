@@ -1,19 +1,20 @@
 import { normalizePageQuery, NotFoundError } from "../../core/kernel/index.ts";
 import type { Page } from "../../core/kernel/index.ts";
-import type { TaskPromptView } from "../scheduler/index.ts";
-import { advanceLocked } from "./advance.ts";
+import type { TaskPromptView, TaskSnapshot } from "../scheduler/index.ts";
 import { graphOf, nodeById } from "./graph-checks.ts";
 import type { ErrorView } from "./internal.ts";
 import type {
   RunDetail,
   RunNodePromptList,
   RunNodePromptView,
+  RunNodeRow,
   RunQuery,
   RunRow,
   RunSummary,
 } from "./types.ts";
 import type { RunRuntime } from "./runtime.ts";
-import { applyResult } from "./results.ts";
+import { advanceAfterResult, applyResult } from "./results.ts";
+import { scheduleInstance } from "./run-queue.ts";
 import { toNodeView, toRunSummary } from "./store.ts";
 
 function errorView(value: unknown): ErrorView {
@@ -26,10 +27,6 @@ function errorView(value: unknown): ErrorView {
     code: typeof code === "string" ? code : "internal",
     message: typeof message === "string" ? message : "",
   };
-}
-
-function needsAdvance(state: RunRow["state"]): boolean {
-  return state !== "done" && state !== "waiting_resume";
 }
 
 function detailOf(run: RunRow, nodes: Parameters<typeof toNodeView>[0][]): RunDetail {
@@ -78,47 +75,79 @@ function groupPrompts(
   return items;
 }
 
+function recoveredResult(snapshot: TaskSnapshot): { status: "succeeded" | "cancelled" | "timeout" | "failed"; error: ErrorView } {
+  if (snapshot.outcome === "succeeded") return { status: "succeeded", error: null };
+  if (snapshot.outcome === "cancelled") return { status: "cancelled", error: null };
+  return {
+    status: snapshot.outcome === "timeout" ? "timeout" : "failed",
+    error: { code: "recovered", message: "重启对账补结算" },
+  };
+}
+
+async function settleRecovered(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+  snapshot: TaskSnapshot,
+): Promise<boolean> {
+  if (nodeById(runtime.graphFor(run), row.node_id) === null) return false;
+  const fresh = await runtime.loadRun(run.id);
+  const recovered = recoveredResult(snapshot);
+  await applyResult(runtime, fresh, row, {
+    status: recovered.status,
+    message: "",
+    error: recovered.error,
+  });
+  return true;
+}
+
+async function advanceRecovered(runtime: RunRuntime, runId: string): Promise<void> {
+  const latest = await runtime.loadRun(runId);
+  if (latest.state !== "running") return;
+  await advanceAfterResult(runtime, runId);
+}
+
+async function reconcileRun(runtime: RunRuntime, run: RunRow): Promise<boolean> {
+  if (run.state === "queued" || run.state === "waiting_confirm") return true;
+  if (run.state !== "running" || run.current_node_id === null) return false;
+  const row = await runtime.store.findNode(runtime.deps.db, run.id, run.current_node_id);
+  if (row === null) return false;
+  if (row.state === "waiting_confirm") {
+    await runtime.setWaitingConfirm(run.id);
+    return true;
+  }
+  if (row.state === "waiting_resume") {
+    await runtime.deps.db.transaction((tx) =>
+      runtime.store.setRunProgress(tx, run.id, {
+        state: "waiting_resume",
+        currentNodeId: row.node_id,
+        now: runtime.deps.clock.now(),
+      }),
+    );
+    return true;
+  }
+  if (row.state === "dispatched" && row.task_id !== null) {
+    const snapshot = await runtime.deps.scheduler.inspect(row.task_id);
+    if (snapshot.state !== "done") return false;
+    if (!(await settleRecovered(runtime, run, row, snapshot))) return false;
+  }
+  await advanceRecovered(runtime, run.id);
+  return true;
+}
+
 async function resumePending(runtime: RunRuntime): Promise<{ resumed: number }> {
   const runs = await runtime.store.listActive(runtime.deps.db);
+  const instances = new Set<string>();
   let resumed = 0;
   for (const run of runs) {
-    if (run.current_node_id === null) continue;
-    const row = await runtime.store.findNode(runtime.deps.db, run.id, run.current_node_id);
-    if (row === null) continue;
-    if (row.state === "waiting_confirm") continue;
-    if (row.state === "dispatched" && row.task_id !== null) {
-      const snapshot = await runtime.deps.scheduler.inspect(row.task_id);
-      if (snapshot.state !== "done") continue;
-      const status =
-        snapshot.outcome === "succeeded"
-          ? "succeeded"
-          : snapshot.outcome === "cancelled"
-            ? "cancelled"
-            : snapshot.outcome === "timeout"
-              ? "timeout"
-              : "failed";
-      const node = nodeById(runtime.graphFor(run), row.node_id);
-      if (node === null) continue;
-      const fresh = await runtime.loadRun(run.id);
-      await applyResult(runtime, fresh, row, {
-        status,
-        message: "",
-        error:
-          snapshot.outcome === "succeeded" || snapshot.outcome === "cancelled"
-            ? null
-            : { code: "recovered", message: "重启对账补结算" },
-      });
-      const latest = await runtime.loadRun(run.id);
-      if (needsAdvance(latest.state)) await advanceLocked(runtime, run.id);
-      resumed += 1;
-      continue;
-    }
-    await advanceLocked(runtime, run.id);
-    resumed += 1;
+    instances.add(run.instance_id);
+    if (await reconcileRun(runtime, run)) resumed += 1;
+  }
+  for (const instanceId of instances) {
+    await scheduleInstance(runtime, instanceId);
   }
   return { resumed };
 }
-
 export function createQueries(runtime: RunRuntime) {
   return {
     async get(runId: string): Promise<RunDetail> {
@@ -134,13 +163,9 @@ export function createQueries(runtime: RunRuntime) {
       const rows = (await runtime.store.listNodes(runtime.deps.db, run.id))
         .filter((row) => row.node_id === input.nodeId)
         .sort((left, right) => left.visit - right.visit);
-      // 同一 instance 上的串行 run 共享 instance：用本次 run 的时间窗限定 task。
-      const to = run.finished_at === null ? runtime.deps.clock.now() : new Date(run.finished_at);
       const tasks = await runtime.deps.scheduler.listTaskPrompts({
-        instanceId: run.instance_id,
+        runId: run.id,
         nodeId: input.nodeId,
-        from: new Date(run.created_at),
-        to,
       });
       return { runId: run.id, nodeId: input.nodeId, items: groupPrompts(rows, tasks) };
     },

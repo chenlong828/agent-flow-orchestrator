@@ -11,7 +11,7 @@ import { image, json } from "../respond.ts";
 import { actorFrom, assertAllowedFields, assertNodeId, assertUuid, parsePageQuery, queryValue, readJsonObject } from "../validation.ts";
 import type { RouteContext } from "./types.ts";
 
-const RUN_STATES: RunState[] = ["created", "running", "waiting_confirm", "waiting_resume", "done"];
+const RUN_STATES: RunState[] = ["created", "queued", "running", "waiting_confirm", "waiting_resume", "done"];
 const MAX_VISIBILITY_RUNS = 200;
 
 export async function handleRun(ctx: RouteContext): Promise<Response> {

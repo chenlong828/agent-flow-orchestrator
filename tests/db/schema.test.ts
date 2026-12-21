@@ -47,7 +47,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("3 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("5 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -55,6 +55,8 @@ describe("数据库结构", () => {
       "0001_baseline.sql",
       "0002_run_hidden.sql",
       "0003_workspace.sql",
+      "0004_workspace_run_scheduling.sql",
+      "0005_drop_active_run_index.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(
@@ -233,11 +235,17 @@ describe("数据库结构", () => {
 
     const index = await db.query<{ indexdef: string }>(
       `select indexdef from pg_indexes
-       where schemaname = 'public' and indexname = 'workflow_run_active_instance_key'`,
+       where schemaname = 'public' and indexname = 'workflow_run_running_instance_key'`,
     );
     expect(index).toHaveLength(1);
     expect(index[0]?.indexdef).toContain("UNIQUE INDEX");
-    expect(index[0]?.indexdef).toContain("waiting_resume");
+    expect(index[0]?.indexdef).toContain("instance_id");
+    expect(index[0]?.indexdef).toContain("state = 'running'::text");
+    const oldIndex = await db.query<{ indexdef: string }>(
+      `select indexdef from pg_indexes
+       where schemaname = 'public' and indexname = 'workflow_run_active_instance_key'`,
+    );
+    expect(oldIndex).toEqual([]);
 
     const stateChecks = await db.query<{ def: string }>(
       `select pg_get_constraintdef(oid) as def
@@ -245,9 +253,8 @@ describe("数据库结构", () => {
         where conname in ('workflow_run_state_check', 'run_node_state_check')
         order by conname`,
     );
+    expect(stateChecks.map((row) => row.def).join("\n")).toContain("queued");
     expect(stateChecks.map((row) => row.def).join("\n")).toContain("waiting_resume");
-    expect(index[0]?.indexdef).toContain("instance_id");
-    expect(index[0]?.indexdef).toContain("waiting_confirm");
   });
 
   test("工作流三表按冻结 schema 落库", async () => {

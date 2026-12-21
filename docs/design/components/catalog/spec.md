@@ -189,7 +189,7 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 };
 ```
 
-- `ReferenceGuard` 的定义侧由本组件实现；未终态 run 引用由 `CMP-run` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。本组件不读 run 表。
+- `ReferenceGuard` 的定义侧由本组件实现；未终态 run 引用由 `CMP-run-orchestrator` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。本组件不读 run 表。
 - 视图类型（`HarnessListItem`、`ToolListItem`、`ExpertDetailView` 等）由本组件定义；`http-gateway` 只做字段映射。
 - `ReferenceGuard.check` 对 Harness 返回引用工具，对 Skill 返回引用专家，对工具返回 `[]`（专家工具装配已下线，工具不再有专家引用），对专家返回引用工作流，对工作流返回 `[]`（工作流没有定义侧引用页）；无引用返回 `[]`。未终态 run 的引用由组合根叠加。
 - 读投影是组件层视图；`http-gateway` 负责映射 REST DTO，不重新定义读模型语义。

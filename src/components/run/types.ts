@@ -2,7 +2,7 @@ import type { Page, PageQuery } from "../../core/kernel/index.ts";
 import type { TaskResult } from "../scheduler/index.ts";
 import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
 
-export type RunState = "created" | "running" | "waiting_confirm" | "waiting_resume" | "done";
+export type RunState = "created" | "queued" | "running" | "waiting_confirm" | "waiting_resume" | "done";
 export type RunOutcome = "succeeded" | "failed" | "cancelled";
 /** 列表可见性过滤：visible=只看未隐藏，hidden=只看已隐藏，all=两者都返回。 */
 export type RunVisibility = "visible" | "hidden" | "all";
@@ -195,6 +195,11 @@ export type ResumeNodeInput = {
   actor: string | null;
 };
 
+export type PendingAnswer = {
+  decision: "pass" | "reject";
+  comment: string | null;
+};
+
 
 export type RunFileRoot = "task-space" | "workspace";
 
@@ -336,6 +341,9 @@ export type RunRow = {
   auto_confirm: boolean;
   state: RunState;
   outcome: RunOutcome | null;
+  queued_at: Date | string | null;
+  answered_at: Date | string | null;
+  continuation_at: Date | string | null;
   current_node_id: string | null;
   final_message: string | null;
   error: { code: string; message: string } | string | null;
@@ -363,6 +371,7 @@ export type RunNodeRow = {
   error: { code: string; message: string } | string | null;
   dispatched_at: Date | string | null;
   finished_at: Date | string | null;
+  pending_answer: PendingAnswer | string | null;
 };
 
 export type RunArtifactRow = {

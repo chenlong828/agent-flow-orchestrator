@@ -69,6 +69,7 @@ async function planInstanceBatch(
   const rows = group.map((draft, index): NewTaskRow => ({
     id: ids[index] as string,
     instanceId,
+    runId: draft.runId ?? null,
     nodeId: draft.nodeId,
     prompt: draft.prompt,
     workspacePath: instance.workspacePath,
@@ -78,6 +79,8 @@ async function planInstanceBatch(
     skillSetDigest: skillSet.digest,
     signalBundle: signalBundleOf(draft),
     resumeSessionId: draft.resumeSessionId ?? null,
+    answeredAt: draft.answeredAt ?? null,
+    continuationAt: draft.continuationAt ?? null,
     notBefore: now,
     now,
   }));

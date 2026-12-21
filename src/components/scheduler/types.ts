@@ -22,6 +22,8 @@ export type TaskSignal = {
 
 export type TaskDraft = {
   instanceId: string;
+  /** 所属 workflow run；手工任务可缺。只作 run 归属与按实例 run 串行判定，不下发 client。 */
+  runId?: string;
   nodeId: string;
   prompt: string;
   /** 单个任务终止上界，>0；默认由 run 配置决定（60 分钟）。 */
@@ -35,6 +37,10 @@ export type TaskDraft = {
   confirmation?: ResultSignalContract;
   /** v3 加法：确认点续跑同一 session；缺省新建。 */
   resumeSessionId?: string;
+  /** 人工答复后的调度时间；与 continuationAt 互斥，只用于队列排序。 */
+  answeredAt?: Date;
+  /** 当前 run 连续执行的调度时间；与 answeredAt 互斥，只用于队列排序。 */
+  continuationAt?: Date;
 };
 
 /** `task.result_signal` 列的内部形态：两个契约一起冻结，重派时原样下发。 */
@@ -44,6 +50,15 @@ export type TaskSignalBundle = {
 };
 
 export type EnqueueInput = { tasks: TaskDraft[]; actor?: string };
+
+export type ResumeTaskOptions = {
+  /** 人工答复时间；缺省为当前时钟。 */
+  answeredAt?: Date;
+  /** 任务所属 run；已有 run_id 时保留。 */
+  runId?: string;
+  /** 传入时在调用方事务内重开任务且不唤醒；由调用方提交后唤醒 client。 */
+  tx?: Db;
+};
 
 export type EnqueueOptions = {
   /**
@@ -171,10 +186,8 @@ export type TaskPromptView = {
  */
 export type SchedulerPromptRead = {
   listTaskPrompts(input: {
-    instanceId: string;
+    runId: string;
     nodeId: string;
-    from: Date;
-    to: Date;
   }): Promise<TaskPromptView[]>;
 };
 
@@ -185,8 +198,10 @@ export type SchedulerService = {
   poll(clientId: string, report: ClientReport, options: PollOptions): Promise<DispatchDecision>;
   acceptResult(clientId: string, result: TaskResult): Promise<ResultAck>;
   /** 人工续跑：把 done(timeout) 的同一 task 重开为下一 attempt。 */
-  resumeTask(clientId: string, taskId: string, resumeSessionId: string): Promise<TaskSnapshot>;
+  resumeTask(clientId: string, taskId: string, resumeSessionId: string, options?: ResumeTaskOptions): Promise<TaskSnapshot>;
   requestStop(clientId: string): Promise<void>;
   cancelInstances(instanceIds: string[]): Promise<{ requested: number }>;
+  /** 只取消列出的任务；不影响同实例其他任务。 */
+  cancelTasks(taskIds: string[]): Promise<{ requested: number }>;
   inspect(taskId: string): Promise<TaskSnapshot>;
 };

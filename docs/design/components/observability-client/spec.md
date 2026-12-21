@@ -13,11 +13,11 @@ updated: 2026-12-19
 
 ## 1 主目标
 
-把 client 的入站 HTTP 面封装成稳定的领域端口，让 `CMP-run` 能取运行文件与 session 数据、`CMP-client-workspace` 能浏览/读取/新建 client 目录，而不直接依赖 HTTP、URL、token 或 client 的错误格式。
+把 client 的入站 HTTP 面封装成稳定的领域端口，让 `CMP-run-orchestrator` 能取运行文件与 session 数据、`CMP-client-workspace` 能浏览/读取/新建 client 目录，而不直接依赖 HTTP、URL、token 或 client 的错误格式。
 
 **不负责**：
 
-- run 状态机、节点推进、产品 DTO 与 HTTP 路由（`CMP-run`/`CMP-http-gateway`）；
+- run 状态机、节点推进、产品 DTO 与 HTTP 路由（`CMP-run-orchestrator`/`CMP-http-gateway`）；
 - client 观测面实现与保留策略（client 仓库）；
 - 数据库、文件存储、调度与鉴权策略；
 - 缓存与重试（只读、调用方重试）。

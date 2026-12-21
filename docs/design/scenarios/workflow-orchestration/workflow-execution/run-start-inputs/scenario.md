@@ -2,14 +2,14 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-20
+updated: 2026-12-21
 flow: FLOW-RUN-001
 scenario: SCN-0307
 domain: 工作流编排
 valueStream: 工作流运行
 title: 运行初始资料（图片）
 entries:
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/service.ts
     symbol: createRunService
   - component: CMP-http-gateway
@@ -19,9 +19,9 @@ entries:
     path: src/components/scheduler/service.ts
     symbol: createScheduler
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 3 公共契约
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4.4 prompt 组成
   - path: docs/design/components/http-gateway/spec.md
     heading: 4.1 业务端点
@@ -63,7 +63,7 @@ externalRefs: []
 2. 用户删除某张时调 `API-58`；只允许 `staged`，已绑定 409。
 3. 启动调 `API-42`，`inputs` 按顺序引用 `inputId`；服务端校验数量 ≤8、ID 不重复、全部 `staged`、合计 ≤20 MiB，再检查 client 是否声明 `run-inputs`。
 4. 通过后在同一事务建 run、首节点并绑定 `run_input(state=bound, position=1..N, name 去重)`；绑定失败整体回滚，暂存行保持 `staged`。
-5. `CMP-run` 组装 prompt：在 `[输出要求]` 后插入 `[初始资料]` 清单；首节点追加「写入 intent.md」指令。
+5. `CMP-run-orchestrator` 组装 prompt：在 `[输出要求]` 后插入 `[初始资料]` 清单；首节点追加「写入 intent.md」指令。
 6. client 收到带 `runId` 的任务，在 `ensureTaskSpace` 后、建 session 前调 `EXE-06/07`；逐张校验 `sizeBytes`+`sha256`，原子写入 `<task-space>/inputs/<name>`（只读），已存在且大小相同则跳过。
 7. 后续节点复用同一 task-space；运行详情/确认页通过 `API-55/56` 展示与服务端副本。
 
@@ -72,12 +72,12 @@ externalRefs: []
 - 上传类型/体积/文件名非法 → 400/413，不建行、不留对象。
 - 启动引用未知/重复/已绑定/超过上限 → 400/413，事务回滚，暂存行保持 `staged`，不建 run。
 - client 未声明 `run-inputs` → 409 `client_unsupported`，不建 run，暂存行保留。
-- 同工作区已有活跃 run → 409 `run_conflict`，暂存行保留。
+- 同工作区已有 `running` / 等待人工的 run → 新 run 接受并进入 `queued`，暂存行绑定到新 run；不再返回 `run_conflict`。
 - client 拉取/校验/落盘失败 → 任务 `failed(asset)`，不建 session。
 
 ## 4 不可变引用
 
-- [`CMP-run`](../../../../components/run/spec.md) §3 公共契约、§4.4 prompt 组成、§2 数据所有权。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3 公共契约、§4.4 prompt 组成、§2 数据所有权。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1/§4.3 与错误映射。
 - [`CMP-scheduler`](../../../../components/scheduler/spec.md) §3 公共契约（`capabilities`）。
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §3 能力头、§4.6/§4.7。
@@ -91,7 +91,7 @@ externalRefs: []
 | R3 | `TC-RUN-023` | 删除暂存项成功；删除已绑定项 409；重名绑定去重为 `-2` |
 | N1 | `TC-RUN-024` | client 未声明 `run-inputs` → 409，不建 run、暂存行保留；未知/重复 inputId 同样被拒 |
 
-实现测试：`tests/components/run/service.test.ts`（CMP-run 初始资料）、`tests/components/http-gateway/run-inputs.test.ts`（API/EXE）。
+实现测试：`tests/components/run/service.test.ts`（CMP-run-orchestrator 初始资料）、`tests/components/http-gateway/run-inputs.test.ts`（API/EXE）。
 
 ## 6 覆盖边界
 

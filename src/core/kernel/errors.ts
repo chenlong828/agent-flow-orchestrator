@@ -21,7 +21,6 @@ export type ErrorCode =
   | "unsupported_protocol"
   | "unauthorized"
   | "run_not_found"
-  | "run_conflict"
   | "client_unsupported"
   | "input_not_found"
   | "session_log_missing"

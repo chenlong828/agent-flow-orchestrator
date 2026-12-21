@@ -45,7 +45,9 @@ export function createResultHandler(
     // 工作区类失败不再摘除实例：失败即终态、不自动重派，下一次 run 直接重跑并在节点上暴露同一错误。
     // 同一实例的其余排队任务仍需结算，避免同批 fan-out 逐个失败。
     if (result.status === "failed" && error?.class === "workspace") {
-      await deps.db.transaction((tx) => store.settleQueuedByInstance(tx, row.instance_id, now));
+      await deps.db.transaction((tx) =>
+        store.settleQueuedByInstance(tx, row.instance_id, row.run_id, now),
+      );
     }
     notify(client);
     return { taskId, accepted: true };

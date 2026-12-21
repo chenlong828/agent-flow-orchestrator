@@ -4,13 +4,13 @@ export const RUN_COLUMNS = `
   id, workflow_id, workflow_ref_id, workflow_name, workflow_revision, graph_snapshot,
   intent_markdown, harness_id, harness_ref_id, harness_name,
   client_id, instance_id, workspace_path, task_space_path, auto_confirm, state,
-  outcome, current_node_id, result->>'finalMessage' as final_message,
+  outcome, queued_at, answered_at, continuation_at, current_node_id, result->>'finalMessage' as final_message,
   result->'error' as error, archive_state, hidden, created_at as started_at,
   finished_at, created_at, updated_at`;
 
 export const NODE_COLUMNS = `
   run_id, node_id, visit, node_type, expert_id, expert_name, state, task_id, session_id, verdict,
-  message, error, enter_reason, dispatched_at, finished_at`;
+  message, error, enter_reason, dispatched_at, finished_at, pending_answer`;
 
 export type NewRunRow = {
   id: string;

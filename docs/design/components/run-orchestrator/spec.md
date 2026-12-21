@@ -1,25 +1,25 @@
 ---
 layer: design
-module: run
+module: run-orchestrator
 status: active
-component: CMP-run
-updated: 2026-12-19
+component: CMP-run-orchestrator
+updated: 2026-12-21
 ---
 
-# `CMP-run` 组件规格
+# `CMP-run-orchestrator` 组件规格
 
-> 范围：一次工作流运行（run）的编排——启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
+> 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`）。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`）。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
 
-把「工作流定义」变成一次真实执行：按启动时冻结的图快照选下一个节点、组装 prompt、入队、等结果、结算，并在 `review` 失败或 `confirm` 拒绝时沿回退边退回指定祖先节点。它是 `workflow_run` / `run_node` / `run_artifact` 三张表的唯一写入口。
+把「工作流定义」变成一次真实执行：按启动时冻结的图快照选下一个节点、组装 prompt、入队、等结果、结算，并在 `review` 失败或 `confirm` 拒绝时沿回退边退回指定祖先节点。它同时维护每个工作区的 run 就绪队列与执行位：同一工作区同一时刻最多一个 `running` run，其余 run 排队或在人工等待。它是 `workflow_run` / `run_node` / `run_artifact` 三张表的唯一写入口。
 
 **不负责**：
 
-- 不派发任务、不重派、不判定容量与节点门禁（`CMP-scheduler` 的 `S-01`–`S-08`；run 只调 `enqueue`/`cancelInstances`/`inspect`/`presence`）；
+- 不向 client 派发任务、不重派、不判定 client 容量与节点门禁（`CMP-scheduler` 的 `S-01`–`S-08`；run 只调 `enqueue`/`resumeTask`/`cancelTasks`/`inspect`/`presence`）；
 - 不保存、不校验工作流图（启动时读 `CMP-workflow` 的当前定义并冻结快照；定义后续变更不影响本 run）；
 - 不创建、不校验工作区目录；不拥有实例状态（`CMP-instance` 的 `enroll`/`get`/`isDispatchable`）；
 - 不执行任务、不管理 session、不采集日志（client）；
@@ -31,14 +31,14 @@ updated: 2026-12-19
 
 两者都记录「任务」，但不是两套队列：
 
-| 维度 | `CMP-scheduler` | `CMP-run` |
+| 维度 | `CMP-scheduler` | `CMP-run-orchestrator` |
 |---|---|---|
-| 拥有的事实 | 任务生命周期（`queued`/`dispatched`/`done`）、`attempt`、重派、结果接受、容量、节点门禁 | 图上的节点进度（哪个节点、第几轮 `visit`）、节点语义结果（`succeeded`/`rejected`）、run 终态、制品与归档 |
+| 拥有的事实 | 任务生命周期（`queued`/`dispatched`/`done`）、`attempt`、重派、结果接受、client 容量、节点门禁 | 工作区执行位、run 就绪队列与选择优先级、图上的节点进度（哪个节点、第几轮 `visit`）、节点语义结果、run 终态、制品与归档 |
 | 数据 | `task`、`task_attempt` | `workflow_run`、`run_node`、`run_artifact` |
-| 是否派发 | 是，唯一派发裁决者 | 否，只调 `enqueue` |
+| 是否派发 | 是，唯一向 client 派发的裁决者 | 否；只选择取得工作区执行位的 run，再调 `enqueue`/`resumeTask` |
 | 是否重试 | 是（仅「未回报」的 `S-02`） | 否；失败即 run 失败（`OQ-28`） |
 | 对图的理解 | 无，`nodeId` 只是标签 | 有，冻结快照 + 回退边 |
-| 路径属性 | 热路径：每次 poll 都跑 | 冷路径：每个节点结算时跑 |
+| 路径属性 | 热路径：每次 poll 都跑 | 冷路径：每个节点结算、人工答复或启动时跑 |
 
 `run_node` 的 `dispatched` 只是「这一轮已经交给调度器」的编排投影，不参与派发决策；任务是否真的在跑、是否 timeout、重派到第几次，以调度器的 `task` / `inspect` 为准。为守住这条，`run_node` **不存 `attempt`**：`attempt` 归调度器与结果/日志键。
 
@@ -46,8 +46,8 @@ updated: 2026-12-19
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `workflow_run` | `id`、`workflow_id`、`workflow_ref_id`、`workflow_name`、`workflow_revision`、`graph_snapshot`、`intent_markdown`、`harness_id`、`harness_ref_id`、`harness_name`、`client_id`、`instance_id`、`workspace_path`、`task_space_path`、`auto_confirm`、`state`、`outcome`、`current_node_id`、`result`（`finalMessage`/`error`）、`archive_state`、`hidden`、`finished_at`、`created_at`/`updated_at`/`created_by` | 运行聚合根；`graph_snapshot` 是启动时冻结的 `WorkflowGraph`；`workflow_id`/`harness_id` 是活跃引用，只在 run 未终态时非空；`workflow_ref_id`/`harness_ref_id`/`*_name` 是历史快照，启动时写入、永不改变；运行创建即开始，`startedAt` 对外取 `created_at`（`0005` 迁移收敛表宽）；`hidden` 只控制默认列表可见性，默认 `false`，不参与状态机、实例占用与归档 |
-| `run_node` | `run_id`、`node_id`、`visit`、`node_type`、`expert_id`、`expert_name`、`state`、`task_id`、`session_id`、`verdict`、`message`、`error`、`enter_reason`、`dispatched_at`、`finished_at` | 追加写为主：同一节点每次重访新增一行，旧行保留；`attempt` 归调度器，不在本表留第二真相；`expert_id` 是活跃引用，run 终态时置空；`expert_name` 是建行时冻结的历史名；`session_id` 是 client 在结果里回传的会话标识，可空且当前不对外暴露；确认点等待时 `verdict` 暂存 question/context/options，`session_id` 用于 `resumeSessionId` 续跑 |
+| `workflow_run` | `id`、`workflow_id`、`workflow_ref_id`、`workflow_name`、`workflow_revision`、`graph_snapshot`、`intent_markdown`、`harness_id`、`harness_ref_id`、`harness_name`、`client_id`、`instance_id`、`workspace_path`、`task_space_path`、`auto_confirm`、`state`、`outcome`、`queued_at`、`answered_at`、`continuation_at`、`current_node_id`、`result`（`finalMessage`/`error`）、`archive_state`、`hidden`、`finished_at`、`created_at`/`updated_at`/`created_by` | 运行聚合根；`queued_at`/`answered_at`/`continuation_at` 是队列调度事实，不进入产品 DTO；`graph_snapshot` 是启动时冻结的 `WorkflowGraph`；`workflow_id`/`harness_id` 是活跃引用，只在 run 未终态时非空；`workflow_ref_id`/`harness_ref_id`/`*_name` 是历史快照，启动时写入、永不改变；运行创建即开始，`startedAt` 对外取 `created_at`（`0005` 迁移收敛表宽）；`hidden` 只控制默认列表可见性，默认 `false`，不参与状态机、实例占用与归档 |
+| `run_node` | `run_id`、`node_id`、`visit`、`node_type`、`expert_id`、`expert_name`、`state`、`task_id`、`session_id`、`verdict`、`message`、`error`、`enter_reason`、`dispatched_at`、`finished_at` | 追加写为主：同一节点每次重访新增一行，旧行保留；`attempt` 归调度器，不在本表留第二真相；`expert_id` 是活跃引用，run 终态时置空；`expert_name` 是建行时冻结的历史名；`session_id` 是 client 在结果里回传的会话标识，可空且当前不对外暴露；确认点等待时 `verdict` 暂存 question/context/options，`session_id` 用于 `resumeSessionId` 续跑；`pending_answer` 保存拿到执行位前冻结的人工答复 |
 | `run_artifact` | `run_id`、`node_id`（归档为 null）、`visit`、`attempt`（归档为 null）、`kind`（`session_log` / `archive`）、`store_key`、`size_bytes`、`sha256`、`created_at` | 制品元数据；一次尝试一份日志，字节在 `FileStore`，本组件不持有字节 |
 | `run_input` | `id`、`run_id`（staged 为 null）、`position`（staged 为 null）、`name`、`media_type`、`size_bytes`、`sha256`、`store_key`、`state`（`staged` / `bound`）、`created_at`、`bound_at` | run 的图片初始资料；字节在 `FileStore`（`inputs/<inputId>`），本组件只持有元数据；`staged` 不设 TTL，绑定或 DELETE 才消失 |
 
@@ -59,7 +59,7 @@ updated: 2026-12-19
 - `task_space_path` 由服务端在启动时生成：`<workspace_path>/task-spaces/<YYYYMMDD-HHmmss>`（本地时间，冲突追加 `-2`），**不接收调用方提供的路径分量**。工作区本身的形态（普通目录 / git 超项目 + submodule）由用户决定，编排只把它当不透明绝对路径，不做 git 校验。
 - 同一个 run 同一时刻最多一个 `run_node` 处于 `queued` / `dispatched` / `waiting_confirm` / `waiting_resume`（串行推进）。
 - 同一 `(run_id, node_id, visit)` 唯一；`visit` 从 1 开始，回退重访 +1。
-- `workflow_run.state` 闭集 `created` / `running` / `waiting_confirm` / `waiting_resume` / `done`；`outcome` 只在 `done` 时存在，取 `succeeded` / `failed` / `cancelled`。
+- `workflow_run.state` 闭集 `created` / `queued` / `running` / `waiting_confirm` / `waiting_resume` / `done`；`outcome` 只在 `done` 时存在，取 `succeeded` / `failed` / `cancelled`。
 - `run_node.state` 闭集 `queued` / `dispatched` / `waiting_confirm` / `waiting_resume` / `succeeded` / `rejected` / `failed`；`rejected` 只来自 `review` 判定 fail 或 `confirm` 拒绝。
 - `archive_state` 闭集 `none` / `pending` / `stored` / `failed`；它**不参与** run 状态判定，run 终态不因归档失败回退。
 - `hidden` 布尔，默认 `false`；只允许对 `done` 运行置 `true`，取消隐藏不限制状态。它不参与 run 状态判定、节点推进、实例占用、归档与结果结算，只影响列表默认过滤；隐藏运行仍可按 `runId` 读取详情。
@@ -68,15 +68,18 @@ updated: 2026-12-19
 - `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
 - 列表预览 `intentPreview` 是 `intent_markdown` 的只读派生，不落库、不是第二真相；生成规则见 §4.11。
-- **同一 `instance_id`（同一工作区）同一时刻最多一个活跃 run**（`running` / `waiting_confirm` / `waiting_resume`）；启动第二个 run 返回 `409 run_conflict`。原因：`S-06` 要求同实例并发任务同一技能集，而不同 run 的节点专家不同；fan-out 是唯一例外（同一 run、同一专家、同一 digest，第二期）。
-- 不同工作区（不同 `instance_id`）可以各自跑 run，互不影响。
+- **同一 `instance_id` 同一时刻最多一个 `running` run**（部分唯一索引兜底）；可以有多个 `queued` / `waiting_confirm` / `waiting_resume` run。`running` 表示该 run 已取得工作区执行位并把当前节点任务交给调度器，不等于 client 已经开跑。
+- `queued` 表示当前节点已就绪、等待工作区执行位；新启动 run、被答复后等待执行位的 run、因更高优先级让出的 run 都在其中。节点结算后选择顺序：`answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序），同类按 `queued_at`、run ID 兜底。节点一旦取得执行位就执行到结算，不因新答复中途让出。
+- `answered_at` 是人工答复（`decide`/`resumeNode`）生效时间；`continuation_at` 是当前 run 在节点结算后继续执行的时间；进入 `running` / 人工等待 / `done` 时清空三个队列字段。
+- `run_node.pending_answer` 保存确认点的人工答复；节点处于 `queued` 且 `task_id` 非空表示超时续跑等待执行位（取得执行位后重开同一 task）。`queued` 节点不占执行位。
+- 不同 `instance_id` 各自独立选择；同一 client 上的不同工作区按 `capacity.free` 并行，技能集 `S-06` 按实例校验。
 
 ## 3 公共契约
 
 ### 3.1 类型
 
 ```ts
-type RunState = "created" | "running" | "waiting_confirm" | "waiting_resume" | "done";
+type RunState = "created" | "queued" | "running" | "waiting_confirm" | "waiting_resume" | "done";
 type RunOutcome = "succeeded" | "failed" | "cancelled";
 type RunNodeState = "queued" | "dispatched" | "waiting_confirm" | "waiting_resume"
                   | "succeeded" | "rejected" | "failed";
@@ -230,7 +233,7 @@ type RunService = {
     name: string;
   }>;
 
-  /** 推进（幂等）：选下一个节点并按需入队；终态调用直接返回。 */
+  /** 触发推进/选择（幂等）：终态直接返回；当前节点就绪时参与所属工作区的执行位选择。 */
   advance(runId: string): Promise<void>;
 
   /** P-02 入口：有 run 归属走编排结算，无归属委托调度器（手工注入任务兼容）。 */
@@ -268,14 +271,14 @@ type RunService = {
     actor?: string;
   }): Promise<RunDetail>;
 
-  /** 人工续跑：仅 waiting_resume 可接受；同一 task 重开下一 attempt。 */
+  /** 人工续跑：仅 waiting_resume 可接受；进入就绪队列，取得执行位后同一 task 重开下一 attempt。 */
   resumeNode(input: {
     runId: string;
     nodeId: string;
     actor?: string;
   }): Promise<RunDetail>;
 
-  /** 取消：幂等；在跑任务经调度器实例级取消。 */
+  /** 取消：幂等；只取消目标 run 的任务（任务级取消），不影响同工作区其他 run。 */
   cancel(runId: string, actor?: string): Promise<RunDetail>;
 
   /** 读：run 详情与列表。 */
@@ -305,34 +308,35 @@ type RunService = {
 
 | 方法 | 目的 | 输入 | 输出 | 错误 | 并发/事务 |
 |---|---|---|---|---|---|
-| `start` | 建 run 并推进首节点 | `StartRun` | `RunDetail` | `ValidationError`（图/专家/字段/暂存项）、`NotFoundError`（工作流/Harness/节点；含启动窗口并发删除）、`BindingConflictError`（实例登记）、`RunConflictError`（同工作区已有活跃 run）、`ClientUnsupportedError`（client 未声明 `run-inputs`）、`PayloadTooLargeError`（intent/prompt/初始资料） | 校验只读；建 run + 首节点 + 暂存绑定单事务；派发把 `enqueue({ tx })`、`run_node.task_id` 与 `workflow_run` 游标放在同一事务，提交后唤醒 client |
+| `start` | 建 run 并进入工作区队列 | `StartRun` | `RunDetail` | `ValidationError`（图/专家/字段/暂存项）、`NotFoundError`（工作流/Harness/节点；含启动窗口并发删除）、`BindingConflictError`（实例登记）、`ClientUnsupportedError`（client 未声明 `run-inputs`）、`PayloadTooLargeError`（intent/prompt/初始资料） | 校验只读；建 run（`queued`）+ 首节点（`queued`）+ 暂存绑定单事务；提交后触发所属工作区选择；被选中时派发把 `enqueue({ tx })`、`run_node.task_id` 与 `workflow_run` 游标放在同一事务 |
 | `stageInput` | 暂存图片 | `name`/`mediaType?`/`bytes` | `RunInputStaged` | `ValidationError`（类型/空文件）、`PayloadTooLargeError`（单张超限） | 先写 `FileStore` 再插行，行失败补偿删除对象 |
 | `deleteStagedInput` | 删除暂存项 | `inputId` | `void` | `InputNotFoundError`、`InvalidStateError`（已绑定） | 先删行再删对象；对象删除失败只留孤儿 |
 | `listInputs`/`readInput` | 产品面读 | `runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`、`InputNotFoundError` | 只读，只返回 `state='bound'` |
 | `listExecutorInputs`/`readExecutorInput` | 执行面读 | `clientId`/`runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`（run 不属于 client）、`InputNotFoundError` | 只读；`downloadPath` 相对 executor base |
-| `advance` | 推进一个节点 | `runId` | `void` | `NotFoundError` | 同一 run 进程内单飞；状态迁移单事务 |
-| `handleTaskResult` | 结算并推进 | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError` | 同一 run 单飞；`acceptResult` 与 `run_node` 结算分属两个事务，先调度器后编排 |
+| `advance` | 触发推进/工作区选择 | `runId` | `void` | `NotFoundError` | 同一 run 进程内单飞；`queued`/`waiting_confirm` 触发所属工作区选择，`running` 且节点等待人工时同步等待态 |
+| `handleTaskResult` | 结算并推进 | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError` | 同一 run 单飞；`acceptResult` 与 `run_node` 结算分属两个事务，先调度器后编排；结果到达时 run 已 `done` 则只接受并触发工作区选择 |
 | `attachSessionLog` | 登记日志 | `clientId`、`taskId`、`attempt`、`bytes`、`sha256` | `{stored}` | `TaskNotFoundError`、`PayloadTooLargeError` | 先写临时键、校验后原子改名；同键后到覆盖，`stored` 为 `created`/`replaced`/`unchanged` |
 | `storeArchive` | 登记归档 | `clientId`、`runId`、`bytes`、`sha256` | `{stored}` | `RunNotFoundError`、`ValidationError`（解包非法）、`InvalidStateError`（未终态）、`PayloadTooLargeError` | 同上；后到覆盖；落盘后置 `archive_state=stored` |
 | `archiveRequestsFor` / `ackArchived` | 归档电平 | `clientId`、`runIds` | 列表 / `void` | 无 | 幂等；只读 `pending` 且属于该 client 的 run |
-| `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；幂等：同决策重复提交返回当前详情 |
-| `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；scheduler 先重开 task，再在同一事务写 run_node/run；已 dispatched 幂等 |
-| `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；先置 run 终态再取消实例任务 |
+| `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；确认点冻结答复后进入 `queued`（`answered_at=now`），等待工作区执行位；`confirm` 节点按决策结算/推进；幂等：同决策重复提交返回当前详情 |
+| `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；先校验 task 为 done(timeout)，节点进入 `queued`、run 进入 `queued`（`answered_at=now`）；取得执行位后再由 `scheduler.resumeTask` 重开同一 task；已 `dispatched` 或已排队幂等 |
+| `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，否则无任务取消；随后置 run 终态并触发工作区选择 |
 | `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；`intentMarkdown` 只在详情返回，列表返回 `intentPreview` |
-| `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts` 按 run 时间窗取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
+| `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts({runId, nodeId})` 按 task 的 run 归属取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
-| `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；对每个 `running`/`waiting_confirm` run 调 `advance` |
+| `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；扫描 `queued`/`running`/`waiting_confirm`；补结算已接受任务、保留队列字段并按实例触发选择 |
 
-- `start` 的可运行性校验（按顺序）：同 `instance_id` 无活跃 run（否则 `RunConflictError`）→ 工作流存在且图非空 → 恰好一个 `start` 与一个 `end` → 每节点 ≤1 条 seq 入/出边 → `review`/`confirm` 的回退边目标为祖先 → 专家矩阵（`start`/`agent`/`split`/`review`/`fanout`/`end` 必须绑专家且启用，`confirm` 不得绑专家）→ **不含 `split`/`fanout`**（返回 `ValidationError`，`details.field=graph.nodes[<i>].type`，`reason=unsupported_node_type`）。
-- `start` 登记实例：按 `(clientId, workspacePath)` 查已有实例并**复用**（`CMP-instance` 的 `getByBinding`），不存在才 `enroll` 新实例。一个工作区一个实例、可承载多个 run——`CMP-instance` 的「同 client 同 `workspacePath` 唯一」不变量不变；并发 run 共享实例的 `active` 状态；工作区失败时只结算该实例当下排队/在跑的任务（实例不再被摘除）。复用时若命中 `retired` → 拒绝启动（`ValidationError`，`reason=instance_retired`）；实例保持 `active`，同工作区下一次启动照常派发。
-- `handleTaskResult` 的归属判定：`run_node.task_id = result.taskId` 命中 → 编排结算；未命中 → 委托 `scheduler.acceptResult` 并直接返回（兼容手工注入的临时任务，`jd.ts`）。
+- `start` 的可运行性校验（按顺序）：工作流存在且图非空 → 恰好一个 `start` 与一个 `end` → 每节点 ≤1 条 seq 入/出边 → `review`/`confirm` 的回退边目标为祖先 → 专家矩阵（`start`/`agent`/`split`/`review`/`fanout`/`end` 必须绑专家且启用，`confirm` 不得绑专家）→ **不含 `split`/`fanout`**（返回 `ValidationError`，`details.field=graph.nodes[<i>].type`，`reason=unsupported_node_type`）。同一工作区可接受多个 run，不再校验单活跃 run。
+- `start` 登记实例：按 `(clientId, workspacePath)` 查已有实例并**复用**（`CMP-instance` 的 `getByBinding`），不存在才 `enroll` 新实例。一个工作区一个实例、可承载多个 run——`CMP-instance` 的「同 client 同 `workspacePath` 唯一」不变量不变；同一实例同时最多一个 `running` run，多个 run 排队/等待人工；工作区级任务失败只结算同一 run 的任务（其他 run 的任务保留，等自己被选中后执行）。复用时若命中 `retired` → 拒绝启动（`ValidationError`，`reason=instance_retired`）；实例保持 `active`，同工作区下一次启动照常派发。
+- `handleTaskResult` 的归属判定：`run_node.task_id = result.taskId` 命中 → 编排结算；未命中 → 委托 `scheduler.acceptResult` 并直接返回（兼容手工注入的临时任务，`jd.ts`）。结果接受时 run 已 `done`（如取消）→ 不再改变节点/run，只触发工作区选择。
+- 工作区选择：每次节点结算、人工答复、启动或取消后，按 `answered_at` 升序 → `continuation_at` 降序 → `queued_at` 升序选择当前 `queued` run；选中后把优先级事实冻结到 task（`answeredAt`/`continuationAt`），由 `CMP-scheduler` 在 client 容量内派发；已被选中的节点不在中途被打断。
 - `decide` 的幂等：`waiting_confirm` 下同决策重复提交返回当前详情；run 已推进后再提交 → `ValidationError`（`details.reason=invalid_state`）。
 - 错误经 `kernel` 统一类型；`http-gateway` 负责映射（见 [`CMP-http-gateway` §4.5](../http-gateway/spec.md)）。
 
 ### 3.3 client 观测读（文件 + session）
 
-`CMP-run` 新增只读方法，全部经 `CMP-observability-client` 端口，不直接发 HTTP：
+`CMP-run-orchestrator` 新增只读方法，全部经 `CMP-observability-client` 端口，不直接发 HTTP：
 
 ```ts
 type RunFileRoot = "task-space" | "workspace";
@@ -367,38 +371,47 @@ type RunService = {
 ### 4.1 run 状态机
 
 ```
-start ──▶ created ──advance──▶ running ⇄ waiting_confirm ──▶ done
-                                 │  ⇅ waiting_resume            ├─ succeeded（end 成功）
-                                 └────────── cancel ─────────▶├─ failed（节点失败/轮次用尽）
-                                                              └─ cancelled
+start ──▶ queued ── 取得执行位 ──▶ running ── 节点结算后仍可继续 ──▶ queued
+              ▲                      │
+              │                      ├─ 人工判断 ──▶ waiting_confirm / waiting_resume ── 答复 ──▶ queued
+              │                      └────────────── 终态 ──────────────▶ done
+              └── 新 run / 答复 / 被更高优先级让出 ──┘
 ```
 
-- `created`：已建 run 与首节点，尚未入队；`start` 内部随即转 `running`。
-- `running`：有一个节点在 `queued`/`dispatched`。
-- `waiting_confirm`：当前节点 `waiting_confirm`，无任务在跑。
-- `waiting_resume`：当前节点因超时等待人工续跑，无任务在跑；`finished_at` 为空，不归档。
+- `created`：保留但本期启动流程直接写 `queued`，不再作为正常状态。
+- `queued`：当前节点已就绪，等待所属工作区的执行位；包含新 run、被答复后等待执行位的 run，以及因更高优先级 run 让出的 run。
+- `running`：已取得工作区执行位，当前节点任务已交给 `CMP-scheduler`。task 是否真的被 client 领取、是否在等 client 容量或前置取消任务结算，以调度器为准。
+- `waiting_confirm`：当前节点 `waiting_confirm`，无任务在跑，不占执行位。
+- `waiting_resume`：当前节点因超时等待人工续跑，无任务在跑，不占执行位；`finished_at` 为空，不归档。
 - `done`：终态，`outcome` 一次写入，不再改变；`archive_state` 可继续从 `pending` 变 `stored`/`failed`。进入 `done` 的同一事务把 `workflow_id`/`harness_id` 与该 run 全部 `run_node.expert_id` 置空，历史展示改用快照列。
+- 同一 `instance_id` 最多一个 `running` run（数据库部分唯一索引）；`queued`/`waiting_confirm`/`waiting_resume` 可以同时有多个。选择顺序见 §2 不变量与 §4.3。
 
 ### 4.2 run_node 状态机
 
 ```
-           ┌─（普通节点）──▶ dispatched ──result──▶ succeeded ──▶ 推进
-queued ────┤
-           ├─（confirm）────▶ waiting_confirm ──pass──▶ succeeded ──▶ 推进
-           │                                     └─reject─▶ rejected ──▶ 回退
-           └─（review fail）─▶ rejected ──▶ 回退
-dispatched ──失败/verdict 非法──▶ failed ──▶ run.failed
-dispatched ──timeout + sessionId──▶ waiting_resume ──resume──▶ dispatched
-waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
+queued ──取得工作区执行位──▶ dispatched ──result──▶ succeeded ──▶ 推进
+  ▲
+  ├─ confirm 节点等待人工 ──▶ waiting_confirm ──pass──▶ succeeded
+  │                                          └─reject─▶ rejected ──▶ 回退
+  ├─ 确认点等待人工 ──▶ waiting_confirm ──decide──▶ queued（pending_answer）
+  ├─ timeout + sessionId ──▶ waiting_resume ──resume──▶ queued（同一 task）
+  ├─ review fail ──▶ rejected ──▶ 回退目标 queued
+  └─ 任意节点失败/取消 ──▶ failed ──▶ run 终态
 ```
+- 节点一旦 `dispatched`，等待结果或重派；只有 timeout + sessionId 进入 `waiting_resume`，由人工续跑。
+- 确认点（agent/review 发起的 `confirmation_request`）的 `decide` 不结算节点：节点回 `queued` 并写 `pending_answer`，取得执行位后再派发同一节点的新 task；`confirm` 节点的 `decide` 才结算 `succeeded`/`rejected`。
+- `waiting_resume` 的 `resumeNode` 把节点置回 `queued`（保留 `task_id`、`session_id`）；取得执行位后再由 `resumeTask` 重开 attempt。
 
 ### 4.3 推进规则
 
 1. 取 `current_node_id` 的下一条 `seq` 出边目标；`start` 从冻结图快照中唯一的 `start` 节点开始。
 2. 目标为 `confirm`：不入队，写 `run_node(waiting_confirm)`；`auto_confirm` 为真则直接 `succeeded` 并继续推进（审计字段记 `auto`）。回退重跑会把路径上的节点（含 `confirm` 自身）预建为 `queued`；再次进入 `confirm` 时先把该行推进为 `waiting_confirm`（保留 `enter_reason`），再按 `auto_confirm` 决定等待或自动通过。
-3. 目标为 `end`：正常入队；成功后 `run.done(succeeded)`，`final_message` 取该节点结果的 `message`。
-4. 普通/`review` 节点：按 §4.4 组装 prompt，读节点专家 `skillIds`，`scheduler.enqueue`，写 `run_node(dispatched, taskId)`；`attempt` 以调度器返回为准，不在本表落第二份。
+3. 目标为 `end`：节点进入 `queued`，取得执行位并成功后 `run.done(succeeded)`，`final_message` 取该节点结果的 `message`。
+4. 普通/`review` 节点：按 §4.4 组装 prompt，读节点专家 `skillIds`；取得工作区执行位后 `scheduler.enqueue`，写 `run_node(dispatched, taskId)`；`attempt` 以调度器返回为准，不在本表落第二份。
 5. 没有出边且不是 `end`：`run.failed(missing_out_edge)`（保存校验应已拦截，运行期兜底）。
+6. 节点结算、人工答复、启动或取消后，对所属 `instance_id` 执行一次选择：没有 `running` run 时，按 `answered_at` 升序 → `continuation_at` 降序 → `queued_at` 升序取当前 `queued` run；一次只选择一个/工作区，选中后把 `answeredAt`/`continuationAt` 冻结到任务。没有 `queued` run 时保持等待。
+7. 已取得执行位的节点不因新答复中途让出；新答复在下一个节点结算后的选择中参与比较。`waiting_confirm` / `waiting_resume` 释放执行位，其他 `queued` run 可被选中。
+8. 同一工作区有多个 `queued` run 时，当前 run 的连续执行（`continuation_at` 最新）优先于其他就绪 run；已答复 run（`answered_at`）优先于连续执行。
 
 ### 4.4 prompt 组成
 
@@ -466,9 +479,10 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 | 回退重跑缺少上一轮 session | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
 | 推进异常（结果已结算） | 保持已结算状态 | `failed(advance_failed)` | 不回滚结果；`P-02` 仍返回 `accepted=true`，client 不重报 |
 | 轮次用尽 | `failed(visit_limit_exceeded)` | `failed` | 停在此节点 |
-| 取消 | 当前节点 `failed(cancelled)` | `cancelled` | `scheduler.cancelInstances(instanceId)` |
+| 取消 | 当前节点 `failed(cancelled)` | `cancelled` | 节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，不取消同工作区其他 run；随后触发工作区选择 |
 
-- 推进异常只发生在结果已接受并结算之后：不回滚 `run_node`，把失败收敛为运行级 `advance_failed` 并写入 `error`，运行进入 `done` 释放实例槽位；`P-02` 不回 4xx，避免 client 重报后拿到 `accepted=false` 丢结果。
+- 推进异常只发生在结果已接受并结算之后：不回滚 `run_node`，把失败收敛为运行级 `advance_failed` 并写入 `error`，运行进入 `done` 释放工作区执行位；`P-02` 不回 4xx，避免 client 重报后拿到 `accepted=false` 丢结果。
+- 选中 run 的派发因领域错误失败时同样收敛为该 run 的 `advance_failed`，工作区继续选择下一条候选；基础设施错误向上传播，不把失败记到其他 run。
 - 取消以任务结算为准：run 先置 `cancelled`，client 随后回报 `cancelled` 时不再改变 run 状态（`S-08` 首份为准）。
 - 归档失败不改变 run 终态。
 
@@ -482,13 +496,14 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 
 ### 4.8 并发与恢复
 
-- **单飞**：`advance` / `handleTaskResult` / `decide` / `cancel` 按 `runId` 进程内串行（`Map<runId, Promise>`），避免同一 run 的并发推进。
-- **跨 run**：按工作区互斥——同一 `instance_id` 同一时刻只允许一个活跃 run（`run_conflict`），因此不存在两个 run 争同一容器的技能集；不同工作区之间互不影响。fan-out 在同一 run 内并发多个任务（第二期），共用同一专家与 digest，不违反 `S-06`。
-- **重启恢复**（`resumePending`）：扫描 `running` 与 `waiting_confirm`；`waiting_resume` 不自动续跑，保持等待。
-  - 当前节点 `dispatched` 且有 `taskId` → `scheduler.inspect(taskId)`：`done` 则用结果补结算再推进；`queued`/`dispatched` 则等待（调度器 `S-02` 会重派）；
-  - 当前节点 `queued` 且无 `taskId` → 重新入队。**已知代价**：若崩溃发生在「enqueue 已提交、run_node 未回填 taskId」之间，会重复入队一次并可能重复执行该节点；这与契约的 at-least-once 口径一致，不额外引入幂等键（若将来需要，给 `enqueue` 加幂等键属调度器变更）。
-  - `waiting_confirm` → 保持等待，不自动决策。
-  - `waiting_resume` → 保持等待，等人工 `resumeNode` 或取消。
+- **单飞**：`advance` / `handleTaskResult` / `decide` / `cancel` 按 `runId` 进程内串行（`Map<runId, Promise>`）；工作区选择按 `instanceId` 进程内串行（`Map<instanceId, Promise>`），避免同一 run 的并发推进与同一工作区选中两个 run。取消在读写目标 run 前先取得所属工作区锁，避免与跨 run 的选择竞争而把已取消 run 再次派发。
+- **跨 run**：同一 `instance_id` 同一时刻最多一个 `running` run（数据库部分唯一索引兜底），多个 run 可在 `queued` / `waiting_confirm` / `waiting_resume` 并存；不同工作区独立选择、可按 client 容量并行。fan-out 在同一 run 内并发多个任务（第二期）暂未放开，调度器当前对带 `runId` 的任务按实例串行。
+- **重启恢复**（`resumePending`）：扫描 `queued` / `running` / `waiting_confirm`；`waiting_resume` 不自动续跑，保持等待。
+  - 运行中的当前节点 `dispatched` 且有 `taskId` → `scheduler.inspect(taskId)`：`done` 则用结果补结算再推进；`queued`/`dispatched` 则等待（调度器 `S-02` 会重派）；
+  - `queued` run 不重新构造任务，只按已持久化的 `queued_at`/`answered_at`/`continuation_at` 触发工作区选择；
+  - 运行中但节点已是 `queued` → 视为当前 run 继续，写 `continuation_at` 并参与选择；
+  - `waiting_confirm` / `waiting_resume` → 保持等待，不自动决策；`waiting_resume` 等人工 `resumeNode` 或取消。
+  - 恢复不重建队列顺序：优先级事实全部在数据库，不依赖进程内存。
 
 ### 4.9 结果信号与临时确认点
 
@@ -496,10 +511,10 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - `TaskResult.signals` 只在 `succeeded` 时应用，且**确认优先**：
   - `confirmation_request` → 当前 `run_node` 与 run 置 `waiting_confirm`，保存 question/context/options 与 `session_id`；不推进、不结束。该分支对 `agent` 与 `review` 相同；`review` 的确认发生时不结算 verdict、不产生 verdict。
   - `review_verdict` → §4.5。`review` 同样可以只回 verdict；没有确认信号时行为与之前一致。
-- 人工 `decide(pass|reject, comment)` 对确认点都**不结算节点、不推进/回退**：用 `row.session_id` 作为 `TaskRequest.resumeSessionId`，创建同一节点的新任务；`task_id` 替换、`visit` 不变；prompt 追加 `[人工确认]`（问题、决定、comment），契约仍按节点类型重新下发（review 仍带 `review_verdict` + `confirmation`）；续跑时不再拼 `[专家]` 块。model 在同一 session 继续，最终结果再走正常结算。
+- 人工 `decide(pass|reject, comment)` 对确认点都**不结算节点、不推进/回退**：把答复冻结到 `run_node.pending_answer`，节点进入 `queued`、run 进入 `queued`（`answered_at=now`）；取得工作区执行位后，用 `row.session_id` 作为 `TaskRequest.resumeSessionId` 创建同一节点的新任务；`task_id` 替换、`visit` 不变；prompt 追加 `[人工确认]`（问题、决定、comment），契约仍按节点类型重新下发（review 仍带 `review_verdict` + `confirmation`）；续跑时不再拼 `[专家]` 块。model 在同一 session 继续，最终结果再走正常结算。
 - 确认的 `pass`/`reject` 都只是评审/agent 的输入，不是 verdict；`review` 回答后仍须自行提交 `review_verdict`。无答复时保持 `waiting_confirm`，不自动 pass；取消按 §4.6 收敛，不写「已通过」。
 - `decide` 的 `reject` 对确认点表示“拒绝意见”，不是节点失败；只有 `confirm` 节点的 reject 走回退。
-- 确认点等待期间没有在跑任务，调度器任务已 `done`；`CMP-scheduler` 不需要新增状态或语义。
+- 确认点等待期间没有在跑任务，调度器任务已 `done`；答复冻结在 `run_node.pending_answer`，取得执行位前不创建新 task。
 - 若 `row.session_id` 为空，`decide` 返回 `InvalidStateError`（无法续跑），不偷偷新建 session。
 
 ### 4.10 启动诉求与提示词历史（只读）
@@ -507,11 +522,11 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - **最初请求**：`RunDetail.intentMarkdown` 直接取 `workflow_run.intent_markdown`，启动时冻结，与 start 节点 prompt 的 `[启动诉求原文]` 同源；只随 `RunDetail` 返回（列表不带），上限 256 KiB。UI 不读 task-space 的 `intent.md` 兜底。
 - **提示词历史**：一条 item 对应 `task` 表一行（一次实际下发），不是只看 `run_node.task_id`。`run_node.task_id` 只保留该 visit 最后一次下发；确认点续跑会替换锚点，旧 task 仍在。
 - **visit 归属**：以每个 `run_node` 行的当前 `task_id` 为锚点，把「上一锚点之后、本锚点之前（含）」的 task 归入该 visit；同一 visit 因此可以有多条。锚点之后多出的 task（派发已提交、节点行读取更早的竞态）归最后一轮，不丢弃。锚点指向的 task 已不存在则跳过该锚点。
-- **run 时间窗**：同一 `instance_id` 会被同一工作区的串行 run 复用，`listTaskPrompts` 必须带 `run.created_at` → `run.finished_at`（active 到 `clock.now()`）的时间窗；同工作区并发 run 由 `run_conflict` 阻止，当前模型下窗口不重叠。
+- **run 归属**：`task.run_id` 在入队时冻结（来源 run.id），`listTaskPrompts` 按 `run_id + node_id` 读取；同一工作区重叠 run 不再用时间窗区分。历史任务在迁移时按 `run_node.task_id` 锚点或 `task_space_path = workflow_run.task_space_path` 回填，匹配不到的旧任务不进入 run 提示词历史。
 - **原文**：`prompt` 原样取 `task.prompt`，不在读取时重新 `composeNodePrompt`，避免专家/工作流演进后历史漂移；不摘要、不截断、不缓存。
 - **状态时序**：`state` 是调度器 task 的当下值，允许比 run 详情晚一拍；调试面接受，不在读取时做状态推断。
 - 节点不在图快照 → `NotFoundError`；节点在图中但从未派发（含 `confirm`）→ `items: []`，不是 404。
-- 本轮不提供 `visit` 过滤、分页、搜索或下载；若未来允许同一 instance 并发 run，需改在 task 上持久化 `run_id`/`visit`，时间窗方案失效。
+- 本轮不提供 `visit` 过滤、分页、搜索或下载；同一实例重叠 run 的提示词隔离已由 `task.run_id` 完成。
 
 ### 4.11 列表提交内容预览（只读派生）
 
@@ -531,7 +546,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - `CMP-expert` 的 `ExpertRead.get`（取 `skillIds` 与 `enabled`）；
 - `CMP-harness` 的 `HarnessRead.get`（`harnessId → clientId` 与 `enabled`）；
 - `CMP-instance` 的 `InstanceService.enroll` / `get`（登记与读工作区）；
-- `CMP-scheduler` 的 `SchedulerService.enqueue` / `cancelInstances` / `inspect`，以及 `SchedulerPresenceRead.presence`、`SchedulerPromptRead.listTaskPrompts`（只读能力）；
+- `CMP-scheduler` 的 `SchedulerService.enqueue` / `resumeTask` / `cancelTasks` / `inspect` / `notifyClient`，以及 `SchedulerPresenceRead.presence`、`SchedulerPromptRead.listTaskPrompts`（只读能力）；
 - `CMP-kernel` 的 `FileStore` 端口、`ClientRunFiles`/`ClientSessionObservability` 端口、`Clock`、`IdGenerator`、错误类型、分页；
 - `CMP-platform` 的 `Db`（事务与查询）。
 
@@ -550,24 +565,26 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 
 | 覆盖 | 用例 |
 |---|---|
-| 启动 | 合法图建 run 并派发首节点；`split`/`fanout`/缺专家/缺 `start` 均 400 且不建 run；instance 重复登记冲突 409 |
-| 推进 | 首节点成功→后继入队；`end` 成功→`done(succeeded)`；无出边→`failed` |
+| 启动 | 合法图建 run 并进入 `queued`，空闲工作区选中并派发首节点；同工作区第二个 run 进入 `queued`；`split`/`fanout`/缺专家/缺 `start` 均 400 且不建 run；instance 重复登记冲突 409 |
+| 推进 | 首节点成功→当前 run 继续并派发后继；`end` 成功→`done(succeeded)`；无出边→`failed` |
+| 队列与人工等待 | 同工作区一个 `running` + 多个 `queued`；`waiting_confirm` / `waiting_resume` 释放执行位；已答复按答复时间优先、当前 run 继续、无答复 FIFO；选中节点不中途让出；取消排队 run 不影响运行中的 run |
+| 等待与边界 | 同工作区没有就绪 run 时等待；不同工作区独立选择 |
 | 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；回退重跑续跑各自上一轮 session，prompt 只带 `[本次进入]` 不带专家块；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
 | 轮次 | `visit > max_node_visits` → `failed(visit_limit_exceeded)`，不再入队 |
 | 确认 | `waiting_confirm` 无任务；pass 推进、reject 回退；`auto_confirm` 不等待；非 `waiting_confirm` 决策 409；review 确认 → `waiting_confirm`，pass/reject 续跑同一 session、prompt 不含专家块，之后仍由评审提交 verdict |
 | 日志 | 缺日志报结果 409 且不结算；补传后接受；同内容重复 200 `unchanged`、异内容后到覆盖 200 `replaced`；超限 413 |
 | 会话绑定 | 结果带 `sessionId` 时落 `run_node.session_id`（成功与失败路径）；未带、历史行与重启补结算保持 `null`；产品 API 不出现该字段；回退重跑与确认续跑取上一轮 session，缺失→`session_missing` |
-| 超时续跑 | timeout + `sessionId` 进入 `waiting_resume`；`resumeNode` 调 scheduler 重开同一 task，节点回 `dispatched`、run 回 `running`；无 session 仍失败；等待期可取消 |
+| 超时续跑 | timeout + `sessionId` 进入 `waiting_resume`；`resumeNode` 先进入 `queued`，取得执行位后调 scheduler 重开同一 task；无 session 仍失败；等待期可取消 |
 | 归档 | 终态后电平下发；上传后落 `history/<instanceId>/<runId>/` 并置 `stored`；`archivedRuns` 确认后停止；损坏包 400；未终态 409 |
-| 取消 | 在跑任务经 `cancelInstances` 取消；`waiting_confirm` 直接取消；重复取消幂等 |
-| 恢复 | `dispatched` 已结算补结算；`queued` 无 `taskId` 重新入队；`waiting_confirm` 保持 |
+| 取消 | 节点 `dispatched` 时经 `cancelTasks` 只取消该 run 的任务；`waiting_confirm` / `queued` 直接取消；重复取消幂等；同工作区其他 run 不受影响 |
+| 恢复 | `dispatched` 已结算补结算；`queued` 按持久化队列字段重新触发选择；`waiting_confirm` / `waiting_resume` 保持 |
 | 脱钩 | 四条终态路径（end 成功、失败、取消、超时失败/重启补结算）后 `workflow_id`/`harness_id`/`run_node.expert_id` 为空，快照列不变；`waiting_resume` 保持活跃外键；check 约束拒绝终态非空 |
 | 删除 | 终态 run 不阻止删除工作流/Harness/专家；未终态 run 返回 409 且 `references` 含 `type="run"`；删除后 `get` 仍返回 `workflowName`/`harnessName`/`graph`/`expertName` |
 | 边界 | 不依赖 `http-gateway`/`catalog`/`skill` 写服务；无跨组件 store 导入；无 Bun 文件 API；文件/session 只经 client 端口 |
 | 契约 | `RunSummary.workflowName`/`harnessName`、`RunDetail.graph`、`RunNodeView.expertName` 在 HTTP 响应中可读；`workflowId` 过滤按 `workflow_ref_id` 命中已删除工作流的历史 run |
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
 | 可见性 | 默认列表排除隐藏；`hidden=true/all` 分别查看已隐藏/全部；详情仍可读；批量隐藏/取消隐藏幂等且任一非 `done` 整批拒绝；`state` 多值并集与分页 `total`/`offset` 叠加正确 |
-| 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 连续两次 run 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
+| 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 重叠 run 按 `task.run_id` 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
 | 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
 | prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
@@ -575,7 +592,7 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 12 KB。
 - 单独验证入口：`src/components/run/service.ts` 的 `createRunService`；命令 `bun test tests/components/run tests/components/http-gateway/run-*.test.ts`。
-- 当前状态：`active`；契约见 [`executor-http-v3`](../../contracts/executor-http-v3.md)，实现与任务状态见 [`T-RUN-05`/`T-RUN-06`](../../../history/works/2026-11-11-workflow-run-orchestration/result.md)。
+- 当前状态：`active`；契约见 [`executor-http-v3`](../../contracts/executor-http-v3.md)，实现与任务状态见 [`T-RUN-05`/`T-RUN-06`](../../../history/works/2026-11-11-workflow-run-orchestration/result.md)；同工作区运行排队与人工等待调度见 [`2026-12-21-workspace-run-scheduling`](../../../works/2026-12-21-workspace-run-scheduling/result.md)。
 
 ## 8 待定
 
@@ -585,4 +602,4 @@ waiting_resume ──cancel / 无 sessionId──▶ failed(cancelled / timeout)
 - `split`/`fanout` 的执行语义（第二期；`OQ-26`）。
 - 会话日志与归档的保留期与清理（`OQ-27`）。
 - 暂存初始资料的孤儿清理：当前不设 TTL，未 DELETE 的 `staged` 行/对象由运维处理；是否加手动清理端点或配额待定。
-- 并发 run 的工作区冲突策略：当前不互斥，是否需要按工作区加软锁由真实使用反馈决定。
+- `fan-out` 与「带 `runId` 的任务在同实例串行」的兼容策略：第二期实现时需决定放行方式，当前按实例串行是产品约束。

@@ -1,5 +1,5 @@
 import type { Db } from "../../core/platform/index.ts";
-import type { RunNodeState } from "./types.ts";
+import type { PendingAnswer, RunNodeState } from "./types.ts";
 import type { NewNodeRow } from "./store-types.ts";
 
 export type DispatchWrite = {
@@ -17,6 +17,14 @@ export type WaitingConfirmWrite = {
   verdict: Record<string, unknown> | null;
   message: string;
   sessionId: string | null;
+  now: Date;
+};
+
+export type QueuedAnswerWrite = {
+  runId: string;
+  nodeId: string;
+  visit: number;
+  pendingAnswer: PendingAnswer;
   now: Date;
 };
 
@@ -60,7 +68,9 @@ export function createNodeWrites() {
 
     async setNodeDispatched(tx: Db, input: DispatchWrite): Promise<void> {
       await tx.query(
-        `update run_node set state = 'dispatched', task_id = $4, dispatched_at = $5, updated_at = $5
+        `update run_node
+            set state = 'dispatched', task_id = $4, dispatched_at = $5, updated_at = $5,
+                pending_answer = null
           where run_id = $1 and node_id = $2 and visit = $3`,
         [input.runId, input.nodeId, input.visit, input.taskId, input.now],
       );
@@ -94,6 +104,27 @@ export function createNodeWrites() {
           input.error,
           input.now,
           input.sessionId,
+        ],
+      );
+    },
+  };
+}
+
+/** 人工答复冻结：确认点答复在等待工作区执行位期间不派发，只保存到节点行。 */
+export function createNodeAnswerWrites() {
+  return {
+    async setNodeQueuedForAnswer(tx: Db, input: QueuedAnswerWrite): Promise<void> {
+      await tx.query(
+        `update run_node
+            set state = 'queued', pending_answer = $4::jsonb, dispatched_at = null,
+                updated_at = $5
+          where run_id = $1 and node_id = $2 and visit = $3`,
+        [
+          input.runId,
+          input.nodeId,
+          input.visit,
+          input.pendingAnswer,
+          input.now,
         ],
       );
     },

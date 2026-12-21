@@ -35,7 +35,6 @@ export {
   InputNotFoundError,
   InvalidArchiveError,
   InvalidStateError,
-  RunConflictError,
   RunNotFoundError,
   SessionLogMissingError,
   UnsupportedNodeTypeError,

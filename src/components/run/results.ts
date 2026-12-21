@@ -1,12 +1,13 @@
 import { SessionLogMissingError } from "../../core/kernel/index.ts";
 import type { TaskResult, TaskSignal } from "../scheduler/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
-import { advanceLocked } from "./advance.ts";
+import { advanceToReady } from "./advance.ts";
 import { nodeById } from "./graph-checks.ts";
 import type { ErrorView } from "./internal.ts";
 import type { RunNodeRow, RunRow } from "./types.ts";
 import { confirmationOf, confirmationSignalOf, reviewSignalOf, reviewVerdictOf } from "./signals.ts";
 import type { RunRuntime } from "./runtime.ts";
+import { markRunReady, scheduleInstance } from "./run-queue.ts";
 
 type ResultView = {
   status: string;
@@ -129,6 +130,22 @@ export async function applyResult(
   );
 }
 
+/** 结果已接受后的推进：可继续则标 continuation，异常收敛为 advance_failed。 */
+export async function advanceAfterResult(runtime: RunRuntime, runId: string): Promise<void> {
+  try {
+    const outcome = await advanceToReady(runtime, runId);
+    if (outcome === "ready") {
+      await markRunReady(runtime, runId, { continuationAt: runtime.deps.clock.now() });
+    }
+  } catch (error) {
+    // 结果已被接受并结算，推进失败不能再让 client 重报（否则 accepted=false 丢结果）；
+    // 把失败收敛为运行级错误并写入 run.error，UI/列表可见，运行不再占着工作区执行位。
+    // 运行层不打 console（质量规则 Q-23 只允许入口与错误边界记录）。
+    const message = error instanceof Error ? error.message : String(error);
+    await runtime.finish(runId, "failed", { code: "advance_failed", message }, null);
+  }
+}
+
 async function settleRunTask(
   runtime: RunRuntime,
   runId: string,
@@ -140,17 +157,12 @@ async function settleRunTask(
   if (node === null) return;
   await applyResult(runtime, fresh, row, result);
   const latest = await runtime.loadRun(runId);
-  if (latest.state !== "done" && latest.state !== "waiting_resume") {
-    try {
-      await advanceLocked(runtime, runId);
-    } catch (error) {
-      // 结果已被接受并结算，推进失败不能再让 client 重报（否则 accepted=false 丢结果）；
-      // 把失败收敛为运行级错误并写入 run.error，UI/列表可见，运行不再占着活跃槽位。
-      // 运行层不打 console（质量规则 Q-23 只允许入口与错误边界记录）。
-      const message = error instanceof Error ? error.message : String(error);
-      await runtime.finish(runId, "failed", { code: "advance_failed", message }, null);
-    }
+  if (latest.state === "done" || latest.state === "waiting_confirm" || latest.state === "waiting_resume") {
+    await scheduleInstance(runtime, latest.instance_id);
+    return;
   }
+  await advanceAfterResult(runtime, runId);
+  await scheduleInstance(runtime, latest.instance_id);
 }
 
 /** P-02 入口：有 run 归属走编排结算，无归属委托调度器（手工注入任务兼容）。 */
@@ -172,15 +184,21 @@ export function createResultHandler(runtime: RunRuntime) {
     if (log === null) throw new SessionLogMissingError(result.taskId, result.attempt);
     const ack = await runtime.deps.scheduler.acceptResult(clientId, result);
     if (!ack.accepted) return ack;
-    await runtime.withLock(run.id, () =>
-      settleRunTask(runtime, run.id, row, {
+    await runtime.withLock(run.id, async () => {
+      const fresh = await runtime.loadRun(run.id);
+      if (fresh.state === "done") {
+        // 取消等路径可能已把 run 终态；迟到结果只接受、不再推进，并触发工作区选择。
+        await scheduleInstance(runtime, fresh.instance_id);
+        return;
+      }
+      await settleRunTask(runtime, run.id, row, {
         status: result.status,
         message: result.message,
         error: result.error as ErrorView,
         ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
         ...(result.signals === undefined ? {} : { signals: result.signals }),
-      }),
-    );
+      });
+    });
     return ack;
   };
 }

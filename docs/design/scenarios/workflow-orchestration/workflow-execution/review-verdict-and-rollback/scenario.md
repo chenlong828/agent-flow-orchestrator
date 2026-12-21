@@ -9,7 +9,7 @@ domain: 工作流编排
 valueStream: 工作流运行
 title: 节点判定、回退与会话日志回传
 entries:
-  - component: CMP-run
+  - component: CMP-run-orchestrator
     path: src/components/run/service.ts
     symbol: createRunService
   - component: CMP-http-gateway
@@ -19,11 +19,11 @@ entries:
     path: src/components/scheduler/service.ts
     symbol: createScheduler
 docs:
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4 状态机与不变量
   - path: docs/design/contracts/executor-http-v3.md
     heading: 4.4 `P-04` 上传会话日志
-  - path: docs/design/components/run/spec.md
+  - path: docs/design/components/run-orchestrator/spec.md
     heading: 4.5 判定与回退
   - path: docs/design/components/scheduler/spec.md
     heading: 4 状态机与不变量
@@ -51,8 +51,8 @@ externalRefs: []
 
 ## 2 入口
 
-- HTTP（执行面）：`POST /api/v1/executor/tasks/{taskId}/session-log?attempt=n`（`P-04`）；`POST /api/v1/executor/tasks/{taskId}/result`（`P-02`，经 `CMP-run` 包装）。
-- 领域：`CMP-run` 的 `attachSessionLog` / `handleTaskResult`；`CMP-scheduler.acceptResult`（不变）。
+- HTTP（执行面）：`POST /api/v1/executor/tasks/{taskId}/session-log?attempt=n`（`P-04`）；`POST /api/v1/executor/tasks/{taskId}/result`（`P-02`，经 `CMP-run-orchestrator` 包装）。
+- 领域：`CMP-run-orchestrator` 的 `attachSessionLog` / `handleTaskResult`；`CMP-scheduler.acceptResult`（不变）。
 - 读：`GET /api/v1/runs/{id}/nodes/{nodeId}/session-log`（产品面）。
 
 ## 3 运行序
@@ -62,7 +62,7 @@ externalRefs: []
 1. client 节点执行结束 → 打包 ACP 事件为 `application/x-ndjson` + `Content-Encoding: gzip` → `P-04` 上传（带 `attempt`）。
 2. 服务端校验：任务属于该 client、`attempt` 匹配、解压后 ≤ `maxSessionLogBytes`（64 MiB）、sha256 计算；同 `taskId+attempt` 重复上传且内容相同 → `200`（幂等）；内容不同 → `409`。
 3. 日志落 `<archive.root>/runs/<runId>/nodes/<nodeId>-<visit>.jsonl.gz`，写 `run_artifact` 元数据。
-4. client 上报结果 → `CMP-run.handleTaskResult`：找 `run_node` → **日志不存在 → `409 session_log_missing`，不调 `acceptResult`、不结算**；存在 → `scheduler.acceptResult`。结果被接受后，节点结算的同一事务把结果里的可选 `sessionId` 写入 `run_node.session_id`；未带则保持 `null`，不补写、不推导。
+4. client 上报结果 → `CMP-run-orchestrator.handleTaskResult`：找 `run_node` → **日志不存在 → `409 session_log_missing`，不调 `acceptResult`、不结算**；存在 → `scheduler.acceptResult`。结果被接受后，节点结算的同一事务把结果里的可选 `sessionId` 写入 `run_node.session_id`；未带则保持 `null`，不补写、不推导。
 5. 结算 `succeeded`：
    - 普通节点：`run_node(succeeded)`，推进 seq 后继。
    - `review` 的确认优先：`review` 同时挂 `mcp__agentflow__signal` 与 `mcp__agentflow__confirm`；结果含 `confirmation_request`（即使同时带 verdict）→ 节点与 run 置 `waiting_confirm`，不结算 verdict；人 `decide(pass|reject)` 后用同一 `sessionId` 续跑，评审仍须自行提交 `review_verdict`。
@@ -82,7 +82,7 @@ externalRefs: []
 ## 4 不可变引用
 
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §4.2 `P-02`、§4.4 `P-04`、§3.1 错误码与 §3 常量。
-- [`CMP-run`](../../../../components/run/spec.md) §4.5 判定与回退、§2 不变量（结果前置日志）。
+- [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §4.5 判定与回退、§2 不变量（结果前置日志）。
 - [`CMP-scheduler`](../../../../components/scheduler/spec.md) §4 状态机与不变量：结果首份为准、失败不自动重派（`acceptResult` 语义不改）。
 - [`executor-http-v3`](../../../../contracts/executor-http-v3.md) §4.2 `P-02`：结果字段、控制信息边界与「日志先于结果」的前置条件。
 

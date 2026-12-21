@@ -3,22 +3,23 @@ layer: design
 module: scheduler
 status: active
 component: CMP-scheduler
-updated: 2026-12-11
+updated: 2026-12-21
 ---
 
 # `CMP-scheduler` 组件规格
 
 > 范围：执行面任务列表与派发裁决，即 [`executor-http-v3`](../../contracts/executor-http-v3.md) 的 `S-01`–`S-08` 在调度器侧的落点。
-> 不包含：任务来源与 prompt 组成（[`CMP-run`](../run/spec.md) 负责）、HTTP 传输（`CMP-http-gateway`）、实例登记与可用性（`CMP-instance`）、技能包字节与摘要计算（`CMP-skill`）。
-> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）。
+> 不包含：任务来源与 prompt 组成（[`CMP-run-orchestrator`](../run-orchestrator/spec.md) 负责）、HTTP 传输（`CMP-http-gateway`）、实例登记与可用性（`CMP-instance`）、技能包字节与摘要计算（`CMP-skill`）。
+> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）；2026-12-21 增加任务调度优先级、按实例 run 串行、按实例 digest 与任务级取消（`REQ-0011`）。
 
 ## 1 主目标
 
-维护一张任务列表，回答两件事：**这条任务现在该发给谁**、**这条任务是否已经结算**。它是任务列表的唯一写入口，也是 `S-01`–`S-08` 判定的唯一落点。
+维护一张任务列表，回答两件事：**这条任务现在该发给谁**、**这条任务是否已经结算**，并在多个工作区的任务竞争 client 容量时按调度优先级排序。它是任务列表的唯一写入口，也是 `S-01`–`S-08` 判定的唯一落点。
 
 **不负责**：
 
 - 不组装 prompt、不规划 fan-out 任务清单、不决定任务从哪里来（上游编排接缝，见 §3.2 `enqueue`）；
+- 不理解工作流图与 run 状态；run 级队列由 `CMP-run-orchestrator` 选择，本组件只接收带 `runId` 的任务并按调度事实派发；
 - 不创建、不校验工作区目录（`CMP-instance` 登记路径，client 校验存在与可写）；
 - 不读取、不计算技能包内容与 sha256（`CMP-skill` 提供 `SkillPackageSource`，见 [`CMP-kernel` §3.4](../kernel/spec.md)）；
 - 不解析 HTTP、不校验 `X-Executor-Protocol`、不做 Bearer 鉴权（`CMP-http-gateway`）；
@@ -31,7 +32,7 @@ updated: 2026-12-11
 
 | 实体 | 说明 |
 |---|---|
-| `Task` | 任务列表条目：`taskId`、`instanceId`、`nodeId`、`attempt`、`state`、不可变快照（`prompt`/`workspacePath`/`taskSpacePath`/`timeoutMs`/`skillSet`/`resultSignal`/`confirmation`）、`resumeSessionId`、`outcome`、`error`、`notBefore`、`dispatchedAt`、`cancelRequestedAt`、`finishedAt`、审计字段 |
+| `Task` | 任务列表条目：`taskId`、`instanceId`、`runId`（可空，opaque）、`nodeId`、`attempt`、`state`、不可变快照（`prompt`/`workspacePath`/`taskSpacePath`/`timeoutMs`/`skillSet`/`resultSignal`/`confirmation`）、`resumeSessionId`、调度事实 `answeredAt`/`continuationAt`、`outcome`、`error`、`notBefore`、`dispatchedAt`、`cancelRequestedAt`、`finishedAt`、审计字段 |
 | `TaskAttempt` | 每次下发与结算的事实流水（追加写）：`taskId`、`attempt`、`clientId`、`dispatchedAt`、`settledAt`、`result` 摘要。用于对账、排障与「未确认重发」判定，不作为第二真相 |
 | `ClientPresence` | 判活与电平控制：`clientId`、`lastPollAt`、`free`、`running`、`capabilities`（最近 poll 头声明）、`stopRequested`、`cancelRequestedAt`（按实例去重）。进程内状态可重建，落库仅为重启后对账 |
 
@@ -43,9 +44,14 @@ updated: 2026-12-11
 - `cancelRequestedAt` 是取消请求的标记，不是第四个状态：置位后任务仍按 `dispatched → done` 收敛，由 `poll` 的 `cancelInstances` 与 client 的 `cancelled` 结果兑现。
 - 任务归属的 `clientId` 来自实例绑定，任务表不单独存「可改派给谁」的字段；跨 client 改派不是本组件的隐式行为（见 §4.7）。
 - v3 起 `task` 增加 `task_space_path`：由上游编排在入队时传入并冻结，重派不变（`S-05`）；入队必填、非空绝对路径，历史行可能仍为空串。
-- `task.result_signal` 为 opaque JSON（由 `CMP-run` 定义 schema，本组件只持久化与透传），存 `{ resultSignal?, confirmation? }` 复合对象，两者一起冻结并纳入 `S-05` 稳定内容；单契约上限 8 KiB。
+- `task.result_signal` 为 opaque JSON（由 `CMP-run-orchestrator` 定义 schema，本组件只持久化与透传），存 `{ resultSignal?, confirmation? }` 复合对象，两者一起冻结并纳入 `S-05` 稳定内容；单契约上限 8 KiB。
 - `task.resume_session_id` 为可选 session 标识；存在时 client 续跑该 session，只透传，不解释。
 - 技能集 digest 由本组件在入队时计算并冻结；规范见 §4.4。
+- `task.run_id` 为可选 opaque 关联，不建外键；手工任务没有 `runId`。带 `runId` 的任务视为 run 节点任务。
+- 调度优先级事实：`answeredAt`（人工答复时间）与 `continuationAt`（当前 run 连续执行时间）互斥，只用于排队排序，不下发 client。派发顺序：已答复（按答复时间升序）→ 连续执行（按时间降序）→ 就绪 FIFO。
+- 同一实例的 run 节点任务互斥：有任一下发中的任务时不下发新的 `runId` 任务；`runId` 任务下发后，该实例在其结算前不接收其他任务。无 `runId` 的手工任务保持同 digest 并发，但与 run 节点任务不重叠。
+- `S-06` 的 digest 校验按 `instanceId`，不同实例互不影响；不再按 client 全局 digest 串行。
+- `cancelTasks` 只取消列出的任务；`queued` 直接 `done(cancelled)`，`dispatched` 只置取消标记。`cancelInstances` 仍用于实例级回收。
 
 ## 3 公共契约
 
@@ -57,6 +63,7 @@ type TaskOutcome = "succeeded" | "failed" | "cancelled" | "timeout";
 
 type TaskDraft = {
   instanceId: string;      // 必须已在 CMP-instance 登记
+  runId?: string;          // 所属 workflow run；手工任务可缺。opaque，不建外键
   nodeId: string;          // 工作流节点 ID，仅透传
   prompt: string;          // ≤ maxPromptBytes
   timeoutMs: number;       // > 0
@@ -65,6 +72,8 @@ type TaskDraft = {
   resultSignal?: ResultSignalContract; // v3 加法：opaque JSON；≤ 8 KiB
   confirmation?: ResultSignalContract; // v3 加法：review 额外确认工具；kind=confirmation_request、required=false
   resumeSessionId?: string;            // v3 加法：确认点续跑 session
+  answeredAt?: Date;                   // 人工答复后的调度时间；与 continuationAt 互斥
+  continuationAt?: Date;               // 当前 run 连续执行的调度时间；与 answeredAt 互斥
 };
 
 type ResultSignalContract = {
@@ -163,6 +172,12 @@ type TaskSnapshot = {
 ```
 
 ```ts
+type ResumeTaskOptions = {
+  answeredAt?: Date;       // 人工答复时间；缺省为当前时钟
+  runId?: string;          // 任务所属 run；已有 run_id 时保留
+  tx?: Db;                 // 调用方事务；传入时不唤醒，由调用方提交后唤醒
+};
+
 type SchedulerService = {
   /** 上游接缝：冻结快照并入队；同批同实例必须同一技能集。 */
   enqueue(input: EnqueueInput, options?: EnqueueOptions): Promise<EnqueueResult>;
@@ -176,14 +191,22 @@ type SchedulerService = {
   /** P-02：首份结果为准；未知任务 404。 */
   acceptResult(clientId: string, result: TaskResult): Promise<ResultAck>;
 
-  /** 人工续跑：把 done(timeout) 的同一 task 重开为下一 attempt，写入 resumeSessionId。 */
-  resumeTask(clientId: string, taskId: string, resumeSessionId: string): Promise<TaskSnapshot>;
+  /** 人工续跑：把 done(timeout) 的同一 task 重开为下一 attempt，写入 resumeSessionId 与 answeredAt。 */
+  resumeTask(
+    clientId: string,
+    taskId: string,
+    resumeSessionId: string,
+    options?: ResumeTaskOptions,
+  ): Promise<TaskSnapshot>;
 
   /** 置位 `stop` 电平；不影响已下发任务。 */
   requestStop(clientId: string): Promise<void>;
 
   /** 对实例发起取消；任务在跑则进入取消请求态，未下发则直接取消。 */
   cancelInstances(instanceIds: string[]): Promise<{ requested: number }>;
+
+  /** 只取消列出的任务；不同实例/其他任务不受影响。 */
+  cancelTasks(taskIds: string[]): Promise<{ requested: number }>;
 
   /** 排障与验收读口；不进入对外 REST 契约。 */
   inspect(taskId: string): Promise<TaskSnapshot>;
@@ -207,12 +230,10 @@ type TaskPromptView = {
 
 /** 提示词历史读端口；只读投影，不改变任务状态机。 */
 type SchedulerPromptRead = {
-  /** 某 instance 某节点在 [from, to] 内创建的全部 task（含被确认点续跑替换的旧 task），按 created_at 升序。 */
+  /** 某 run 某节点的全部 task（含被确认点续跑替换的旧 task），按 created_at 升序。 */
   listTaskPrompts(input: {
-    instanceId: string;
+    runId: string;
     nodeId: string;
-    from: Date;
-    to: Date;
   }): Promise<TaskPromptView[]>;
 };
 ```
@@ -225,17 +246,18 @@ type SchedulerPromptRead = {
 | `notifyClient` | 唤醒指定 client 的长轮询 | `clientId` | `void` | `ValidationError`（clientId 非法） | 进程内唤醒，无持久化 |
 | `poll` | 派发与对账 | `clientId`、`ClientReport`、`PollOptions`（含 `capabilities?`） | `DispatchDecision` | `ValidationError`、`DatabaseUnavailableError` | 同 `clientId` 串行（单飞）；派发预留与任务状态同事务；把能力头记入 presence |
 | `acceptResult` | 接受结果并结算 | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError`、`DatabaseUnavailableError` | 单事务；首份为准，后到只回 `accepted=false`；已结算 attempt 的迟到结果同样 `accepted=false` |
-| `resumeTask` | 人工重开超时任务 | `clientId`、`taskId`、`resumeSessionId` | `TaskSnapshot` | `TaskNotFoundError`、`InvalidStateError`（非 done(timeout) 或非本 client）、`ValidationError`（sessionId 长度） | 单事务；同一任务 `attempt+1`、`resume_session_id` 写入；幂等：已 queued/dispatched 且 session 相同直接返回 |
+| `resumeTask` | 人工重开超时任务 | `clientId`、`taskId`、`resumeSessionId`、可选 `ResumeTaskOptions`（`answeredAt`/`runId`/`tx`） | `TaskSnapshot` | `TaskNotFoundError`、`InvalidStateError`（非 done(timeout) 或非本 client）、`ValidationError`（sessionId 长度） | 单事务；同一任务 `attempt+1`、`resume_session_id`、`answered_at` 写入、`continuation_at` 清空；幂等：已 queued/dispatched 且 session 相同直接返回；传 `tx` 时不唤醒 |
 | `requestStop` | 置位停止电平 | `clientId` | `void` | 无 | 幂等 |
 | `cancelInstances` | 取消实例任务 | `instanceIds` | `{requested}` | `ValidationError` | 幂等；按实例去重 |
+| `cancelTasks` | 只取消列出的任务 | `taskIds` | `{requested}` | `ValidationError`（非 UUID/空数组） | 幂等；`queued` 直接取消，`dispatched` 只置取消标记；不触碰其他任务 |
 | `inspect` | 读任务快照 | `taskId` | `TaskSnapshot` | `TaskNotFoundError` | 只读 |
 | `presence` | 读 client 观测 | `clientIds[]` | `ClientPresenceView[]` | `DatabaseUnavailableError` | 只读；未观测过的 client 返回 `lastPollAt=null`、`free=null`、`running=0`、`capabilities=[]` |
-| `listTaskPrompts` | 读提示词历史 | `instanceId`、`nodeId`、`from`、`to` | `TaskPromptView[]` | `ValidationError`（`instanceId` 非 UUID / `nodeId` 为空或超 200） | 只读；按 `created_at`、`id` 升序；不取锁、不改状态；调用方负责用 run 时间窗限定串行 run |
+| `listTaskPrompts` | 读提示词历史 | `runId`、`nodeId` | `TaskPromptView[]` | `ValidationError`（`runId` 非 UUID / `nodeId` 为空或超 200） | 只读；按 `created_at`、`id` 升序；按 `task.run_id` 归属；不取锁、不改状态 |
 
 - 错误类型定义在 [`CMP-kernel`](../kernel/spec.md)；`TaskNotFoundError` 对应 `404 task_not_found`，与「任务不存在」同义，用于 `P-02` 与未知 `taskId`。
 - `enqueue` 与 `poll` 的入参使用领域类型，不出现 HTTP 头、协议版本或 DTO 字段名；`CMP-http-gateway` 负责映射。
 - `poll` 的长轮询挂起在本组件：`enqueue`（缺省路径）与 `acceptResult` 唤醒同一 `clientId` 的等待者，`holdMs` 到期返回空批。挂起是进程内行为，调度器单进程部署；多实例部署不在本轮范围。
-- 派发与关联数据必须同时可见：`CMP-run` 的派发把 `enqueue({ tx })` 与 `run_node.task_id` 放进同一事务，提交后调 `notifyClient`，避免 poll 在下发的任务里拿不到 `runId`。
+- 派发与关联数据必须同时可见：`CMP-run-orchestrator` 的派发把 `enqueue({ tx })` 与 `run_node.task_id` 放进同一事务，提交后调 `notifyClient`，避免 poll 在下发的任务里拿不到 `runId`。
 - `poll` 不抛「无任务」错误：无任务返回空批，`nextPollAfterMs` 为 `0`（服务端已挂起一个周期）。
 
 ## 4 状态机与不变量
@@ -319,7 +341,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | `succeeded` | `done(succeeded)` |
 | `cancelled` | `done(cancelled)` |
 | `timeout`（`idle_timeout` 或 `prompt_timeout`，含未知总超时码） | `done(failed)`，`error` 保留原 `code` |
-| `failed` + `class=workspace` | `done(failed)`；`CMP-instance.block`，同实例其余 `queued`/`dispatched` 任务置 `done(failed)` |
+| `failed` + `class=workspace` | `done(failed)`；同一 run 的其余 `queued`/`dispatched` 任务置 `done(failed)`；其他 run 的任务保留 |
 | `failed` + 其他 class | `done(failed)`（`class=cancelled` 时记 `done(cancelled)`） |
 
 - 失败原因仍按 `status`/`error.class`/`error.code` 写入任务，供上游展示与排障；只是不再自动回队。
@@ -333,13 +355,14 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 
 - `requestStop(clientId)`：该 client 的 `poll` 返回 `stop: true` 且 `tasks: []`，直到 client 退出。停止不迁移任务：该 client 的 `queued` 任务保持在队，等待该 client 恢复或运维改派（跨 client 改派见 §4.7）。
 - `cancelInstances(instanceIds)`：对命中实例的在跑任务置 `cancelRequestedAt`，`poll` 继续回 `cancelInstances` 直到这些任务结算；未下发任务直接 `done(cancelled)`；`queued` 任务从队列移除。取消中的任务不再重发、不占容量；超过 `cancelSettleMs`（60000）仍未结算时，调度器自行 `done(cancelled)`，不依赖 client 回报。
+- `cancelTasks(taskIds)`：只处理列出的任务；`queued` 直接 `done(cancelled)`，`dispatched` 只置 `cancelRequestedAt`，`done` 不变。`poll` 的 `cancelInstances` 仍由带取消标记的 dispatched 任务派生；因为 run 节点任务在实例上互斥，实例级电平不会同时取消同实例的其他 run 任务。
 - 电平信号幂等：重复请求不重复计数；取消生效以任务结算为准，不以 client 回执为准。
 
 ### 4.7 实例粘性与排障读口
 
 - 实例首次派发时绑定 `clientId`（以 `CMP-instance` 登记为准），之后该实例的任务只发给该 client；`S-02` 的重派不跨 client。跨 client 改派需要运维在 `CMP-instance` 显式改绑（另立管理面，当前不做）。
-- `inspect` 只读任务快照，供排障、验收与后续只读面使用；**运行编排的启动恢复**也用它：`CMP-run.resumePending` 对 `dispatched` 的节点按 `taskId` 对账。契约 §12 的只读状态端点仍未定，不在本组件新增对外端点。
-- `listTaskPrompts` 是 `task` 上 prompt 历史的**只读投影**：`task` 仍是唯一权威与唯一写入口，本方法不写、不外泄 session/attempt 内部 ID；同一 instance 被串行 run 复用，调用方（`CMP-run`）必须用 run 时间窗限定，调度器不做 run 归属推断。`task` 没有 `run_id`/`visit` 列，本轮不加。
+- `inspect` 只读任务快照，供排障、验收与后续只读面使用；**运行编排的启动恢复**也用它：`CMP-run-orchestrator.resumePending` 对 `dispatched` 的节点按 `taskId` 对账。契约 §12 的只读状态端点仍未定，不在本组件新增对外端点。
+- `listTaskPrompts` 是 `task` 上 prompt 历史的**只读投影**：`task` 仍是唯一权威与唯一写入口，本方法不写、不外泄 session/attempt 内部 ID；按入队时冻结的 `task.run_id` 与 `nodeId` 过滤。`task` 存 `run_id`（nullable，无外键），仍不存 `visit`；`visit` 由 run 侧的 `run_node.task_id` 锚点归属。
 
 ### 4.8 节点可用性与派发门禁
 
@@ -356,6 +379,13 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
   - token 有效但实例不可用：同样不派发，任务留在 `queued`。
   - 启动期不再比对「配置 token ∩ 节点目录」：凭据与节点在同一行，天然一致；`listClientIds` 只用于排障与启动日志。
 - **presence 读**：`SchedulerPresenceRead.presence` 返回最近 poll 时间、最近上报 `free` 与在跑数；`catalog` 按 [`CMP-harness` §3.3](../harness/spec.md) 的口径派生在线状态。presence 是进程内观测，调度器重启后到首次 poll 前为 `null`（展示为 `unknown`）。
+
+### 4.9 排队优先级与按实例门禁
+
+- 排队任务的选取顺序：`answered_at` 非空（升序）→ `continuation_at` 非空（降序）→ `created_at` 升序；同键按 `id`。未确认重发仍排在新任务之前并占用容量。
+- `S-06` 按实例校验：同一实例已有已下发任务时，只允许同 digest 的候选；不同实例可带不同 digest 并发（不再使用 client 级 `activeDigest` 过滤）。
+- 带 `runId` 的任务按实例互斥：实例上存在任一下发中的任务（包括取消中的任务）时不下发新的 `runId` 任务；`runId` 任务下发后，在其结算前该实例不下发其他任务（含无 `runId` 的手工任务）。手工任务之间仍保持同 digest 并发。
+- `resumeTask` 重开任务时写入 `answered_at`（人工答复优先），清空 `continuation_at`，并可由调用方事务参与重开；`cancelTasks` 只影响列出的任务。
 
 ## 5 依赖与边界
 
@@ -383,14 +413,15 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | `S-04` | `free=0` 空批；`free=3` 返回 ≤3；`free > maxTasksPerPoll` 截断到 10；同 client 并发 poll 不超卖 |
 | `S-03` | 不在 `running[]`/`finished[]`/无结果 → 原样重发，`attempt` 不变 |
 | `S-02` | 静默超过 `clientSilentMs` 回队；`timeoutMs + resultGraceMs` 过期回队；回队后 `attempt + 1`、快照不变 |
-| `S-06` | 同实例不同 digest 入队被拒；同实例已下发未结算任务同 digest 才派发 |
+| `S-06` | 同实例不同 digest 入队被拒；同实例已下发未结算任务同 digest 才派发；不同实例不同 digest 可按容量并发 |
 | `S-08` | 首份 `accepted=true`、第二份 `accepted=false`；未知 `taskId` → `TaskNotFoundError`；旧副本先到结果被接受；已结算 attempt 的迟到结果被拒绝 |
 | 人工续跑 | `done(timeout)` 经 `resumeTask` 变 `queued`、`attempt+1`、`resumeSessionId`；非 timeout 不可重开；重复调用幂等；重开后旧 attempt 结果被拒绝 |
 | 结算策略 | 上表每类 `status`/`class` 各一例，均直接 `done` 且不再派发；未回报回队用尽 `taskMaxAttempts` 后 `done(failed)`；退避期不派发 |
-| 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等 |
+| 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等；`cancelTasks` 只取消目标任务 |
+| 调度 | 已答复 > 当前 run 连续（新结算优先）> 就绪 FIFO；带 `runId` 的任务同实例串行；同实例不同 digest 被门禁；跨实例不同 digest 可并发；workspace 失败只结算同一 run 的其他任务 |
 | 节点门禁 | 节点未绑定/停用 → 不派发且 `attempt` 不变；节点恢复后继续派发；在跑任务在停用后仍完成 |
 | presence | 未 poll 过返回 `null`；poll 后返回时间、`free`、在跑数；重启后回到 `null` 直到首次 poll |
-| 提示词读端口 | 时间窗内按 `created_at` 升序返回，含同节点被替换的旧 task；时间窗外、别的 node/instance 不返回；空结果 `[]`；非法 `instanceId`/`nodeId` 抛 `ValidationError` |
+| 提示词读端口 | 按 `runId + nodeId` 过滤，按 `created_at` 升序返回，含同节点被替换的旧 task；别的 run/node 不返回；空结果 `[]`；非法 `runId`/`nodeId` 抛 `ValidationError` |
 | 长轮询 | 无任务挂起到 `holdMs` 返回空；`enqueue` 唤醒等待者；`nextPollAfterMs=0` |
 | 架构 | 只依赖 `instance` 读契约、`kernel`、`platform`；无 HTTP 类型；无跨组件 store 导入 |
 
@@ -398,7 +429,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 12 KB。
 - 单独验证入口：`src/components/scheduler/service.ts` 的 `createScheduler`；命令 `bun test tests/components/scheduler`。
-- 当前状态：`active`。契约冻结在前（[`executor-http-v3`](../../contracts/executor-http-v3.md)）；实现在 [`2026-11-11-scheduler-layer-implementation`](../../../history/works/2026-11-11-scheduler-layer-implementation/result.md) 落盘，失败结果不自动重派按 2026-11-11 裁决。
+- 当前状态：`active`。契约冻结在前（[`executor-http-v3`](../../contracts/executor-http-v3.md)）；实现在 [`2026-11-11-scheduler-layer-implementation`](../../../history/works/2026-11-11-scheduler-layer-implementation/result.md) 落盘，失败结果不自动重派按 2026-11-11 裁决；调度优先级、按实例 run 串行与任务级取消见 [`2026-12-21-workspace-run-scheduling`](../../../works/2026-12-21-workspace-run-scheduling/result.md)。
 
 ## 8 待定
 

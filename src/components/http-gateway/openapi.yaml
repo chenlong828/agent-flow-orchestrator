@@ -1846,7 +1846,7 @@ paths:
       operationId: startWorkflowRun
       x-api-id: API-42
       x-component-method: run.start
-      description: 按当前工作流定义冻结图快照并推进首节点；图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404，同工作区已有活跃运行返回 409 `run_conflict`。
+      description: 按当前工作流定义冻结图快照并登记运行；工作区已有执行中的 run 时新 run 进入 `queued`，否则推进首节点。图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404。
       requestBody:
         required: true
         content:
@@ -4651,6 +4651,7 @@ components:
       type: string
       enum:
       - created
+      - queued
       - running
       - waiting_confirm
       - waiting_resume

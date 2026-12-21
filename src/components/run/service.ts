@@ -8,7 +8,7 @@ import { createResultHandler } from "./results.ts";
 import { createRuntime } from "./runtime.ts";
 import { createClientObservabilityQueries } from "./client-observability.ts";
 
-/** `CMP-run` 服务门面：推进、结算、命令、查询与制品。 */
+/** `CMP-run-orchestrator` 服务门面：推进、结算、命令、查询与制品。 */
 export function createRunService(deps: RunDeps): RunService {
   const runtime = createRuntime(deps);
   const queries = createQueries(runtime);

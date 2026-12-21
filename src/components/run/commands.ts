@@ -2,7 +2,7 @@ import {
   InvalidStateError,
   NotFoundError,
   PayloadTooLargeError,
-  RunConflictError,
+  TaskNotFoundError,
   ValidationError,
 } from "../../core/kernel/index.ts";
 import { isForeignKeyViolation, violationConstraint } from "../../core/platform/index.ts";
@@ -12,21 +12,41 @@ import type {
   RunDetail,
   RunInputStaged,
   RunInputUpload,
+  RunNodeRow,
+  RunRow,
   RunState,
   RunVisibilityPatch,
   RunVisibilityResult,
   StartRun,
 } from "./types.ts";
-import { advanceLocked } from "./advance.ts";
+import { advanceToReady } from "./advance.ts";
 import { assertRunnableGraph, nodeById, startNode } from "./graph-checks.ts";
 import type { RunRuntime } from "./runtime.ts";
 import { confirmationFromVerdict } from "./signals.ts";
+import { markRunReady, scheduleInstance } from "./run-queue.ts";
+import type { WorkflowNode } from "../workflow/index.ts";
 import { ensureAbsolutePath, taskSpaceFor } from "./validate.ts";
 import { ensureInputId } from "./inputs.ts";
 
 type CommandsDeps = {
   get(runId: string): Promise<RunDetail>;
 };
+
+type DecisionPhase = "already" | "waiting";
+
+type TaskInspectSnapshot = Awaited<ReturnType<RunRuntime["deps"]["scheduler"]["inspect"]>>;
+
+function isTimeoutTask(snapshot: TaskInspectSnapshot): boolean {
+  if (snapshot.state !== "done" || snapshot.outcome !== "failed") return false;
+  const error = snapshot.error;
+  if (error === undefined) return false;
+  return (
+    error.class === "timeout"
+    || error.code === "timeout"
+    || error.code === "prompt_timeout"
+    || error.code === "idle_timeout"
+  );
+}
 
 async function assertRunnableExperts(runtime: RunRuntime, graph: ReturnType<RunRuntime["graphFor"]>): Promise<void> {
   for (const node of graph.nodes) {
@@ -112,8 +132,6 @@ async function start(input: StartRun, runtime: RunRuntime, deps: CommandsDeps): 
   const inputRefs = await resolveStartInputs(runtime, clientId, input.inputs);
   const workspacePath = ensureAbsolutePath("workspacePath", input.workspacePath);
   const instance = await resolveInstance(runtime, clientId, workspacePath);
-  const active = await runtime.store.findActiveByInstance(runtime.deps.db, instance.instanceId);
-  if (active !== null) throw new RunConflictError(instance.instanceId);
   const runId = runtime.deps.ids.next();
   const startNodeValue = startNode(graph);
   if (startNodeValue === null) throw new ValidationError("graph.nodes", "缺少开始节点");
@@ -168,11 +186,68 @@ async function start(input: StartRun, runtime: RunRuntime, deps: CommandsDeps): 
     }
     throw error;
   }
-  await advanceLocked(runtime, runId);
+  await scheduleInstance(runtime, instance.instanceId);
   return deps.get(runId);
 }
 
-async function decide(
+function decisionPhase(row: RunNodeRow, decision: "pass" | "reject"): DecisionPhase {
+  if (row.state === "succeeded" && decision === "pass") return "already";
+  if (row.state === "rejected" && decision === "reject") return "already";
+  if (row.state !== "waiting_confirm") throw new InvalidStateError("节点不在 waiting_confirm");
+  return "waiting";
+}
+
+async function queueConfirmationPoint(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+  input: DecideInput,
+  now: Date,
+): Promise<void> {
+  if (row.session_id === null || row.session_id === "") {
+    throw new InvalidStateError("确认点缺少 session，无法续跑");
+  }
+  await runtime.deps.db.transaction(async (tx) => {
+    await runtime.store.setNodeQueuedForAnswer(tx, {
+      runId: run.id,
+      nodeId: row.node_id,
+      visit: row.visit,
+      pendingAnswer: { decision: input.decision, comment: input.comment },
+      now,
+    });
+    await runtime.store.setRunQueued(tx, run.id, {
+      currentNodeId: row.node_id,
+      queuedAt: now,
+      answeredAt: now,
+      continuationAt: null,
+      now,
+    });
+  });
+}
+
+async function applyConfirmNodeDecision(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+  node: WorkflowNode,
+  input: DecideInput,
+): Promise<void> {
+  if (input.decision === "pass") {
+    await runtime.settleNode(run, node, row, { state: "succeeded", message: input.comment ?? "" });
+  } else {
+    await runtime.settleNode(run, node, row, {
+      state: "rejected",
+      message: input.comment ?? "",
+      verdict: input.comment === null ? null : { decision: "reject", comment: input.comment },
+    });
+  }
+  const outcome = await advanceToReady(runtime, run.id);
+  if (outcome === "ready") {
+    await markRunReady(runtime, run.id, { answeredAt: runtime.deps.clock.now() });
+  }
+}
+
+async function decideLocked(
   input: DecideInput,
   runtime: RunRuntime,
   deps: CommandsDeps,
@@ -181,129 +256,142 @@ async function decide(
   if (run.state === "done") throw new InvalidStateError("run 已结束");
   const row = await runtime.store.findNode(runtime.deps.db, run.id, input.nodeId);
   if (row === null) throw new NotFoundError("run_node", `${run.id}/${input.nodeId}`);
-  if (row.state === "succeeded" && input.decision === "pass") return deps.get(run.id);
-  if (row.state === "rejected" && input.decision === "reject") return deps.get(run.id);
-  if (row.state !== "waiting_confirm") throw new InvalidStateError("节点不在 waiting_confirm");
+  if (decisionPhase(row, input.decision) === "already") return deps.get(run.id);
   const node = nodeById(runtime.graphFor(run), row.node_id);
   if (node === null) throw new NotFoundError("节点", row.node_id);
-  const confirmation = confirmationFromVerdict(row.verdict);
-  if (confirmation !== null) {
-    // 确认点：pass/reject 都续跑同一 session，不结算节点、不推进。
-    await runtime.withLock(run.id, async () => {
-      const fresh = await runtime.loadRun(run.id);
-      const freshRow = await runtime.store.findNode(runtime.deps.db, run.id, input.nodeId);
-      if (freshRow === null || freshRow.state !== "waiting_confirm") {
-        throw new InvalidStateError("节点不在 waiting_confirm");
-      }
-      const latest = confirmationFromVerdict(freshRow.verdict);
-      if (latest === null) throw new InvalidStateError("节点不是确认点");
-      const sessionId = freshRow.session_id;
-      if (sessionId === null || sessionId === "") {
-        throw new InvalidStateError("确认点缺少 session，无法续跑");
-      }
-      await runtime.dispatch(fresh, node, freshRow, {
-        resumeSessionId: sessionId,
-        confirmation: {
-          question: latest.question,
-          decision: input.decision,
-          comment: input.comment,
-          ...(latest.options === undefined ? {} : { options: latest.options }),
-        },
-      });
-    });
-    return deps.get(run.id);
+  const now = runtime.deps.clock.now();
+  if (confirmationFromVerdict(row.verdict) !== null) {
+    await queueConfirmationPoint(runtime, run, row, input, now);
+  } else {
+    await applyConfirmNodeDecision(runtime, run, row, node, input);
   }
-  await runtime.withLock(run.id, async () => {
-    const fresh = await runtime.loadRun(run.id);
-    if (input.decision === "pass") {
-      await runtime.settleNode(fresh, node, row, { state: "succeeded", message: input.comment ?? "" });
-      await runtime.deps.db.transaction((tx) =>
-        runtime.store.setRunProgress(tx, run.id, {
-          state: "running",
-          currentNodeId: run.current_node_id,
-          now: runtime.deps.clock.now(),
-        }),
-      );
-    } else {
-      await runtime.settleNode(fresh, node, row, {
-        state: "rejected",
-        message: input.comment ?? "",
-        verdict: input.comment === null ? null : { decision: "reject", comment: input.comment },
-      });
-    }
-    await advanceLocked(runtime, run.id);
-  });
+  await scheduleInstance(runtime, run.instance_id);
   return deps.get(run.id);
 }
 
-/** 人工续跑：同一 task 重开 attempt，run_node 回到 dispatched。 */
+async function decide(
+  input: DecideInput,
+  runtime: RunRuntime,
+  deps: CommandsDeps,
+): Promise<RunDetail> {
+  return runtime.withLock(input.runId, () => decideLocked(input, runtime, deps));
+}
+
+/** 人工续跑状态分类：已排队/已派发视为幂等完成；其余非 waiting_resume 非法。 */
+function resumePhase(run: RunRow, row: RunNodeRow): "already" | "waiting" {
+  if (row.state === "dispatched") return "already";
+  if (
+    row.state === "queued"
+    && run.state === "queued"
+    && row.task_id !== null
+    && row.pending_answer === null
+  ) {
+    return "already";
+  }
+  if (row.state !== "waiting_resume" || run.state !== "waiting_resume") {
+    throw new InvalidStateError("node_not_waiting_resume");
+  }
+  return "waiting";
+}
+
+async function assertResumeDispatchable(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+): Promise<void> {
+  if (row.task_id === null) throw new InvalidStateError("task_missing");
+  const sessionId = row.session_id;
+  if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
+  const harnessId = run.harness_id;
+  if (harnessId === null) throw new InvalidStateError("harness_missing");
+  const harness = await runtime.deps.harnessRead.get(harnessId);
+  if (!harness.enabled || harness.clientId !== run.client_id) {
+    throw new InvalidStateError("instance_not_dispatchable");
+  }
+  if (!(await runtime.deps.instance.isDispatchable(run.instance_id, run.client_id))) {
+    throw new InvalidStateError("instance_not_dispatchable");
+  }
+  const snapshot = await runtime.deps.scheduler.inspect(row.task_id);
+  if (snapshot.clientId !== run.client_id) throw new TaskNotFoundError(row.task_id);
+  if (!isTimeoutTask(snapshot)) throw new InvalidStateError("task_not_resumable");
+}
+
+async function queueResume(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+  now: Date,
+): Promise<void> {
+  await runtime.deps.db.transaction(async (tx) => {
+    await runtime.store.setNodeQueuedForResume(tx, {
+      runId: run.id,
+      nodeId: row.node_id,
+      visit: row.visit,
+      now,
+    });
+    await runtime.store.setRunQueued(tx, run.id, {
+      currentNodeId: row.node_id,
+      queuedAt: now,
+      answeredAt: now,
+      continuationAt: null,
+      now,
+    });
+  });
+}
+
+async function resumeLocked(
+  input: ResumeNodeInput,
+  runtime: RunRuntime,
+  deps: CommandsDeps,
+): Promise<RunDetail> {
+  const run = await runtime.loadRun(input.runId);
+  const row = await runtime.store.findNode(runtime.deps.db, run.id, input.nodeId);
+  if (row === null) throw new NotFoundError("run_node", `${run.id}/${input.nodeId}`);
+  if (resumePhase(run, row) === "already") return deps.get(run.id);
+  await assertResumeDispatchable(runtime, run, row);
+  const now = runtime.deps.clock.now();
+  await queueResume(runtime, run, row, now);
+  await scheduleInstance(runtime, run.instance_id);
+  return deps.get(run.id);
+}
+
+/** 人工续跑：把 done(timeout) 的同一 task 重新排队；获得执行位后再重开 attempt。 */
 async function resumeNode(
   input: ResumeNodeInput,
   runtime: RunRuntime,
   deps: CommandsDeps,
 ): Promise<RunDetail> {
-  return runtime.withLock(input.runId, async () => {
-    const run = await runtime.loadRun(input.runId);
-    const row = await runtime.store.findNode(runtime.deps.db, run.id, input.nodeId);
-    if (row === null) throw new NotFoundError("run_node", `${run.id}/${input.nodeId}`);
-    if (row.state === "dispatched") return deps.get(run.id);
-    if (row.state !== "waiting_resume" || run.state !== "waiting_resume") {
-      throw new InvalidStateError("node_not_waiting_resume");
-    }
-    if (row.task_id === null) throw new InvalidStateError("task_missing");
-    const sessionId = row.session_id;
-    if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
-
-    const harnessId = run.harness_id;
-    if (harnessId === null) throw new InvalidStateError("harness_missing");
-    const harness = await runtime.deps.harnessRead.get(harnessId);
-    if (!harness.enabled || harness.clientId !== run.client_id) {
-      throw new InvalidStateError("instance_not_dispatchable");
-    }
-    if (!(await runtime.deps.instance.isDispatchable(run.instance_id, run.client_id))) {
-      throw new InvalidStateError("instance_not_dispatchable");
-    }
-
-    await runtime.deps.scheduler.resumeTask(run.client_id, row.task_id, sessionId);
-    const now = runtime.deps.clock.now();
-    await runtime.deps.db.transaction(async (tx) => {
-      await runtime.store.setNodeResumed(tx, {
-        runId: run.id,
-        nodeId: row.node_id,
-        visit: row.visit,
-        now,
-      });
-      await runtime.store.setRunProgress(tx, run.id, {
-        state: "running",
-        currentNodeId: row.node_id,
-        now,
-      });
-    });
-    return deps.get(run.id);
-  });
+  return runtime.withLock(input.runId, () => resumeLocked(input, runtime, deps));
 }
 
-async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, actor?: string): Promise<RunDetail> {  const run = await runtime.loadRun(runId);
-  if (run.state === "done") return deps.get(run.id);
-  await runtime.withLock(run.id, async () => {
-    const fresh = await runtime.loadRun(run.id);
-    if (fresh.state === "done") return;
-    const row =
-      fresh.current_node_id === null
-        ? null
-        : await runtime.store.findNode(runtime.deps.db, fresh.id, fresh.current_node_id);
-    const node = row === null ? null : nodeById(runtime.graphFor(fresh), row.node_id);
-    if (row !== null && node !== null && row.state !== "succeeded" && row.state !== "rejected" && row.state !== "failed") {
-      await runtime.settleNode(fresh, node, row, {
-        state: "failed",
-        message: actor === undefined ? "运行已取消" : `运行已取消（${actor}）`,
-        error: { code: "cancelled", message: "运行已取消" },
-      });
-    }
-    await runtime.finish(fresh.id, "cancelled", { code: "cancelled", message: "运行已取消" }, null);
+async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, actor?: string): Promise<RunDetail> {
+  await runtime.withLock(runId, async () => {
+    const initial = await runtime.loadRun(runId);
+    if (initial.state === "done") return;
+    await runtime.withInstanceLock(initial.instance_id, async () => {
+      const fresh = await runtime.loadRun(runId);
+      if (fresh.state === "done") return;
+      const row =
+        fresh.current_node_id === null
+          ? null
+          : await runtime.store.findNode(runtime.deps.db, fresh.id, fresh.current_node_id);
+      const node = row === null ? null : nodeById(runtime.graphFor(fresh), row.node_id);
+      const taskId = row !== null && row.state === "dispatched" ? row.task_id : null;
+      if (taskId !== null) {
+        await runtime.deps.scheduler.cancelTasks([taskId]);
+      }
+      if (row !== null && node !== null && row.state !== "succeeded" && row.state !== "rejected" && row.state !== "failed") {
+        await runtime.settleNode(fresh, node, row, {
+          state: "failed",
+          message: actor === undefined ? "运行已取消" : `运行已取消（${actor}）`,
+          error: { code: "cancelled", message: "运行已取消" },
+        });
+      }
+      await runtime.finish(fresh.id, "cancelled", { code: "cancelled", message: "运行已取消" }, null);
+    });
+    await scheduleInstance(runtime, initial.instance_id);
   });
-  await runtime.deps.scheduler.cancelInstances([run.instance_id]);
-  return deps.get(run.id);
+  return deps.get(runId);
 }
 
 /** 批量设置列表可见性：先锁全部目标行，任一缺失或非 done 则整批不写。 */

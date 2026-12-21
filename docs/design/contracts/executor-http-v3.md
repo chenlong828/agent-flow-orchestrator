@@ -686,7 +686,7 @@ type ArchiveAck = {
 | 结果 `error.code` 约定值 | `session_log_too_large`；归档超限记 `archive_too_large`（`archive_state`，不进结果体） |
 | 常量 | `maxSessionLogBytes`、`maxArchiveBytes`、`maxArchiveEntries`、`maxArchiveUncompressedBytes` |
 | 承诺 | `C-10`（task-space）、`C-11`（日志先于结果 + 空日志）、`C-12`（后台归档）、`C-13`（结果信号与 MCP 挂载）、`C-14`（signals 出现条件与预算）、`C-15`（确认点、回退重跑与 session 续跑）、`C-16`（观测面地址自报）、`C-17`（run 与会话关联） |
-| `TaskRequest.resultSignal` | 可选；review 节点由 `CMP-run` 下发；调度器视为 opaque JSON 持久化并透传，纳入 `S-05` 稳定内容；上限 8 KiB（`validateDraft`） |
+| `TaskRequest.resultSignal` | 可选；review 节点由 `CMP-run-orchestrator` 下发；调度器视为 opaque JSON 持久化并透传，纳入 `S-05` 稳定内容；上限 8 KiB（`validateDraft`） |
 | `TaskRequest.confirmation` | 可选；review 节点额外挂载 `mcp__agentflow__confirm`，`kind=confirmation_request`、`required=false`；与 `resultSignal` 一起冻结、一起透传，纳入 `S-05`；上限 8 KiB（`validateDraft`） |
 | `TaskRequest.resumeSessionId` | 可选；确认点、超时续跑或回退重跑：存在时 client 用 `session/resume` 续跑同一 session，不再新建 |
 | `TaskResult.signals` | 可选；`succeeded` 且采集到合法信号时出现；与 `message` 共享 `maxResultBytes` 预算 |

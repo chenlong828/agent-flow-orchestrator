@@ -8,7 +8,7 @@ import { createTestContext, type TestContext } from "../../helpers/app.ts";
 import { createFileStore, systemClock, uuidv7Ids } from "../../../src/core/platform/index.ts";
 import { createRunService } from "../../../src/components/run/index.ts";
 import type { SchedulerHandle } from "../../../src/components/scheduler/index.ts";
-import type { EnqueueInput, TaskResult } from "../../../src/components/scheduler/types.ts";
+import type { EnqueueInput, TaskResult, TaskSnapshot } from "../../../src/components/scheduler/types.ts";
 import type { WorkflowGraph } from "../../../src/components/workflow/index.ts";
 
 let ctx: TestContext;
@@ -64,22 +64,31 @@ function graphConfirm(expertId: string): WorkflowGraph {
 }
 
 type FakeSchedulerOptions = {
+  clientId?: string;
   capabilities?: string[];
   lastPollAt?: string | null;
 };
 
 function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
   cancelled: string[];
+  cancelledTasks: string[];
   enqueued: EnqueueInput[];
   resumed: { taskId: string; sessionId: string }[];
 } {
   let counter = 0;
-  const tasks = new Map<string, { state: string }>();
+  type FakeTask = {
+    state: "queued" | "dispatched" | "done";
+    outcome?: TaskSnapshot["outcome"];
+    error?: TaskSnapshot["error"];
+  };
+  const tasks = new Map<string, FakeTask>();
   const cancelled: string[] = [];
+  const cancelledTasks: string[] = [];
   const enqueued: EnqueueInput[] = [];
   const resumed: { taskId: string; sessionId: string }[] = [];
   return {
     cancelled,
+    cancelledTasks,
     enqueued,
     resumed,
     enqueue: async (input: EnqueueInput) => {
@@ -98,7 +107,16 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
     notifyClient: () => {},
     acceptResult: async (_clientId: string, result: TaskResult) => {
       const task = tasks.get(result.taskId);
-      if (task !== undefined) task.state = "done";
+      if (task !== undefined) {
+        task.state = "done";
+        task.outcome =
+          result.status === "succeeded"
+            ? "succeeded"
+            : result.status === "cancelled"
+              ? "cancelled"
+              : "failed";
+        task.error = result.error ?? undefined;
+      }
       return { taskId: result.taskId, accepted: true };
     },
     resumeTask: async (_clientId: string, taskId: string, sessionId: string) => {
@@ -116,20 +134,29 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
         updatedAt: "",
       };
     },
-    inspect: async (taskId: string) => ({
-      taskId,
-      instanceId: "",
-      clientId: "",
-      nodeId: "",
-      attempt: 1,
-      state: (tasks.get(taskId)?.state ?? "queued") as "queued" | "dispatched" | "done",
-      skillSetDigest: "",
-      createdAt: "",
-      updatedAt: "",
-    }),
+    inspect: async (taskId: string) => {
+      const task = tasks.get(taskId);
+      return {
+        taskId,
+        instanceId: "",
+        clientId: options.clientId ?? "run-client",
+        nodeId: "",
+        attempt: 1,
+        state: (task?.state ?? "queued") as "queued" | "dispatched" | "done",
+        ...(task?.outcome === undefined ? {} : { outcome: task.outcome }),
+        ...(task?.error === undefined ? {} : { error: task.error }),
+        skillSetDigest: "",
+        createdAt: "",
+        updatedAt: "",
+      };
+    },
     cancelInstances: async (ids: string[]) => {
       cancelled.push(...ids);
       return { requested: ids.length };
+    },
+    cancelTasks: async (taskIds: string[]) => {
+      cancelledTasks.push(...taskIds);
+      return { requested: taskIds.length };
     },
     poll: async () => ({ tasks: [], stop: false, cancelInstances: [], nextPollAfterMs: 0 }),
     requestStop: async () => {},
@@ -143,6 +170,7 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
       })),
   } as unknown as SchedulerHandle & {
     cancelled: string[];
+    cancelledTasks: string[];
     enqueued: EnqueueInput[];
     resumed: { taskId: string; sessionId: string }[];
   };
@@ -188,7 +216,7 @@ async function makeHarness(
   });
   const directory = await mkdtemp(join(tmpdir(), "agentflow-run-"));
   directories.push(directory);
-  const scheduler = fakeScheduler(schedulerOptions);
+  const scheduler = fakeScheduler({ ...schedulerOptions, clientId });
   const runService = createRunService({
     db: ctx.db,
     clock: systemClock,
@@ -254,7 +282,11 @@ async function report(
     stopReason: null,
     usage: null,
     ...(signals === undefined ? {} : { signals }),
-    error: status === "succeeded" ? null : { class: "runtime", code: "failed", message: "失败" },
+    error: status === "succeeded"
+      ? null
+      : status === "timeout"
+        ? { class: "timeout", code: "timeout", message: "超时" }
+        : { class: "runtime", code: "failed", message: "失败" },
   });
 }
 
@@ -287,7 +319,7 @@ afterAll(async () => {
 
 ctx = await createTestContext();
 
-describe("CMP-run 启动与推进", () => {
+describe("CMP-run-orchestrator 启动与推进", () => {
   test("start 派发首节点；逐节点推进到 end 并结算 succeeded", async () => {
     const h = await makeHarness(graphLinear);
     const run = await h.runService.start({
@@ -381,28 +413,38 @@ describe("CMP-run 启动与推进", () => {
     expect((await h.runService.get(run.runId)).outcome).toBe("failed");
   });
 
-  test("同一工作区第二次启动返回 run_conflict", async () => {
-    const h = await makeHarness(graphLinear, "/work/conflict");
-    await h.runService.start({
+  test("同一工作区第二次启动进入 queued，前一个运行结束后被选中", async () => {
+    const h = await makeHarness(graphLinear, "/work/queue");
+    const first = await h.runService.start({
       workflowId: h.workflowId,
       harnessId: h.harnessId,
-      workspacePath: "/work/conflict",
+      workspacePath: "/work/queue",
       intentMarkdown: "x",
       actor: null,
     });
-    await expect(
-      h.runService.start({
-        workflowId: h.workflowId,
-        harnessId: h.harnessId,
-        workspacePath: "/work/conflict",
-        intentMarkdown: "y",
+    const second = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/queue",
+      intentMarkdown: "y",
       actor: null,
-      }),
-    ).rejects.toMatchObject({ code: "run_conflict" });
+    });
+    expect(first.state).toBe("running");
+    expect(second.state).toBe("queued");
+    expect(second.nodes[0]?.state).toBe("queued");
+
+    await driveSucceeded(h, first.runId, 1);
+    expect((await h.runService.get(second.runId)).state).toBe("queued");
+
+    await driveSucceeded(h, first.runId, 2);
+    expect((await h.runService.get(first.runId)).state).toBe("done");
+    const selected = await h.runService.get(second.runId);
+    expect(selected.state).toBe("running");
+    expect(selected.nodes.find((node) => node.nodeId === "n1")?.state).toBe("dispatched");
   });
 });
 
-describe("CMP-run prompt 的技能引导", () => {
+describe("CMP-run-orchestrator prompt 的技能引导", () => {
   async function startLinear(h: Awaited<ReturnType<typeof makeHarness>>, workspacePath: string) {
     return h.runService.start({
       workflowId: h.workflowId,
@@ -436,7 +478,7 @@ describe("CMP-run prompt 的技能引导", () => {
   });
 });
 
-describe("CMP-run 判定与回退", () => {
+describe("CMP-run-orchestrator 判定与回退", () => {
   test("review fail 沿回退边重跑目标节点", async () => {
     const h = await makeHarness(graphReview);
     const run = await h.runService.start({
@@ -530,7 +572,7 @@ describe("CMP-run 判定与回退", () => {
   });
 });
 
-describe("CMP-run 人工确认与取消", () => {
+describe("CMP-run-orchestrator 人工确认与取消", () => {
   test("confirm 节点等待决策；pass 后继续", async () => {
     const h = await makeHarness(graphConfirm);
     const run = await h.runService.start({
@@ -633,11 +675,11 @@ describe("CMP-run 人工确认与取消", () => {
     const detail = await h.runService.cancel(run.runId, "tester");
     expect(detail.state).toBe("done");
     expect(detail.outcome).toBe("cancelled");
-    expect(h.scheduler.cancelled).toHaveLength(1);
+    expect(h.scheduler.cancelledTasks).toHaveLength(1);
   });
 });
 
-describe("CMP-run 超时续跑", () => {
+describe("CMP-run-orchestrator 超时续跑", () => {
   test("TC-RUN-017 timeout 带 session 进入 waiting_resume；resumeNode 重开同一 task 并继续", async () => {
     const h = await makeHarness(graphLinear);
     const started = await h.runService.start({
@@ -730,7 +772,7 @@ describe("CMP-run 超时续跑", () => {
   });
 });
 
-describe("CMP-run 制品与归档", () => {
+describe("CMP-run-orchestrator 制品与归档", () => {
   test("日志同键重传：created / unchanged / replaced", async () => {
     const h = await makeHarness(graphLinear);
     const run = await h.runService.start({
@@ -827,7 +869,7 @@ describe("CMP-run 制品与归档", () => {
   });
 });
 
-describe("CMP-run 归档电平（取消与超时）", () => {
+describe("CMP-run-orchestrator 归档电平（取消与超时）", () => {
   test("从未有成功节点的取消 run 不下发归档请求", async () => {
     const h = await makeHarness(graphLinear);
     const run = await h.runService.start({
@@ -895,7 +937,7 @@ describe("CMP-run 归档电平（取消与超时）", () => {
   });
 });
 
-describe("CMP-run 初始资料（图片）", () => {
+describe("CMP-run-orchestrator 初始资料（图片）", () => {
   const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
     "base64",
@@ -1017,5 +1059,258 @@ describe("CMP-run 初始资料（图片）", () => {
     await expect(
       h.runService.stageInput({ name: "x.txt", mediaType: "text/plain", bytes: Buffer.from("hello") }),
     ).rejects.toThrow();
+  });
+});
+
+describe("同工作区排队与人工等待调度（REQ-0011）", () => {
+  async function linearWorkflow(expertId: string): Promise<string> {
+    const created = await ctx.workflowService.create({
+      name: `线性-${Math.random().toString(16).slice(2, 8)}`,
+      type: "研发",
+      description: "",
+      graph: graphLinear(expertId),
+    });
+    return created.id;
+  }
+
+  test("TC-RUN-041 人工等待释放工作区；答复后等当前节点结束再按答复优先恢复", async () => {
+    const h = await makeHarness(graphConfirm, "/work/sched-human");
+    const linearId = await linearWorkflow(h.expertId);
+    const first = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-human",
+      intentMarkdown: "甲",
+      actor: null,
+    });
+    expect(first.state).toBe("running");
+    await driveSucceeded(h, first.runId, 1);
+    expect((await h.runService.get(first.runId)).state).toBe("waiting_confirm");
+
+    const second = await h.runService.start({
+      workflowId: linearId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-human",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    expect(second.state).toBe("running");
+
+    const enqueuedBefore = h.scheduler.enqueued.length;
+    const decided = await h.runService.decide({
+      runId: first.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: null,
+      actor: null,
+    });
+    expect(decided.state).toBe("queued");
+    expect(h.scheduler.enqueued.length).toBe(enqueuedBefore);
+    expect((await h.runService.get(second.runId)).state).toBe("running");
+
+    await driveSucceeded(h, second.runId, 1);
+    const firstAfter = await h.runService.get(first.runId);
+    expect(firstAfter.state).toBe("running");
+    expect(firstAfter.nodes.find((node) => node.nodeId === "n3")?.state).toBe("dispatched");
+    const secondAfter = await h.runService.get(second.runId);
+    expect(secondAfter.state).toBe("queued");
+    expect(secondAfter.nodes.find((node) => node.nodeId === "n2")?.state).toBe("queued");
+
+    await driveSucceeded(h, first.runId, 1);
+    expect((await h.runService.get(first.runId)).state).toBe("done");
+    const secondSelected = await h.runService.get(second.runId);
+    expect(secondSelected.state).toBe("running");
+    expect(secondSelected.nodes.find((node) => node.nodeId === "n2")?.state).toBe("dispatched");
+  });
+
+  test("TC-RUN-042 多个已答复按答复时间先后恢复；无答复时当前 run 继续", async () => {
+    const h = await makeHarness(graphConfirm, "/work/sched-answers");
+    const linearId = await linearWorkflow(h.expertId);
+    const first = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-answers",
+      intentMarkdown: "甲",
+      actor: null,
+    });
+    await driveSucceeded(h, first.runId, 1);
+    const second = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-answers",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    await driveSucceeded(h, second.runId, 1);
+    const third = await h.runService.start({
+      workflowId: linearId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-answers",
+      intentMarkdown: "丙",
+      actor: null,
+    });
+    expect(third.state).toBe("running");
+
+    await h.runService.decide({
+      runId: second.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: null,
+      actor: null,
+    });
+    await Bun.sleep(5);
+    await h.runService.decide({
+      runId: first.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: null,
+      actor: null,
+    });
+
+    await driveSucceeded(h, third.runId, 1);
+    expect((await h.runService.get(second.runId)).state).toBe("running");
+    expect((await h.runService.get(first.runId)).state).toBe("queued");
+
+    await driveSucceeded(h, second.runId, 1);
+    expect((await h.runService.get(second.runId)).state).toBe("done");
+    expect((await h.runService.get(first.runId)).state).toBe("running");
+
+    await driveSucceeded(h, first.runId, 1);
+    expect((await h.runService.get(first.runId)).state).toBe("done");
+    const thirdAfter = await h.runService.get(third.runId);
+    expect(thirdAfter.state).toBe("running");
+    expect(thirdAfter.nodes.find((node) => node.nodeId === "n2")?.state).toBe("dispatched");
+  });
+
+  test("TC-RUN-043 waiting_resume 释放执行位；续跑在当前节点结束后优先恢复", async () => {
+    const h = await makeHarness(graphLinear, "/work/sched-resume");
+    const first = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-resume",
+      intentMarkdown: "甲",
+      actor: null,
+    });
+    await driveSucceeded(h, first.runId, 1);
+    const waitingTaskId = await dispatchedTaskId(h.runService, first.runId);
+    await attachLog(h.runService, waitingTaskId);
+    await report(h.runService, h.clientId, waitingTaskId, "timeout", "超时", "session-wait");
+    expect((await h.runService.get(first.runId)).state).toBe("waiting_resume");
+
+    const second = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-resume",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    expect(second.state).toBe("running");
+
+    const resumed = await h.runService.resumeNode({
+      runId: first.runId,
+      nodeId: "n2",
+      actor: null,
+    });
+    expect(resumed.state).toBe("queued");
+    expect(h.scheduler.resumed).toEqual([]);
+
+    await driveSucceeded(h, second.runId, 1);
+    expect((await h.runService.get(first.runId)).state).toBe("running");
+    expect(h.scheduler.resumed).toEqual([
+      { taskId: waitingTaskId, sessionId: "session-wait" },
+    ]);
+    const secondAfter = await h.runService.get(second.runId);
+    expect(secondAfter.state).toBe("queued");
+    expect(secondAfter.nodes.find((node) => node.nodeId === "n2")?.state).toBe("queued");
+  });
+
+  test("TC-RUN-044 取消排队 run 不影响运行中的 run；取消运行中的 run 释放给下一条", async () => {
+    const h = await makeHarness(graphLinear, "/work/sched-cancel");
+    const first = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-cancel",
+      intentMarkdown: "甲",
+      actor: null,
+    });
+    const firstTask = await dispatchedTaskId(h.runService, first.runId);
+    const second = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-cancel",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    const third = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-cancel",
+      intentMarkdown: "丙",
+      actor: null,
+    });
+    expect(second.state).toBe("queued");
+    expect(third.state).toBe("queued");
+    const queuedList = await h.runService.list({
+      states: ["queued"],
+      page: { limit: 10, offset: 0 },
+    });
+    expect(queuedList.items.map((item) => item.runId).sort()).toEqual(
+      [second.runId, third.runId].sort(),
+    );
+
+    const cancelledSecond = await h.runService.cancel(second.runId, "tester");
+    expect(cancelledSecond.state).toBe("done");
+    expect(cancelledSecond.outcome).toBe("cancelled");
+    expect(h.scheduler.cancelledTasks).toEqual([]);
+    expect((await h.runService.get(first.runId)).state).toBe("running");
+
+    const cancelledFirst = await h.runService.cancel(first.runId, "tester");
+    expect(cancelledFirst.state).toBe("done");
+    expect(h.scheduler.cancelledTasks).toEqual([firstTask]);
+    const thirdSelected = await h.runService.get(third.runId);
+    expect(thirdSelected.state).toBe("running");
+    expect(thirdSelected.nodes.find((node) => node.nodeId === "n1")?.state).toBe("dispatched");
+  });
+});
+
+describe("回退与重启恢复（REQ-0011）", () => {
+  test("TC-RUN-047 重启扫描补结算已接受任务；当前 run 继续、排队 run 保持顺序", async () => {
+    const h = await makeHarness(graphLinear, "/work/sched-recover");
+    const first = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-recover",
+      intentMarkdown: "甲",
+      actor: null,
+    });
+    const second = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/sched-recover",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    expect(second.state).toBe("queued");
+    const firstTask = await dispatchedTaskId(h.runService, first.runId);
+    await h.scheduler.acceptResult(h.clientId, {
+      taskId: firstTask,
+      attempt: 1,
+      status: "succeeded",
+      message: "重启前完成",
+      truncated: false,
+      stopReason: "end_turn",
+      usage: null,
+      error: null,
+    });
+
+    await h.runService.resumePending();
+    const recovered = await h.runService.get(first.runId);
+    expect(recovered.state).toBe("running");
+    expect(recovered.nodes.find((node) => node.nodeId === "n2")?.state).toBe("dispatched");
+    expect((await h.runService.get(second.runId)).state).toBe("queued");
+
+    await driveSucceeded(h, first.runId, 2);
+    expect((await h.runService.get(first.runId)).state).toBe("done");
+    expect((await h.runService.get(second.runId)).state).toBe("running");
   });
 });

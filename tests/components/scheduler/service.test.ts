@@ -571,7 +571,7 @@ describe("结果结算（S-08：失败不自动重派）", () => {
     ).rejects.toBeInstanceOf(InvalidStateError);
   });
 
-  test("TC-EXR-004 workspace 失败只结算同实例其余任务，实例保持可派发（无 blocked）", async () => {
+  test("TC-EXR-004 workspace 失败只结算同一 run/手工任务的其余任务，实例保持可派发（无 blocked）", async () => {
     const clientId = "node-workspace";
     await bindNode(clientId);
     const instanceId = await enroll(clientId);
@@ -905,7 +905,9 @@ describe("入队事务与唤醒顺序（派发原子性）", () => {
 });
 
 describe("提示词历史只读端口（API-62 数据来源）", () => {
-  test("时间窗内按创建时间升序返回，含同节点被替换的旧 task", async () => {
+  test("按 run 归属隔离，含同节点被替换的旧 task", async () => {
+    const runId = "0191f2f0-8888-7000-8000-000000000001";
+    const otherRunId = "0191f2f0-8888-7000-8000-000000000002";
     const clientId = "node-prompts";
     await bindNode(clientId);
     const instanceId = await enroll(clientId);
@@ -915,19 +917,24 @@ describe("提示词历史只读端口（API-62 数据来源）", () => {
     const taskSpacePath = taskSpaceOf(instanceId);
     const first = await scheduler.enqueue({
       tasks: [
-        { instanceId, nodeId: "n1", prompt: "初始提示词", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+        { instanceId, runId, nodeId: "n1", prompt: "初始提示词", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
       ],
     });
     advance(1000);
     const second = await scheduler.enqueue({
       tasks: [
-        { instanceId, nodeId: "n1", prompt: "确认后续跑", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+        { instanceId, runId, nodeId: "n1", prompt: "确认后续跑", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
       ],
     });
     advance(1000);
     await scheduler.enqueue({
       tasks: [
-        { instanceId, nodeId: "n2", prompt: "别的节点", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+        { instanceId, runId, nodeId: "n2", prompt: "别的节点", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
+      ],
+    });
+    await scheduler.enqueue({
+      tasks: [
+        { instanceId, runId: otherRunId, nodeId: "n1", prompt: "另一个运行", taskSpacePath, timeoutMs: 1800000, skillIds: [skillId] },
       ],
     });
     const otherInstance = await enroll("node-prompts-other");
@@ -935,6 +942,7 @@ describe("提示词历史只读端口（API-62 数据来源）", () => {
       tasks: [
         {
           instanceId: otherInstance,
+          runId: otherRunId,
           nodeId: "n1",
           prompt: "别的实例",
           taskSpacePath: taskSpaceOf(otherInstance),
@@ -944,12 +952,7 @@ describe("提示词历史只读端口（API-62 数据来源）", () => {
       ],
     });
 
-    const all = await scheduler.listTaskPrompts({
-      instanceId,
-      nodeId: "n1",
-      from: new Date("2026-11-11T00:00:00.000Z"),
-      to: new Date("2026-11-11T00:00:02.000Z"),
-    });
+    const all = await scheduler.listTaskPrompts({ runId, nodeId: "n1" });
     expect(all.map((item) => item.prompt)).toEqual(["初始提示词", "确认后续跑"]);
     expect(all[0]).toMatchObject({
       taskId: first.taskIds[0]!,
@@ -961,39 +964,286 @@ describe("提示词历史只读端口（API-62 数据来源）", () => {
     });
     expect(all[1]!.taskId).toBe(second.taskIds[0]!);
 
-    const windowed = await scheduler.listTaskPrompts({
-      instanceId,
-      nodeId: "n1",
-      from: new Date("2026-11-11T00:00:01.000Z"),
-      to: new Date("2026-11-11T00:00:02.000Z"),
-    });
-    expect(windowed.map((item) => item.prompt)).toEqual(["确认后续跑"]);
+    const other = await scheduler.listTaskPrompts({ runId: otherRunId, nodeId: "n1" });
+    expect(other.map((item) => item.prompt)).toEqual(["另一个运行", "别的实例"]);
 
-    const empty = await scheduler.listTaskPrompts({
-      instanceId,
-      nodeId: "n9",
-      from: new Date("2026-11-11T00:00:00.000Z"),
-      to: new Date("2026-11-11T00:01:00.000Z"),
-    });
+    const empty = await scheduler.listTaskPrompts({ runId, nodeId: "n9" });
     expect(empty).toEqual([]);
   });
 
-  test("非法 instanceId 与 nodeId 抛出校验错误", async () => {
+  test("非法 runId 与 nodeId 抛出校验错误", async () => {
     const { clock } = mutableClock();
     const scheduler = schedulerWith(clock);
-    const window = {
-      from: new Date("2026-11-11T00:00:00.000Z"),
-      to: new Date("2026-11-11T00:01:00.000Z"),
-    };
     await expect(
-      scheduler.listTaskPrompts({ instanceId: "not-uuid", nodeId: "n1", ...window }),
+      scheduler.listTaskPrompts({ runId: "not-uuid", nodeId: "n1" }),
     ).rejects.toBeInstanceOf(ValidationError);
     await expect(
       scheduler.listTaskPrompts({
-        instanceId: "0191f2f0-3333-7000-8000-000000000001",
+        runId: "0191f2f0-3333-7000-8000-000000000001",
         nodeId: "",
-        ...window,
       }),
     ).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("同工作区运行调度（REQ-0011）", () => {
+  test("TC-EXD-011 同实例 run 任务串行；手工任务保持同 digest 并发", async () => {
+    const clientId = "node-run-serial";
+    await bindNode(clientId);
+    const instanceId = await enroll(clientId);
+    const skillId = await createSkill("run 串行技能");
+    const { clock } = mutableClock();
+    const scheduler = schedulerWith(clock);
+    const enqueued = await scheduler.enqueue({
+      tasks: [
+        {
+          instanceId,
+          runId: "0191f2f0-aaaa-7000-8000-000000000001",
+          nodeId: "n1",
+          prompt: "运行甲",
+          taskSpacePath: taskSpaceOf(instanceId),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+        {
+          instanceId,
+          runId: "0191f2f0-aaaa-7000-8000-000000000002",
+          nodeId: "n1",
+          prompt: "运行乙",
+          taskSpacePath: taskSpaceOf(instanceId),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+      ],
+    });
+
+    const first = await poll(scheduler, clientId, 2);
+    expect(first.tasks).toHaveLength(1);
+    const firstTask = first.tasks[0]!;
+    await scheduler.acceptResult(clientId, {
+      taskId: firstTask.taskId,
+      attempt: 1,
+      status: "succeeded",
+      message: "完成",
+      truncated: false,
+      stopReason: "end_turn",
+      usage: null,
+      error: null,
+    });
+    const second = await poll(scheduler, clientId, 1);
+    expect(second.tasks).toHaveLength(1);
+    expect(second.tasks[0]!.taskId).not.toBe(firstTask.taskId);
+    expect(enqueued.taskIds).toContain(second.tasks[0]!.taskId);
+
+    const manualInstance = await enroll(clientId);
+    await scheduler.enqueue({
+      tasks: [
+        {
+          instanceId: manualInstance,
+          nodeId: "m1",
+          prompt: "手工一",
+          taskSpacePath: taskSpaceOf(manualInstance),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+        {
+          instanceId: manualInstance,
+          nodeId: "m2",
+          prompt: "手工二",
+          taskSpacePath: taskSpaceOf(manualInstance),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+      ],
+    });
+    expect((await poll(scheduler, clientId, 2)).tasks).toHaveLength(2);
+  });
+
+  test("TC-EXD-012 派发优先级：已答复 > 当前 run 延续（新结算优先）> 就绪 FIFO", async () => {
+    const clientId = "node-run-priority";
+    await bindNode(clientId);
+    const skillId = await createSkill("run 优先级技能");
+    const { clock } = mutableClock();
+    const scheduler = schedulerWith(clock);
+    const readyInstance = await enroll(clientId);
+    const oldContinuationInstance = await enroll(clientId);
+    const answeredInstance = await enroll(clientId);
+    const newContinuationInstance = await enroll(clientId);
+    const task = (instanceId: string, nodeId: string) => ({
+      instanceId,
+      nodeId,
+      prompt: nodeId,
+      taskSpacePath: taskSpaceOf(instanceId),
+      timeoutMs: 1000,
+      skillIds: [skillId],
+    });
+
+    await scheduler.enqueue({
+      tasks: [{ ...task(readyInstance, "ready"), runId: "0191f2f0-bbbb-7000-8000-000000000001" }],
+    });
+    await scheduler.enqueue({
+      tasks: [{
+        ...task(oldContinuationInstance, "continuation-old"),
+        runId: "0191f2f0-bbbb-7000-8000-000000000002",
+        continuationAt: new Date("2026-11-11T00:00:01.000Z"),
+      }],
+    });
+    await scheduler.enqueue({
+      tasks: [{
+        ...task(answeredInstance, "answered"),
+        runId: "0191f2f0-bbbb-7000-8000-000000000003",
+        answeredAt: new Date("2026-11-11T00:00:05.000Z"),
+      }],
+    });
+    await scheduler.enqueue({
+      tasks: [{
+        ...task(newContinuationInstance, "continuation-new"),
+        runId: "0191f2f0-bbbb-7000-8000-000000000004",
+        continuationAt: new Date("2026-11-11T00:00:10.000Z"),
+      }],
+    });
+
+    const decision = await poll(scheduler, clientId, 4);
+    expect(decision.tasks.map((item) => item.nodeId)).toEqual([
+      "answered",
+      "continuation-new",
+      "continuation-old",
+      "ready",
+    ]);
+  });
+
+  test("TC-EXD-013 跨实例不同 digest 可并发；同实例不同 digest 仍被门禁", async () => {
+    const clientId = "node-run-digest";
+    await bindNode(clientId);
+    const skillA = await createSkill("run digest 甲");
+    const skillB = await createSkill("run digest 乙");
+    const firstInstance = await enroll(clientId);
+    const secondInstance = await enroll(clientId);
+    const sharedInstance = await enroll(clientId);
+    const task = (instanceId: string, nodeId: string, skillId: string) => ({
+      instanceId,
+      nodeId,
+      prompt: nodeId,
+      taskSpacePath: taskSpaceOf(instanceId),
+      timeoutMs: 1000,
+      skillIds: [skillId],
+    });
+
+    await ctx.scheduler.enqueue({
+      tasks: [task(firstInstance, "a", skillA), task(secondInstance, "b", skillB)],
+    });
+    const first = await poll(ctx.scheduler, clientId, 2);
+    expect(first.tasks.map((item) => item.nodeId).sort()).toEqual(["a", "b"]);
+
+    const running = first.tasks.map((item) => ({
+      taskId: item.taskId,
+      instanceId: item.instanceId,
+      startedAt: "2026-11-11T00:00:00.000Z",
+    }));
+    await ctx.scheduler.enqueue({ tasks: [task(sharedInstance, "c", skillA)] });
+    await ctx.scheduler.enqueue({ tasks: [task(sharedInstance, "d", skillB)] });
+    const second = await poll(ctx.scheduler, clientId, 2, { running });
+    expect(second.tasks).toHaveLength(1);
+  });
+
+  test("TC-EXC-006 任务级取消只影响目标；排队任务直接取消", async () => {
+    const clientId = "node-task-cancel";
+    await bindNode(clientId);
+    const skillId = await createSkill("任务级取消技能");
+    const firstInstance = await enroll(clientId);
+    const secondInstance = await enroll(clientId);
+    const queuedInstance = await enroll(clientId);
+    const enqueued = await ctx.scheduler.enqueue({
+      tasks: [
+        {
+          instanceId: firstInstance,
+          nodeId: "c1",
+          prompt: "取消甲",
+          taskSpacePath: taskSpaceOf(firstInstance),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+        {
+          instanceId: secondInstance,
+          nodeId: "c2",
+          prompt: "不取消乙",
+          taskSpacePath: taskSpaceOf(secondInstance),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+      ],
+    });
+    await poll(ctx.scheduler, clientId, 2);
+
+    await expect(ctx.scheduler.cancelTasks([enqueued.taskIds[0]!])).resolves.toEqual({ requested: 1 });
+    const afterCancel = await poll(ctx.scheduler, clientId, 0);
+    expect(afterCancel.cancelInstances).toEqual([firstInstance]);
+
+    const queued = await ctx.scheduler.enqueue({
+      tasks: [{
+        instanceId: queuedInstance,
+        nodeId: "q1",
+        prompt: "排队取消",
+        taskSpacePath: taskSpaceOf(queuedInstance),
+        timeoutMs: 1000,
+        skillIds: [skillId],
+      }],
+    });
+    expect(await ctx.scheduler.cancelTasks([queued.taskIds[0]!])).toEqual({ requested: 1 });
+    expect(await ctx.scheduler.inspect(queued.taskIds[0]!)).toMatchObject({
+      state: "done",
+      outcome: "cancelled",
+    });
+  });
+});
+
+describe("工作区失败与同工作区其他 run（REQ-0011）", () => {
+  test("TC-EXR-008 workspace 失败不结算同实例其他 run 的排队任务", async () => {
+    const clientId = "node-run-workspace-fail";
+    await bindNode(clientId);
+    const skillId = await createSkill("run 失败技能");
+    const instanceId = await enroll(clientId);
+    await ctx.scheduler.enqueue({
+      tasks: [
+        {
+          instanceId,
+          runId: "0191f2f0-cccc-7000-8000-000000000001",
+          nodeId: "n1",
+          prompt: "甲",
+          taskSpacePath: taskSpaceOf(instanceId),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+        {
+          instanceId,
+          runId: "0191f2f0-cccc-7000-8000-000000000002",
+          nodeId: "n1",
+          prompt: "乙",
+          taskSpacePath: taskSpaceOf(instanceId),
+          timeoutMs: 1000,
+          skillIds: [skillId],
+        },
+      ],
+    });
+    const first = await poll(ctx.scheduler, clientId, 1);
+    expect(first.tasks).toHaveLength(1);
+    const firstTask = first.tasks[0]!;
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId: firstTask.taskId,
+      attempt: 1,
+      status: "failed",
+      message: "目录不可写",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "workspace", code: "workspace_missing", message: "目录不可写" },
+    });
+    expect(await ctx.scheduler.inspect(firstTask.taskId)).toMatchObject({
+      state: "done",
+      outcome: "failed",
+    });
+    const second = await poll(ctx.scheduler, clientId, 1);
+    expect(second.tasks).toHaveLength(1);
+    expect(second.tasks[0]!.taskId).not.toBe(firstTask.taskId);
   });
 });

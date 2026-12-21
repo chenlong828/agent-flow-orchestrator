@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-11-11
+updated: 2026-12-21
 flow: FLOW-EXE-SETTLE-001
 scenario: SCN-0202
 domain: 工作流编排
@@ -61,7 +61,7 @@ client 执行完任务后回报结果；调度器以第一份被接受的结果�
 3. `attempt` 不参与接受判定：重派后旧副本先交结果仍然算数（契约 §8 的既定代价）。
 4. 结算：按 [`CMP-scheduler` §4.5](../../../../components/scheduler/spec.md) 直接写入结局——失败/超时（含 `idle_timeout`）一律 `done(failed)`，**不自动回队**（用户 2026-11-11 裁决）；需要重跑由上游新建任务。
 5. 未回报重派：`now > dispatchedAt + timeoutMs + resultGraceMs`（60s）或 `now - client.lastPollAt > clientSilentMs`（120s）且**没有收到结果** → 回到 `queued`，`attempt + 1`，`notBefore = now + taskRetryDelayMs`（默认 5000ms）；超过 `taskMaxAttempts`（默认 3）后 `done(failed)`。
-7. 实例失败收敛：`failed(workspace)` → `CMP-instance.block`，同实例其余任务结算为失败，不再往该实例派发。
+7. 工作区失败收敛：`failed(workspace)` → 只结算同一 run 的其余 `queued`/`dispatched` 任务；其他 run 的任务保留，等自己被选中后执行；实例保持 `active`（无 `blocked`）。
 
 失败路径：
 
@@ -74,7 +74,7 @@ client 执行完任务后回报结果；调度器以第一份被接受的结果�
 
 - 契约：§4.2 `P-02` 语义与错误、§6 `S-02`/`S-08`、§8 失败与恢复矩阵、§4.2 #4 的错误码约定（`timeout` / `prompt_timeout` / `idle_timeout`）。
 - 重试策略表与阈值：`CMP-scheduler` 规格 §4.5；退避与次数来自 `CMP-config`。
-- `failed(workspace)` 后的实例摘除：`CMP-instance` 规格 §4.1。
+- `failed(workspace)` 的实例级语义：`CMP-instance` 规格 §4.1（不再摘除实例）；多 run 场景见 `SCN-0312`。
 
 ## 5 测试方案
 
@@ -83,7 +83,9 @@ client 执行完任务后回报结果；调度器以第一份被接受的结果�
 | R1 | `TC-EXR-001` | 首份 `succeeded` 结果 `accepted=true`，任务 `done(succeeded)`；重复上报 `accepted=false` 且结果不被覆盖；未知 `taskId` 返回 404 `task_not_found` |
 | R2 | `TC-EXR-002` | 失败/超时结果一律直接 `done(failed)`、不再派发：`timeout` + `idle_timeout`、`timeout` + `prompt_timeout`、`failed(runtime)`、`failed(asset)`、`failed(scheduler)` 各一例；重复上报只回 `accepted=false` |
 | R3 | `TC-EXR-003` | 未回报才回队：任务超过 `timeoutMs + resultGraceMs` 回队、`attempt+1`、快照字段不变；`attempt` 用尽后 `done(failed)`；退避期内不派发；静默回队与旧副本结果由补充用例 `TC-EXR-005` 覆盖 |
-| N1 | `TC-EXR-004` | `failed(workspace)` 只结算同实例其余 `queued` 任务，实例保持 `active`；同工作区再次入队可照常派发（不再有 `blocked`）；重派后旧副本先交结果仍被接受（首份为准） |
+| N1 | `TC-EXR-004` | `failed(workspace)` 只结算同一 run（本用例为手工任务）的其余 `queued` 任务，实例保持 `active`；同工作区再次入队可照常派发（不再有 `blocked`）；重派后旧副本先交结果仍被接受（首份为准） |
+
+补充用例：`TC-EXR-008` 同实例其他 run 的排队任务不被 workspace 失败结算（`REQ-0011`）。
 
 ## 6 覆盖边界
 
