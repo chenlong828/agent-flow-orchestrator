@@ -1846,7 +1846,7 @@ paths:
       operationId: startWorkflowRun
       x-api-id: API-42
       x-component-method: run.start
-      description: 按当前工作流定义冻结图快照并登记运行；工作区已有执行中的 run 时新 run 进入 `queued`，否则推进首节点。图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404。
+      description: 按当前工作流定义冻结图快照并登记运行，进入所属工作区队列；有空闲执行位时按选择规则推进首节点，否则保持 `queued`。图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404。
       requestBody:
         required: true
         content:
@@ -1855,7 +1855,7 @@ paths:
               "$ref": "#/components/schemas/RunStartRequest"
       responses:
         '201':
-          description: 运行已创建并派发首节点。
+          description: 运行已创建；可能已派发首节点，也可能保持 `queued` 等待工作区执行位。
           headers:
             Location:
               description: 新运行资源地址。
@@ -2000,7 +2000,7 @@ paths:
       operationId: cancelRun
       x-api-id: API-45
       x-component-method: run.cancel
-      description: 取消运行并下发实例级取消电平；重复取消幂等，已结束的运行原样返回。
+      description: 取消运行；只对目标运行的任务发起任务级取消，不影响同工作区其他运行；重复取消幂等，已结束的运行原样返回。
       responses:
         '200':
           description: 取消后的运行详情。
@@ -2027,7 +2027,7 @@ paths:
       operationId: decideRunNode
       x-api-id: API-46
       x-component-method: run.decide
-      description: "`confirm` 节点或 `confirmation_request` 确认点在 `waiting_confirm` 时可接受。`confirm` 节点：`pass` 继续 seq，`reject` 沿回退边退回祖先。确认点：`pass`/`reject` 都不结算、不推进，使用原 `sessionId` 创建 `resumeSessionId` 续跑任务，人工意见写入 prompt；同决策重复提交幂等，非等待状态返回 409 `invalid_state`。"
+      description: "`confirm` 节点或 `confirmation_request` 确认点在 `waiting_confirm` 时可接受。`confirm` 节点：`pass` 继续 seq，`reject` 沿回退边退回祖先。确认点：`pass`/`reject` 都不结算、不推进，答复冻结后运行进入 `queued`，取得工作区执行位时再使用原 `sessionId` 创建续跑任务，人工意见写入 prompt；同决策重复提交幂等，非等待状态返回 409 `invalid_state`。"
       requestBody:
         required: true
         content:
@@ -2064,7 +2064,7 @@ paths:
       operationId: resumeRunNode
       x-api-id: API-54
       x-component-method: run.resumeNode
-      description: "仅 `waiting_resume` 节点可调用：把同一任务的已超时 attempt 重开为下一 attempt，并写入节点回传的 `sessionId`，client 用 `session/resume` 继续。同一任务、同一节点 visit 不变；重复调用幂等，非等待状态返回 409 `invalid_state`。"
+      description: "仅 `waiting_resume` 节点可调用：节点进入 `queued`，取得工作区执行位后再把同一任务的已超时 attempt 重开为下一 attempt，并写入节点回传的 `sessionId`，client 用 `session/resume` 继续。空闲且无更高优先级时可能立即重开；同一任务、同一节点 visit 不变；重复调用幂等（已排队/已派发返回当前详情），非等待状态返回 409 `invalid_state`。"
       responses:
         '200':
           description: 续跑后的运行详情。

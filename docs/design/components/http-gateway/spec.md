@@ -204,6 +204,7 @@ updated: 2026-12-21
 | `API-62` | GET | `/runs/{id}/nodes/{nodeId}/prompts` | 节点历次提示词；按 `visit` 与实际下发顺序，同一 `visit` 可多条 | 200 `RunNodePromptList` |
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
+- `queued` 是正常非终态：`API-42` 创建的 run、`API-46` 的决策响应与 `API-54` 的续跑响应都可能返回 `state=queued`（例如工作区正忙）；接口不暴露队列位置或预计等待时间，UI 应按非终态展示并继续轮询。`API-44` 支持 `state=queued` 过滤。
 - `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容；`queued` 可作为状态过滤值。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
 - `API-44` 每项返回 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，含末尾省略号），由 `workflow_run.intent_markdown` 清洗截断生成，不缓存、不落库；列表仍不带完整 `intentMarkdown`。详情的 `RunDetail` 因继承 `RunSummary` 同时带 `intentPreview` 与完整 `intentMarkdown`，两者同源；旧客户端可忽略新字段，新 UI 在字段缺失时显示占位，不回调详情做 N+1。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。

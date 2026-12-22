@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: closed
-updated: 2026-12-21
+updated: 2026-12-22
 procedure: 2026-12-21-workspace-run-scheduling
 level: P1
 ---
@@ -46,6 +46,7 @@ level: P1
 | 迁移 | [`0004_workspace_run_scheduling.sql`](../../../db/migrations/0004_workspace_run_scheduling.sql)、[`0005_drop_active_run_index.sql`](../../../db/migrations/0005_drop_active_run_index.sql) |
 | 场景 | [`SCN-0312`](../../design/scenarios/workflow-orchestration/workflow-execution/workspace-run-queue-and-human-wait-scheduling/scenario.md) |
 | 需求 | [`REQ-0011`](../../requirements/REQ-0011-workspace-run-queue-and-human-wait-scheduling.md) |
+| UI 提案 | [`ui-proposal.md`](ui-proposal.md) |
 
 ## 5 偏差与待办
 
@@ -53,4 +54,5 @@ level: P1
 - 开发库在实现过程中曾先应用 0004；按只追加迁移纪律，旧索引删除放入 0005，未修改已应用的 0004。
 - 回滚到依赖旧活跃 run 索引的代码前需先收敛数据并重建索引（见 [`design.md`](design.md) §10）。
 - 未实现：同一工作区多个节点任务、fan-out 与按实例串行的放行策略、跨工作区迁移 run、同工作区手动调序、UI/client 展示改动。
+- UI 对接提案已整理：[`ui-proposal.md`](ui-proposal.md)；当前 UI 仓库仍需按提案接入 `RunState.queued`、活动态、排队横幅与文案修正。
 - `waiting_resume` 仍不自动续跑；队列调度只决定何时恢复，人工触发仍由 `resumeNode` 完成。

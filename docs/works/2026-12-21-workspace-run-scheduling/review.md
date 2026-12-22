@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: closed
-updated: 2026-12-21
+updated: 2026-12-22
 procedure: 2026-12-21-workspace-run-scheduling
 level: P1
 ---
@@ -55,5 +55,5 @@ level: P1
 |---|---|---|---|
 | `H-01` | 回滚到旧的单活跃 run 代码时需人工重建 `workflow_run_active_instance_key` 并先收敛多 run 数据 | 属于发布回滚操作，不影响本次前向实现与测试 | [`design.md`](design.md) §10；发布时执行 |
 | `H-02` | `fan-out` 与「带 `runId` 的任务在实例内串行」的兼容性 | `split`/`fanout` 属第二期；当前产品约束就是同一工作区一个节点任务 | `run-orchestrator/spec.md` §8 待定 |
-| `H-03` | UI 与 client 对新 `queued` 状态和任务级取消的展示/消费 | UI 是独立仓库；REST/OpenAPI 与执行面契约已给出 | `agent-flow-ui`、client 项目按各自流程接入 |
+| `H-03` | UI 与 client 对新 `queued` 状态和任务级取消的展示/消费 | UI 是独立仓库；REST/OpenAPI 与执行面契约已给出，UI 提案见 [`ui-proposal.md`](ui-proposal.md) | `agent-flow-ui`、client 项目按各自流程接入 |
 | `H-04` | `cancelTasks` 仍通过实例级 `cancelInstances` 电平回到 client，client 不按任务区分 | run 任务在同实例互斥，实例级电平不会同时取消其他 run 任务；改客户端协议超范围 | [`scheduler/spec.md`](../../design/components/scheduler/spec.md) §4.6/§4.9；后续如需要另立协议 |
