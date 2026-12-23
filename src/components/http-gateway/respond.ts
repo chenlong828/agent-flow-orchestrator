@@ -20,11 +20,11 @@ export type ImageContent = {
   stream: ReadableStream<Uint8Array>;
   sizeBytes: number;
   mediaType: string;
-  sha256: string;
+  sha256?: string;
   name: string;
 };
 
-/** 图片二进制响应：类型/长度/摘要/no-store/nosniff 一次写全。 */
+/** 图片二进制响应：类型/长度/no-store/nosniff；有摘要时附校验头。 */
 export function image(content: ImageContent): Response {
   return new Response(content.stream as unknown as BodyInit, {
     status: 200,
@@ -32,7 +32,7 @@ export function image(content: ImageContent): Response {
       "content-type": content.mediaType,
       "content-length": String(content.sizeBytes),
       "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(content.name)}`,
-      "x-checksum-sha256": content.sha256,
+      ...(content.sha256 === undefined ? {} : { "x-checksum-sha256": content.sha256 }),
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     },
@@ -76,6 +76,7 @@ const STATUS_BY_CODE: Record<AppError["code"], number> = {
   draft_expired: 410,
   payload_too_large: 413,
   unsupported_media_type: 415,
+  unsupported_file: 415,
   skill_md_too_large: 422,
   precondition_required: 428,
   task_not_found: 404,

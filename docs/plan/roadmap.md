@@ -23,6 +23,7 @@ updated: 2026-12-21
 
 **在办工序**
 
+- `2026-12-23-image-preview`（P2）：`REQ-0012` 运行/工作区文件图片原始字节预览；client 施工提案与编排侧 `API-69`/`API-70` 已交付，编排侧全量测试通过并产出 UI 交接；待用户转交 client 完成 `O-12`/`W-04` 与真实图片联调。见 [`client-proposal.md`](../works/2026-12-23-image-preview/client-proposal.md)、[`ui-handoff.md`](../works/2026-12-23-image-preview/ui-handoff.md)、[`brief.md`](../works/2026-12-23-image-preview/brief.md)。
 - `2026-11-17-ui-observability-layer`（P1，跨项目 UI 设计/已确认）：UI 文件/会话 Tab + BFF 流式 proposal 与调测 runbook；已确认方案 A/EventSource/30s，待 UI 项目实现与场景编号。见 [`proposal.md`](../works/2026-11-17-ui-observability-layer/proposal.md)、[`debug-runbook.md`](../works/2026-11-17-ui-observability-layer/debug-runbook.md)。
 - `2026-11-17-client-ui-handoff`（P2，跨项目交接，不绑定 REQ）：client 残余修复 + UI BFF 流式/文件 Tab/会话 Tab 任务清单；无 UI 核心联调已通过（文件、运行中 session/O-11、完成后 session/SSE、confirm/end、client 停机 504）。见 [`handoff.md`](../works/2026-11-17-client-ui-handoff/handoff.md)、[`E2E 输出`](../works/2026-11-17-client-ui-handoff/probe/e2e-core-output.txt)。
 - `2026-11-17-run-file-browser`（P1，剩余 UI/scenario）：orchestrator 文件/session 产品 API 已实现；剩余 UI 文件 Tab、UI BFF 流式、`SCN-0305`/`SCN-0303` 场景登记。见 [`brief.md`](../works/2026-11-17-run-file-browser/brief.md)、[`集成结果`](../works/2026-11-17-client-observability-integration/result.md)。

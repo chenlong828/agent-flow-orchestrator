@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（74 个），不含 `/healthz`；本文件共 75 个 operation、56 个 path。
+    - `x-api-count` 统计产品业务端点（76 个），不含 `/healthz`；本文件共 77 个 operation、58 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 74
+  x-api-count: 76
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -2371,6 +2371,127 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/runs/{id}/files/raw":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    - "$ref": "#/components/parameters/Id"
+    get:
+      tags:
+      - Run
+      summary: API-69 读取运行图片原始字节
+      operationId: getRunFileRaw
+      x-api-id: API-69
+      x-component-method: run.readFileRaw
+      description: 读取 task-space 或 workspace 内的图片原始字节；单张上限 8 MiB，首期支持 PNG/JPEG/GIF/WebP/BMP/AVIF（不含 SVG）。响应体不是 JSON；类型由 client 按实际字节魔数校验，编排侧校验响应头白名单、长度与能力。
+      parameters:
+      - name: root
+        in: query
+        required: false
+        description: 文件根；缺省 task-space。
+        schema:
+          type: string
+          enum:
+          - task-space
+          - workspace
+          default: task-space
+      - name: path
+        in: query
+        required: true
+        description: 相对 POSIX 路径，不能为空。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 图片原始字节；Content-Disposition 为 inline。
+          headers:
+            Content-Length:
+              description: 图片字节数。
+              schema:
+                type: integer
+            Cache-Control:
+              description: 固定 no-store。
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: 固定 nosniff。
+              schema:
+                type: string
+            Content-Disposition:
+              description: inline；文件名按请求路径最后一段安全编码。
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/bmp:
+              schema:
+                type: string
+                format: binary
+            image/avif:
+              schema:
+                type: string
+                format: binary
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          description: client 返回 file_permission_denied。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '410':
+          description: 运行记录已按保留策略清理（run_gone）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '413':
+          description: 图片超过 8 MiB；error.code=payload_too_large，details.limit=preview_image_bytes、details.maxBytes=8388608。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '415':
+          description: 不支持的图片类型或字节魔数不符；error.code=unsupported_file，details.reason=unsupported_image_format。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client 鉴权失败、非法响应或其它 4xx；error.code 保留 client 错误码或 client_observability_*。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 观测面不可达或超时（client_observability_unavailable）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
   "/api/v1/runs/{id}/nodes/{nodeId}/prompts":
     parameters:
     - "$ref": "#/components/parameters/Actor"
@@ -2763,6 +2884,112 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/ErrorResponse"
+  "/api/v1/clients/{clientId}/files/raw":
+    parameters:
+    - "$ref": "#/components/parameters/ClientId"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ClientWorkspace
+      summary: API-70 读取客户端工作区图片原始字节
+      operationId: getClientWorkspaceFileRaw
+      x-api-id: API-70
+      x-component-method: clientWorkspace.readFileRaw
+      description: 读取 client 运行用户可访问路径上的图片原始字节；单张上限 8 MiB，首期支持 PNG/JPEG/GIF/WebP/BMP/AVIF（不含 SVG）。路径必须是绝对、规范化的 POSIX 路径；响应体不是 JSON。
+      parameters:
+      - name: path
+        in: query
+        required: true
+        description: 绝对、规范化的 POSIX 路径。
+        schema:
+          type: string
+          maxLength: 1024
+      responses:
+        '200':
+          description: 图片原始字节；Content-Disposition 为 inline。
+          headers:
+            Content-Length:
+              description: 图片字节数。
+              schema:
+                type: integer
+            Cache-Control:
+              description: 固定 no-store。
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: 固定 nosniff。
+              schema:
+                type: string
+            Content-Disposition:
+              description: inline；文件名按请求路径最后一段安全编码。
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/bmp:
+              schema:
+                type: string
+                format: binary
+            image/avif:
+              schema:
+                type: string
+                format: binary
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          description: client 返回 file_permission_denied，或工作区文件面关闭（workspace_files_disabled）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '413':
+          description: 图片超过 8 MiB；error.code=payload_too_large，details.limit=preview_image_bytes、details.maxBytes=8388608。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '415':
+          description: 不支持的图片类型或字节魔数不符；error.code=unsupported_file，details.reason=unsupported_image_format。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client HTTP 面返回其它 4xx、鉴权失败或非法响应；error.code 保留 client 错误码或 client_observability_*。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 不可达或超时（client_observability_unavailable）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
   "/api/v1/clients/{clientId}/directories":
     parameters:
     - "$ref": "#/components/parameters/ClientId"
@@ -2926,6 +3153,7 @@ components:
       - draft_expired
       - payload_too_large
       - unsupported_media_type
+      - unsupported_file
       - skill_md_too_large
       - precondition_required
       - package_unavailable

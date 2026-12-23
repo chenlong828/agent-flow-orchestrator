@@ -8,7 +8,7 @@ import { createHealth, systemClock, uuidv7Ids } from "../../../src/core/platform
 import { createClientWorkspaceService } from "../../../src/components/client-workspace/index.ts";
 import { createHttpApp } from "../../../src/components/http-gateway/index.ts";
 import type { ClientPresenceView, SchedulerPresenceRead } from "../../../src/components/scheduler/index.ts";
-import { call, createTestContext, type TestContext } from "../../helpers/app.ts";
+import { call, callRaw, createTestContext, type TestContext } from "../../helpers/app.ts";
 import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 
 const CLIENT_ID = "client-workspace-test";
@@ -21,11 +21,12 @@ let ctx: TestContext;
 type Calls = {
   list: { clientId: string; path?: string }[];
   read: { clientId: string; path: string }[];
+  raw: { clientId: string; path: string }[];
   create: { clientId: string; path: string }[];
 };
 
 function makeFiles(): { files: ClientWorkspaceFiles; calls: Calls } {
-  const calls: Calls = { list: [], read: [], create: [] };
+  const calls: Calls = { list: [], read: [], raw: [], create: [] };
   return {
     calls,
     files: {
@@ -49,6 +50,15 @@ function makeFiles(): { files: ClientWorkspaceFiles; calls: Calls } {
           encoding: "utf-8",
           binary: false,
           truncated: false,
+        };
+      },
+      readWorkspaceFileRaw: async (input) => {
+        calls.raw.push({ ...input });
+        const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        return {
+          stream: new Response(bytes).body as ReadableStream<Uint8Array>,
+          sizeBytes: bytes.byteLength,
+          mediaType: "image/png",
         };
       },
       createDirectory: async (input) => {
@@ -270,6 +280,121 @@ describe("SCN-0310 客户端工作区发现与登记", () => {
     const ok = await call(app, "GET", `/api/v1/clients/${CLIENT_ID}/files`);
     expect(ok.status).toBe(200);
     expect(calls.list).toHaveLength(1);
+  });
+
+  test("TC-CWS-005 API-70 图片原始字节、能力门禁与 client 错误映射", async () => {
+    const path = "/Users/tester/picture.png";
+    const expected = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const { files, calls } = makeFiles();
+    const app = makeApp({
+      files,
+      presence: seenPresence(["workspace-files", "file-preview-images"]),
+    });
+
+    const response = await callRaw(
+      app,
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("content-length")).toBe("8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-disposition")).toBe(
+      `inline; filename*=UTF-8''picture.png`,
+    );
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual(expected);
+    expect(calls.raw).toEqual([{ clientId: CLIENT_ID, path }]);
+
+    // 只声明 file-preview-images 时也可读取；不额外要求 workspace-files。
+    const previewOnly = makeApp({
+      files: makeFiles().files,
+      presence: seenPresence(["file-preview-images"]),
+    });
+    const previewOnlyResponse = await callRaw(
+      previewOnly,
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(previewOnlyResponse.status).toBe(200);
+
+    const missing = makeApp({
+      files: makeFiles().files,
+      presence: seenPresence(["workspace-files"]),
+    });
+    const noCapability = await call(
+      missing,
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(noCapability.status).toBe(409);
+    expect(noCapability.body.error).toMatchObject({
+      code: "client_unsupported",
+      details: { capability: "file-preview-images", reason: "capability_missing" },
+    });
+
+    const notSeen = makeApp({
+      files: makeFiles().files,
+      presence: {
+        presence: async (clientIds) =>
+          clientIds.map((clientId) => ({
+            clientId,
+            lastPollAt: null,
+            free: 1,
+            running: 0,
+            capabilities: [],
+          })),
+      },
+    });
+    const unseen = await call(
+      notSeen,
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(unseen.status).toBe(409);
+    expect(unseen.body.error.details).toMatchObject({
+      capability: "file-preview-images",
+      reason: "client_not_seen",
+    });
+
+    const missingPath = await call(
+      app,
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw`,
+    );
+    expect(missingPath.status).toBe(400);
+    expect(missingPath.body.error.code).toBe("validation_error");
+
+    const unsupportedFiles = makeFiles().files;
+    unsupportedFiles.readWorkspaceFileRaw = async () => {
+      throw new ClientObservabilityHttpError(415, "unsupported_file", "不支持的图片类型");
+    };
+    const unsupported = await call(
+      makeApp({
+        files: unsupportedFiles,
+        presence: seenPresence(["workspace-files", "file-preview-images"]),
+      }),
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(unsupported.status).toBe(415);
+    expect(unsupported.body.error.code).toBe("unsupported_file");
+
+    const tooLargeFiles = makeFiles().files;
+    tooLargeFiles.readWorkspaceFileRaw = async () => {
+      throw new ClientObservabilityHttpError(413, "payload_too_large", "图片过大");
+    };
+    const tooLarge = await call(
+      makeApp({
+        files: tooLargeFiles,
+        presence: seenPresence(["workspace-files", "file-preview-images"]),
+      }),
+      "GET",
+      `/api/v1/clients/${CLIENT_ID}/files/raw?path=${encodeURIComponent(path)}`,
+    );
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body.error.code).toBe("payload_too_large");
   });
 
   test("TC-CWS-004 未知 client、非法输入、重复与 client 错误映射", async () => {

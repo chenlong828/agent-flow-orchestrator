@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -104,8 +104,9 @@ updated: 2026-12-21
 | 409 | `referenced` | 删除时仍有引用；`details.references` 非空，可含 `type="run"` 的未终态运行；终态 run 不阻止删除 |
 | 409 | `file_conflict` | 草稿附件改名目标已存在；`details.path`、`newPath` |
 | 410 | `draft_expired` | 草稿记录仍在但已过期；`details.expiresAt` |
-| 413 | `payload_too_large` | 单文件/文件数/包总量/草稿总量超限；`details.limit` |
+| 413 | `payload_too_large` | 单文件/文件数/包总量/草稿总量/预览图片超限；`details.limit` |
 | 415 | `unsupported_media_type` | 草稿附件上传不是 `multipart/form-data` |
+| 415 | `unsupported_file` | 预览图片类型不在白名单或字节魔数不符；`details.reason=unsupported_image_format` |
 | 422 | `skill_md_too_large` | 生成的 `SKILL.md` 超过 16384 字节；`details.limitBytes`、`actualBytes` |
 | 428 | `precondition_required` | 需要 `If-Match` 但缺失 |
 | 500 | `package_unavailable` | 已保存包的 zip 或 `SKILL.md` 缺失/损坏；`details.skillId` |
@@ -113,7 +114,7 @@ updated: 2026-12-21
 | 503 | `service_unavailable` | 数据库不可用；`/healthz` 同样返回 503 |
 
 - `message` 中文；`code` 稳定英文；`details` 按错误类型定义。
-- `payload_too_large` 的 `details.limit` 取 `file_bytes` / `file_count` / `package_bytes` / `draft_bytes`，并带 `limitValue`、`actualValue`。
+- `payload_too_large` 的 `details.limit` 取 `file_bytes` / `file_count` / `package_bytes` / `draft_bytes`，并带 `limitValue`、`actualValue`；预览图片超限为 `details.limit=preview_image_bytes`、`details.maxBytes=8388608`。
 - 路径 `id` 必须是 UUID；格式不合法返回 400 `validation_error`，格式合法但资源不存在返回 404。
 - 请求体引用的目标（`harnessId`、`categoryCode`、`skillId`、`toolId`）不存在用 400 `validation_error`，`details.field` 指向字段。
 - 校验错误 `details` 至少含 `{field, reason}`；多字段可用数组。
@@ -121,7 +122,7 @@ updated: 2026-12-21
 
 ## 4 端点总表
 
-74 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6），`openapi.yaml` 的 `x-api-count` 为 74。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+76 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2），`openapi.yaml` 的 `x-api-count` 为 76。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -202,6 +203,7 @@ updated: 2026-12-21
 | `API-58` | DELETE | `/run-inputs/{inputId}` | 删除未绑定的暂存项 | 204 |
 | `API-61` | PATCH | `/runs` | 批量设置运行可见性（隐藏/取消隐藏）；隐藏只允许 `done`，整批原子且幂等 | 200 `{hidden,updated}` |
 | `API-62` | GET | `/runs/{id}/nodes/{nodeId}/prompts` | 节点历次提示词；按 `visit` 与实际下发顺序，同一 `visit` 可多条 | 200 `RunNodePromptList` |
+| `API-69` | GET | `/runs/{id}/files/raw` | 读取运行 task-space/workspace 内图片原始字节（`root` + `path`） | 200 图片二进制 |
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
 - `queued` 是正常非终态：`API-42` 创建的 run、`API-46` 的决策响应与 `API-54` 的续跑响应都可能返回 `state=queued`（例如工作区正忙）；接口不暴露队列位置或预计等待时间，UI 应按非终态展示并继续轮询。`API-44` 支持 `state=queued` 过滤。
@@ -212,6 +214,7 @@ updated: 2026-12-21
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
 - `API-62` 只读、不进 5 秒轮询；run 不存在或 `nodeId` 不在图快照返回 `404`，`nodeId` 形状非法返回 `400`，非 GET 走 `404`；节点存在但从未派发返回 `200` 空 `items`。
 - `API-48`–`API-53` 是 client 观测面的产品代理：消费 `client-observability-v1` 的 `O-06`–`O-11`，内部用 `O-02` 按 taskId 反查运行中 sessionId（不代理 attempt）；session/事件/SSE 响应不包含 client `sessionId`/`attemptId`。文件沿用 client 2000 条 / 1 MiB 截断并以 `truncated` 表达。
+- `API-69` / `API-70` 是图片原始字节读取：单张上限 8 MiB；MIME 白名单为 PNG/JPEG/GIF/WebP/BMP/AVIF，不含 SVG；类型由 client 按实际字节魔数校验，编排侧校验响应头白名单与长度。成功响应为原始字节，带 `Content-Type`、`Content-Length`、`Content-Disposition: inline; filename*=UTF-8''<安全编码文件名>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`；不返回 JSON、`Range`、`ETag` 或 `X-Checksum-Sha256`。调用 client 前要求 `file-preview-images` 能力：未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`；`W-04` 关闭时由 client 返回 `403 workspace_files_disabled`。超限为 `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型不符为 `415 unsupported_file`（`details.reason=unsupported_image_format`）。
 
 ### 4.1.2 客户端工作区端点
 
@@ -225,9 +228,10 @@ updated: 2026-12-21
 | `API-66` | GET | `/clients/{clientId}/files` | 浏览 client 目录；`path` 可省，省略时从 home 起 | 200 `WorkspaceDirectoryListing` |
 | `API-67` | GET | `/clients/{clientId}/files/content` | 读取 client 文本文件；二进制只返回元数据 | 200 `WorkspaceFileContent` |
 | `API-68` | POST | `/clients/{clientId}/directories` | 在 client 上创建一级空目录 | 201 `{path}` |
+| `API-70` | GET | `/clients/{clientId}/files/raw` | 读取 client 工作区图片原始字节（绝对 `path`） | 200 图片二进制 |
 
 - `API-63`–`API-65` 只读写 `workspace` 元数据；`API-64` 不触发 client 调用，client 离线也可登记；`API-65` 不删除 client 目录。
-- `API-66`–`API-68` 先校验 client 已绑定 Harness，再要求 client 已 poll 并声明 `workspace-files` 能力；未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`。
+- `API-66`–`API-68` 先校验 client 已绑定 Harness，再要求 client 已 poll 并声明 `workspace-files` 能力；未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`。`API-70` 读取图片原始字节时按 `file-preview-images` 检查（见 §4.1.1 的图片端点说明）；`W-04` 所在工作区文件面关闭时由 client 返回 `403 workspace_files_disabled`。
 - 路径参数 `path` 必须是绝对、规范化的 POSIX 路径；`API-66` 省略 `path` 时由 client 返回 home，`API-67` 必填；`API-68` 不递归、不覆盖，父目录必须存在。
 - 目录列表最多 2000 条、文本最多 1 MiB，超出由 client 以 `truncated` 表达；文件内容不落盘、不缓存。
 - client HTTP 4xx 保留原状态与 `error.code`（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file`/`413 payload_too_large`/`403 workspace_files_disabled`/`405 method_not_allowed` 等）；client 不可达/超时 → 504，client 鉴权/非法响应/其它 4xx → 502，client 未声明能力 → 409；未知 client 或工作区 → 404 `not_found`。目录/文本/建目录的语义（home 起点、路径回显、符号链接、1 MiB 窗口等）以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准；适配器 JSON 响应上限为 8 MiB。
@@ -256,7 +260,7 @@ updated: 2026-12-21
 - `EXE-01`–`EXE-07` 均已实现，按 [`executor-http-v3`](../../contracts/executor-http-v3.md) 运行；client 侧 v3 实现与联调见 client 仓库。
 - 七个端点都不计入产品业务端点计数，也不写入 `openapi.yaml` 的产品 `paths`；它们由 `CMP-http-gateway` 的 `executor` 路由实现：`poll` 调 `CMP-scheduler`，`result` 先经 `CMP-run-orchestrator`（有 run 归属时）再调调度器，`skill-packages` 调 `SkillPackageSource`，`session-log`/`archive`/`inputs` 调 `CMP-run-orchestrator`。
 - 鉴权：`Authorization: Bearer <token>`，token → `clientId` 由 `CMP-harness` 的 `ExecutorAuthenticator` 在 `harness.client_token` 上解析；**产品端点不受影响**，仍无鉴权。
-- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs` 与 `workspace-files`（后者由客户端工作区组件读取，用于 `API-66`–`API-68` 的能力门禁），服务端只读 poll 并记入 presence。`workspace-files` 仅在 client 观测 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明；旧 client 不发、旧服务端忽略。
+- poll 可选头 `X-Executor-Capabilities: <逗号分隔 token>`；当前 token 为 `run-inputs`、`workspace-files` 与 `file-preview-images`。`workspace-files` 用于 `API-66`–`API-68` 的能力门禁，仅在 client 观测 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明；`file-preview-images` 表示 client 已实现 `O-12`/`W-04`，在观测 HTTP 启动成功时声明，`W-04` 仍受工作区开关约束并返回 `403`；它用于 `API-69`/`API-70` 的能力门禁（`API-70` 不额外要求 `workspace-files`，由 client 的 `W-04` 开关返回 403）。旧 client 不发、旧服务端忽略。
 - **开发期身份旁路**（`EXECUTOR_AUTH=off`，2026-11-12）：允许 `X-Client-Id: <1–64 个非空白字符>` 直接声明 `clientId`，可选 `X-Client-Address: <1–200 字符>`。解析顺序：能命中的 Bearer 优先，其次身份头，都没有 → `401 unauthorized`。身份来自头且节点不存在时调 `CMP-harness.ensureNode` 自动登记（详见 [`harness/spec.md`](../harness/spec.md) §3.4）；自动登记失败按 §3.3 映射（形状非法 `400`，库不可用 `503`）。`EXECUTOR_AUTH=on` 时身份头被忽略，行为与本节原语义一致。
 - 版本闸门：契约现行版本为 `3`，`X-Executor-Protocol` 必须精确等于 `3`；缺失或不等 → `400 unsupported_protocol`，不进入调度；不保留 v2 兼容窗口。
 - 常量（代码常量，不通过配置协商）：`maxResultBytes=262144`、`maxPromptBytes=1048576`、`maxSkillPackageBytes=67108864`、`maxTasksPerPoll=10`、`pollHoldMs=30000`、`clientPollTimeoutMs=40000`、`clientSilentMs=120000`、`resultGraceMs=60000`；v3 新增 `maxSessionLogBytes=67108864`、`maxArchiveBytes=536870912`、`maxArchiveEntries=100000`、`maxArchiveUncompressedBytes=2147483648`（`API-42` 的 intent 上限仍是产品面 256 KiB，不是执行面常量）。
@@ -729,6 +733,8 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-66` | `clientWorkspace.listDirectory` |
 | `API-67` | `clientWorkspace.readFile` |
 | `API-68` | `clientWorkspace.createDirectory` |
+| `API-69` | `run.readFileRaw` |
+| `API-70` | `clientWorkspace.readFileRaw` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
@@ -801,7 +807,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`），`x-api-count` 同步为 74。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`）；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 76。
 
 ### 5.10 客户端工作区 DTO
 
@@ -818,7 +824,7 @@ type PollRequest = {
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
-- `API-63`–`API-68` 已进入 OpenAPI；`x-api-count` 同步为 74，当前 75 个 operation、56 个 path。
+- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 76，当前 77 个 operation、58 个 path。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -829,7 +835,7 @@ type PollRequest = {
 | `skills.html` / `CMP-skills` | `SKP-01`～`SKP-15` | 列表、详情、整包下载、启停、删除、专家引用、分类、草稿与保存 |
 | `experts.html` / `CMP-experts` | `API-22`～`API-28`、`API-30` | 列表、详情、职责范围、启停、删除、Skill 装配、聚合保存 |
 | 工作流定义页 | `API-31`～`API-40` | 列表、创建、详情、编辑、删除、复制、图保存/校验、DSL 导入导出 |
-| 客户端工作区（新入口） | `API-63`～`API-68` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表；UI 入口由独立项目接入 |
+| 客户端工作区（新入口） | `API-63`～`API-70` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表、图片原始字节；UI 入口由独立项目接入 |
 | 其他页面 | 无端点 | Key、看板不在本仓库 |
 
 外部 UI 夹具与契约字段不同（如 `k`→`key`、`desc`→`description`、`harness`→`harnessId`/`harnessName`、`usedBy`→`usedByCount`、`CLI/MCP/脚本`→`cli/mcp/script`、中文状态→英文代码）；若接入，由该项目适配层映射，不把 `MOCK` 形状带进契约。
@@ -867,6 +873,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
+- 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-CWS-005` 与场景 `SCN-0313`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界
@@ -881,12 +888,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 74 个产品业务 operation 与 `/healthz`（共 75 个 operation、56 个 path），`x-api-count=74`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 76 个产品业务 operation 与 `/healthz`（共 77 个 operation、58 个 path），`x-api-count=76`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排与客户端工作区端点均已实现，运行时 OpenAPI 为 56 个 path、75 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区与文件图片原始读取端点均已实现，运行时 OpenAPI 为 58 个 path、77 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 

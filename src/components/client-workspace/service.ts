@@ -20,6 +20,7 @@ import {
 import type { ClientWorkspaceService, Workspace } from "./types.ts";
 
 const CAPABILITY = "workspace-files";
+const PREVIEW_IMAGE_CAPABILITY = "file-preview-images";
 
 export type ClientWorkspaceDeps = {
   db: Db;
@@ -39,13 +40,17 @@ async function requireClient(deps: ClientWorkspaceDeps, clientId: string): Promi
   if (harness === null) throw new NotFoundError("客户端", clientId);
 }
 
-async function requireCapability(deps: ClientWorkspaceDeps, clientId: string): Promise<void> {
+async function requireCapability(
+  deps: ClientWorkspaceDeps,
+  clientId: string,
+  capability = CAPABILITY,
+): Promise<void> {
   const [presence] = await deps.presence.presence([clientId]);
   if (presence === undefined || presence.lastPollAt === null) {
-    throw new ClientUnsupportedError(CAPABILITY, "client_not_seen");
+    throw new ClientUnsupportedError(capability, "client_not_seen");
   }
-  if (!(presence.capabilities ?? []).includes(CAPABILITY)) {
-    throw new ClientUnsupportedError(CAPABILITY, "capability_missing");
+  if (!(presence.capabilities ?? []).includes(capability)) {
+    throw new ClientUnsupportedError(capability, "capability_missing");
   }
 }
 
@@ -142,6 +147,15 @@ export function createClientWorkspaceService(deps: ClientWorkspaceDeps): ClientW
       await requireClient(deps, clientId);
       await requireCapability(deps, clientId);
       return deps.clientFiles.readWorkspaceFile({ clientId, path });
+    },
+
+    readFileRaw: async (input) => {
+      const clientId = ensureClientId(input.clientId);
+      const path = ensureWorkspacePath(input.path);
+      await requireClient(deps, clientId);
+      await requireCapability(deps, clientId, PREVIEW_IMAGE_CAPABILITY);
+      const result = await deps.clientFiles.readWorkspaceFileRaw({ clientId, path });
+      return { path, name: path.split("/").at(-1) ?? "", ...result };
     },
 
     createDirectory: async (input) => {

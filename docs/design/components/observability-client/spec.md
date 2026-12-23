@@ -3,12 +3,12 @@ layer: design
 module: execution-plane
 component: CMP-observability-client
 status: active
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # `CMP-observability-client` 组件规格
 
-> 范围：orchestrator 侧对 client 入站 HTTP 面的适配器：观测面（`client-observability-v1`）与工作区文件面（`client-workspace-v1` 交接草案）。
+> 范围：orchestrator 侧对 client 入站 HTTP 面的适配器：观测面（`client-observability-v1`，含 `O-12`）与工作区文件面（`client-workspace-files-v1`，含 `W-04`）。
 > 不包含：client 服务端实现、run 编排、工作区登记规则、产品 DTO、调度、UI。
 
 ## 1 主目标
@@ -34,6 +34,7 @@ updated: 2026-12-19
 type ClientRunFiles = {
   listFiles(input: { clientId; runId; root: "task-space" | "workspace"; path }): Promise<ClientRunFileListing>;
   readFile(input: { clientId; runId; root; path }): Promise<ClientRunFileContent>;
+  readFileRaw(input: { clientId; runId; root; path }): Promise<ClientImageFile>;
 };
 
 type ClientSessionObservability = {
@@ -46,6 +47,7 @@ type ClientSessionObservability = {
 type ClientWorkspaceFiles = {
   listDirectory(input: { clientId; path? }): Promise<ClientWorkspaceDirectoryListing>;
   readWorkspaceFile(input: { clientId; path }): Promise<ClientWorkspaceFileContent>;
+  readWorkspaceFileRaw(input: { clientId; path }): Promise<ClientImageFile>;
   createDirectory(input: { clientId; path }): Promise<{ path: string }>;
 };
 ```
@@ -61,7 +63,9 @@ type ClientWorkspaceFiles = {
 - O-11 SSE：透传 `Last-Event-ID`；解析 SSE 帧并剥离 `sessionId`/`attemptId` 后重发；不缓存。
 - raw：读取 `content-length`/`x-checksum-sha256`/`etag`，返回流。
 - 工作区文件面：`GET /workspace/files?path=`（省略 path 返回 home 列表）、`GET /workspace/files/content?path=`、`POST /workspace/directories`（JSON `{path}`）；响应按端口类型校验 `home`/`path`/`entries` 与内容字段；`readWorkspaceFile` 用于避免与 run `readFile` 冲突。
-- 错误：`ClientObservabilityUnavailableError`（网络/超时/5xx）、`ClientObservabilityUnauthorizedError`（401）、`ClientObservabilityInvalidError`（URL/JSON/缺头）、`ClientObservabilityHttpError`（其它 4xx，保留 client 状态码/错误码；工作区文件面的 404/403/409/415 由此映射）。
+- 图片原始字节：`readFileRaw` 调 `GET /runs/{runId}/files/raw?root=&path=`，`readWorkspaceFileRaw` 调 `GET /workspace/files/raw?path=`；以流返回，不把 body 转文本/JSON。请求沿用 base/Bearer/禁重定向与 5 秒“响应头到达”超时，响应头到达后清除超时、body 不整体缓冲。
+- 图片响应校验：`content-type` 必须在 `PREVIEW_IMAGE_MEDIA_TYPES` 白名单内，否则 `UnsupportedFileError`；`content-length` 必须存在且为合法整数，缺失/非法为 `ClientObservabilityInvalidError`，大于 8 MiB 为 `PreviewImageTooLargeError`；client 的 `413 payload_too_large` 映射为 `PreviewImageTooLargeError`，`415 unsupported_file` 映射为 `UnsupportedFileError`；其它 4xx 保留为 `ClientObservabilityHttpError`。
+- 错误：`ClientObservabilityUnavailableError`（网络/超时/5xx）、`ClientObservabilityUnauthorizedError`（401）、`ClientObservabilityInvalidError`（URL/JSON/缺头）、`ClientObservabilityHttpError`（其它 4xx，保留 client 状态码/错误码；工作区文件面的 404/403/409/415 由此映射）；图片错误按上一条归一为 `UnsupportedFileError` / `PreviewImageTooLargeError`。
 
 ## 4 依赖与边界
 
@@ -72,7 +76,7 @@ type ClientWorkspaceFiles = {
 
 ## 5 验证
 
-- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离；工作区文件面的 GET/POST、路径参数、Bearer、4xx 与非法响应；JSON 转义后可超过 2 MiB 的响应在默认 8 MiB 上限内通过。
+- 适配器单测（stub HTTP）：文件/会话/SSE/raw、401/404/500/超时/缺地址/非法 URL、SSE ID 剥离；工作区文件面的 GET/POST、路径参数、Bearer、4xx 与非法响应；JSON 转义后可超过 2 MiB 的响应在默认 8 MiB 上限内通过；图片 raw 的成功字节流、content-type/length 校验、413/415 映射与超限（`TC-IMG-001`）。
 - 真实 client observer HTTP 对接：工序 `2026-11-17-client-observability-integration` 的探针；不纳入 CI。
 - 单独运行：`bun test tests/components/observability-client`。
 

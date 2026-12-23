@@ -1,4 +1,4 @@
-import type { Page, PageQuery } from "../../core/kernel/index.ts";
+import type { Page, PageQuery, PreviewImageMediaType } from "../../core/kernel/index.ts";
 import type { TaskResult } from "../scheduler/index.ts";
 import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
 
@@ -301,6 +301,15 @@ export type RunService = {
   resumePending(): Promise<{ resumed: number }>;
   listFiles(input: { runId: string; root: RunFileRoot; path: string }): Promise<RunFileListing>;
   readFile(input: { runId: string; root: RunFileRoot; path: string }): Promise<RunFileContent>;
+  readFileRaw(input: { runId: string; root: RunFileRoot; path: string }): Promise<{
+    runId: string;
+    root: RunFileRoot;
+    path: string;
+    name: string;
+    sizeBytes: number;
+    mediaType: PreviewImageMediaType;
+    stream: ReadableStream<Uint8Array>;
+  }>;
   getSession(input: { runId: string; nodeId: string; visit?: number }): Promise<RunSessionView>;
   listSessionEvents(input: {
     runId: string;

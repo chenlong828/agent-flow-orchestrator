@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SessionNotLinkedError } from "../../../src/core/kernel/index.ts";
+import { SessionNotLinkedError, ValidationError } from "../../../src/core/kernel/index.ts";
 import { createClientObservabilityQueries } from "../../../src/components/run/client-observability.ts";
 import type { RunRuntime } from "../../../src/components/run/runtime.ts";
 
@@ -12,12 +12,26 @@ const node = {
   task_id: "task-1",
 };
 
-function runtimeWith(overrides: { sessionId?: string | null } = {}): RunRuntime {
+function runtimeWith(
+  overrides: { sessionId?: string | null; capabilities?: string[]; lastPollAt?: string | null } = {},
+): RunRuntime {
   const currentNode = { ...node, session_id: overrides.sessionId === undefined ? node.session_id : overrides.sessionId };
   return {
     deps: {
       clock: { now: () => new Date("2026-11-17T12:00:00Z") },
       db: {},
+      scheduler: {
+        presence: async (clientIds: string[]) =>
+          clientIds.map((clientId) => ({
+            clientId,
+            lastPollAt: overrides.lastPollAt === undefined
+              ? "2026-11-17T11:00:00Z"
+              : overrides.lastPollAt,
+            free: 1,
+            running: 0,
+            capabilities: overrides.capabilities ?? ["file-preview-images"],
+          })),
+      },
       clientFiles: {
         listFiles: async () => ({
           entries: [
@@ -34,6 +48,12 @@ function runtimeWith(overrides: { sessionId?: string | null } = {}): RunRuntime 
           encoding: "utf-8" as const,
           binary: false,
           truncated: true,
+        }),
+        readFileRaw: async () => ({
+          stream: new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+            .body as ReadableStream<Uint8Array>,
+          sizeBytes: 8,
+          mediaType: "image/png",
         }),
       },
       clientSessions: {
@@ -88,6 +108,48 @@ describe("run client 观测查询", () => {
     expect(listing.entries[1]?.hidden).toBe(true);
     const content = await queries.readFile({ runId: "run-1", root: "task-space", path: "big.ts" });
     expect(content).toMatchObject({ truncated: true, reason: "too_large", language: "typescript" });
+  });
+
+  test("TC-IMG-002 图片原始读取：成功返回字节流", async () => {
+    const queries = createClientObservabilityQueries(runtimeWith());
+    const raw = await queries.readFileRaw({ runId: "run-1", root: "task-space", path: "img/a.png" });
+    expect(raw).toMatchObject({
+      runId: "run-1",
+      root: "task-space",
+      path: "img/a.png",
+      name: "a.png",
+      sizeBytes: 8,
+      mediaType: "image/png",
+    });
+    expect([...new Uint8Array(await new Response(raw.stream).arrayBuffer())]).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+  });
+
+  test("TC-IMG-004 图片原始读取：能力缺失与非法路径", async () => {
+    const queries = createClientObservabilityQueries(runtimeWith());
+    await expect(
+      queries.readFileRaw({ runId: "run-1", root: "task-space", path: "" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      queries.readFileRaw({ runId: "run-1", root: "task-space", path: "../x.png" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    const missing = createClientObservabilityQueries(runtimeWith({ capabilities: [] }));
+    await expect(
+      missing.readFileRaw({ runId: "run-1", root: "task-space", path: "a.png" }),
+    ).rejects.toMatchObject({
+      code: "client_unsupported",
+      details: { capability: "file-preview-images", reason: "capability_missing" },
+    });
+
+    const unseen = createClientObservabilityQueries(runtimeWith({ capabilities: [], lastPollAt: null }));
+    await expect(
+      unseen.readFileRaw({ runId: "run-1", root: "task-space", path: "a.png" }),
+    ).rejects.toMatchObject({
+      code: "client_unsupported",
+      details: { capability: "file-preview-images", reason: "client_not_seen" },
+    });
   });
 
   test("session 详情/事件不泄露 sessionId/attemptId", async () => {

@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   ClientObservabilityHttpError,
+  PreviewImageTooLargeError,
+  UnsupportedFileError,
   ClientObservabilityInvalidError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
@@ -112,6 +114,37 @@ const server = Bun.serve({
         truncated: false,
       });
     }
+    if (url.pathname.endsWith("/runs/run-1/files/raw")) {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
+        headers: { "content-type": "image/png", "content-length": "8" },
+      });
+    }
+    if (url.pathname.endsWith("/runs/run-413/files/raw")) {
+      return Response.json(
+        { error: { code: "payload_too_large", message: "too large" } },
+        { status: 413 },
+      );
+    }
+    if (url.pathname.endsWith("/runs/run-415/files/raw")) {
+      return Response.json(
+        { error: { code: "unsupported_file", message: "unsupported" } },
+        { status: 415 },
+      );
+    }
+    if (url.pathname.endsWith("/runs/run-404/files/raw")) {
+      return Response.json(
+        { error: { code: "run_not_found", message: "missing" } },
+        { status: 404 },
+      );
+    }
+    if (url.pathname.endsWith("/workspace/files/raw")) {
+      if (url.searchParams.get("path") === "/missing") {
+        return Response.json({ error: { code: "file_not_found", message: "missing" } }, { status: 404 });
+      }
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
+        headers: { "content-type": "image/png", "content-length": "8" },
+      });
+    }
     if (url.pathname.endsWith("/sessions/s1")) {
       return Response.json({
         sessionId: "s1",
@@ -202,6 +235,85 @@ describe("client 观测面 HTTP 适配器", () => {
     expect(text).not.toContain("sessionId");
     expect(text).not.toContain("attemptId");
     expect(seen.find((item) => item.path.endsWith("/events/stream"))?.lastEventId).toBe("1");
+  });
+
+  test("TC-IMG-001 图片原始读取：字节流、头校验与 413/415 映射", async () => {
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const client = makeClient();
+
+    const runRaw = await client.readFileRaw({
+      clientId: "client-1",
+      runId: "run-1",
+      root: "task-space",
+      path: "reports/a.png",
+    });
+    expect(runRaw.mediaType).toBe("image/png");
+    expect(runRaw.sizeBytes).toBe(8);
+    expect([...new Uint8Array(await new Response(runRaw.stream).arrayBuffer())]).toEqual(png);
+    const runCall = seen.find((item) => item.path.includes("/runs/run-1/files/raw?"));
+    expect(runCall?.auth).toBe("Bearer token-1");
+    expect(runCall?.path).toContain("root=task-space");
+    expect(runCall?.path).toContain("path=reports%2Fa.png");
+
+    const workspaceRaw = await client.readWorkspaceFileRaw({
+      clientId: "client-1",
+      path: "/Users/me/a.png",
+    });
+    expect(workspaceRaw.mediaType).toBe("image/png");
+    expect(workspaceRaw.sizeBytes).toBe(8);
+    expect([...new Uint8Array(await new Response(workspaceRaw.stream).arrayBuffer())]).toEqual(png);
+
+    await expect(
+      client.readFileRaw({ clientId: "client-1", runId: "run-413", root: "task-space", path: "a.png" }),
+    ).rejects.toBeInstanceOf(PreviewImageTooLargeError);
+    await expect(
+      client.readFileRaw({ clientId: "client-1", runId: "run-415", root: "task-space", path: "a.png" }),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    await expect(
+      client.readFileRaw({ clientId: "client-1", runId: "run-404", root: "task-space", path: "a.png" }),
+    ).rejects.toMatchObject({ status: 404, clientCode: "run_not_found" });
+    await expect(
+      client.readWorkspaceFileRaw({ clientId: "client-1", path: "/missing" }),
+    ).rejects.toMatchObject({ status: 404, clientCode: "file_not_found" });
+    await expect(
+      makeClient(null).readFileRaw({
+        clientId: "client-1",
+        runId: "run-1",
+        root: "task-space",
+        path: "a.png",
+      }),
+    ).rejects.toBeInstanceOf(ClientObservabilityUnauthorizedError);
+
+    const rawResponse = (headers: Record<string, string>) =>
+      createObservabilityClient({
+        directory: { register: () => undefined, resolve: () => ({ url: base }) },
+        credentials: { clientToken: async () => "token-1" },
+        fetchImpl: (async () => new Response(new Uint8Array(png), { headers })) as unknown as typeof fetch,
+      });
+    await expect(
+      rawResponse({ "content-type": "text/plain", "content-length": "8" }).readFileRaw({
+        clientId: "client-1",
+        runId: "run-1",
+        root: "task-space",
+        path: "a.png",
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedFileError);
+    await expect(
+      rawResponse({ "content-type": "image/png", "content-length": "8388609" }).readFileRaw({
+        clientId: "client-1",
+        runId: "run-1",
+        root: "task-space",
+        path: "a.png",
+      }),
+    ).rejects.toBeInstanceOf(PreviewImageTooLargeError);
+    await expect(
+      rawResponse({ "content-type": "image/png" }).readFileRaw({
+        clientId: "client-1",
+        runId: "run-1",
+        root: "task-space",
+        path: "a.png",
+      }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
   });
 
   test("raw 返回流与校验头", async () => {

@@ -14,8 +14,9 @@ AgentFlow 研发智能体工作流编排服务的编排侧工程：目标是把�
 
 - Bun 1.4.4 + PostgreSQL 18.4；模块化单体，16 个组件。
 - 22 张表（含 `skill_category` 字典表）；3 个只向前迁移（`0001_baseline.sql` + `0002_run_hidden.sql` + `0003_workspace.sql`，基线于 2026-12-03 折叠 0001–0016）。
-- 74 个业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
+- 76 个业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
 - 客户端工作区：按 client 登记工作区（`workspace` 表），通过 `API-63`–`API-68` 列出/登记/解除工作区，并浏览/读取/新建 client 目录；目录操作要求 client 声明 `workspace-files` 能力。client 已按 [`client-workspace-files-v1`](../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 实现，并完成运行中 dev client serve 的真实联调（2026-12-19），UI 入口待接入。见 [`编排侧结果`](docs/works/2026-12-17-client-workspace-management/result.md)、[`收敛与联调结果`](docs/works/2026-12-19-workspace-files-convergence/result.md)。
+- 文件图片原始字节预览：`API-69` / `API-70` 按已确认契约实现，前置条件为 client 声明 `file-preview-images` 能力（`O-12` / `W-04`）；client 施工提案见 [`client-proposal.md`](docs/works/2026-12-23-image-preview/client-proposal.md)，待 client 完成后补真实图片联调与 UI 接入交接。
 - Skill 包形态：内容是一个 zip（根 `SKILL.md`，可选 `scripts/`、`references/`），数据库只存 brief 与包指针；创建/更新走草稿保存，15 个 Skill 端点，`GET /skills/{id}/document` 输出全文。见 [`result.md`](docs/history/works/2026-10-28-skill-package/result.md)。
 - 工作流整体导出/导入：`GET /workflows/{id}/bundle`、`POST /workflows/import-bundle`，按工作流打包图、专家与 Skill 原包；见 [`workflow-bundle/result.md`](docs/works/2026-12-08-workflow-bundle/result.md)。
 - 开发者 API 文档：`/docs`（Swagger UI）与 `/openapi.yaml`，Swagger UI 资源已 vendor 到仓库，可离线使用。

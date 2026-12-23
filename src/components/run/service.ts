@@ -41,6 +41,7 @@ export function createRunService(deps: RunDeps): RunService {
     resumePending: queries.resumePending,
     listFiles: clientObservability.listFiles,
     readFile: clientObservability.readFile,
+    readFileRaw: clientObservability.readFileRaw,
     getSession: clientObservability.getSession,
     listSessionEvents: clientObservability.listSessionEvents,
     openSessionEvents: clientObservability.openSessionEvents,

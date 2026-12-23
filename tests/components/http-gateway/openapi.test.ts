@@ -32,9 +32,9 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(56);
-    expect(operations).toHaveLength(75);
-    expect(spec.info["x-api-count"]).toBe(74);
+    expect(Object.keys(spec.paths)).toHaveLength(58);
+    expect(operations).toHaveLength(77);
+    expect(spec.info["x-api-count"]).toBe(76);
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -164,7 +164,7 @@ describe("OpenAPI 契约结构", () => {
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(711);
+    expect(refs.length).toBe(738);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;

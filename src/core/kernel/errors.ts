@@ -1,3 +1,5 @@
+import { MAX_PREVIEW_IMAGE_BYTES } from "./preview-image.ts";
+
 /**
  * 共享错误分类。领域组件只抛这里定义的错误；HTTP 网关负责映射状态码。
  */
@@ -13,6 +15,7 @@ export type ErrorCode =
   | "draft_expired"
   | "payload_too_large"
   | "unsupported_media_type"
+  | "unsupported_file"
   | "skill_md_too_large"
   | "precondition_required"
   | "task_not_found"
@@ -187,6 +190,22 @@ export class PayloadTooLargeError extends AppError {
 export class UnsupportedMediaTypeError extends AppError {
   constructor() {
     super("unsupported_media_type", "请求内容类型必须是 multipart/form-data");
+  }
+}
+
+/** 文件类型不在预览白名单或目标不是普通图片；`reason` 供前端区分。 */
+export class UnsupportedFileError extends AppError {
+  constructor(reason = "unsupported_image_format") {
+    super("unsupported_file", "不支持的图片类型", { details: { reason } });
+  }
+}
+
+/** 预览图片超过 8 MiB；与请求体上限的 details 形态区分。 */
+export class PreviewImageTooLargeError extends AppError {
+  constructor() {
+    super("payload_too_large", `图片超过 ${MAX_PREVIEW_IMAGE_BYTES} 字节`, {
+      details: { limit: "preview_image_bytes", maxBytes: MAX_PREVIEW_IMAGE_BYTES },
+    });
   }
 }
 

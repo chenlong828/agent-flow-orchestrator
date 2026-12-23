@@ -1,3 +1,5 @@
+import type { PreviewImageMediaType } from "./preview-image.ts";
+
 export type Clock = {
   now(): Date;
 };
@@ -122,6 +124,13 @@ export type ClientRunFileContent = {
   truncated: boolean;
 };
 
+/** 预览图片原始字节；流在适配器校验响应头后透传，不转成字符串。 */
+export type ClientImageFile = {
+  stream: ReadableStream<Uint8Array>;
+  sizeBytes: number;
+  mediaType: PreviewImageMediaType;
+};
+
 export type ClientSessionArchive = {
   status: string;
   sizeBytes: number | null;
@@ -207,6 +216,10 @@ export type ClientWorkspaceFiles = {
     clientId: string;
     path: string;
   }): Promise<ClientWorkspaceFileContent>;
+  readWorkspaceFileRaw(input: {
+    clientId: string;
+    path: string;
+  }): Promise<ClientImageFile>;
   createDirectory(input: {
     clientId: string;
     path: string;
@@ -227,6 +240,12 @@ export type ClientRunFiles = {
     root: ClientRunFileRoot;
     path: string;
   }): Promise<ClientRunFileContent>;
+  readFileRaw(input: {
+    clientId: string;
+    runId: string;
+    root: ClientRunFileRoot;
+    path: string;
+  }): Promise<ClientImageFile>;
 };
 
 /** client session 只读端口；O-06/O-07/O-08/O-11。 */

@@ -1,6 +1,5 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
 import type {
-  RunFileRoot,
   RunService,
   RunState,
   RunVisibility,
@@ -9,6 +8,7 @@ import { RUN_START_FIELDS, RUN_DECISION_FIELDS, RUN_VISIBILITY_FIELDS } from "..
 import { pagePayload } from "../queries.ts";
 import { image, json } from "../respond.ts";
 import { actorFrom, assertAllowedFields, assertNodeId, assertUuid, parsePageQuery, queryValue, readJsonObject } from "../validation.ts";
+import { runFileRaw, runRoot } from "./run-file-raw.ts";
 import type { RouteContext } from "./types.ts";
 
 const RUN_STATES: RunState[] = ["created", "queued", "running", "waiting_confirm", "waiting_resume", "done"];
@@ -70,6 +70,14 @@ function routeSessionResource(
   throw new NotFoundError("路径", ctx.path);
 }
 
+const FILE_ROUTES: Record<
+  string,
+  (ctx: RouteContext, runService: RunService, runId: string) => Promise<Response>
+> = {
+  content: runFileContent,
+  raw: runFileRaw,
+};
+
 function routeFileResource(
   ctx: RouteContext,
   runService: RunService,
@@ -77,7 +85,8 @@ function routeFileResource(
   segments: string[],
 ): Promise<Response> {
   if (segments.length === 3) return runFiles(ctx, runService, runId);
-  if (segments.length === 4 && segments[3] === "content") return runFileContent(ctx, runService, runId);
+  const handler = FILE_ROUTES[segments[3] ?? ""];
+  if (segments.length === 4 && handler !== undefined) return handler(ctx, runService, runId);
   throw new NotFoundError("路径", ctx.path);
 }
 
@@ -302,12 +311,6 @@ async function sessionLog(
   });
 }
 
-
-function runRoot(value: string | undefined): RunFileRoot {
-  if (value === undefined || value === "") return "task-space";
-  if (value === "task-space" || value === "workspace") return value;
-  throw new ValidationError("root", "必须是 task-space 或 workspace");
-}
 
 function runVisit(ctx: RouteContext): number | undefined {
   const raw = queryValue(ctx.url, "visit");

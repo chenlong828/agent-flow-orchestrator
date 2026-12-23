@@ -3,7 +3,7 @@ layer: design
 module: run-orchestrator
 status: active
 component: CMP-run-orchestrator
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # `CMP-run-orchestrator` 组件规格
@@ -344,6 +344,11 @@ type RunFileRoot = "task-space" | "workspace";
 type RunService = {
   listFiles(input: { runId: string; root: RunFileRoot; path: string }): Promise<RunFileListing>;
   readFile(input: { runId: string; root: RunFileRoot; path: string }): Promise<RunFileContent>;
+  readFileRaw(input: { runId: string; root: RunFileRoot; path: string }): Promise<{
+    runId: string; root: RunFileRoot; path: string; name: string;
+    sizeBytes: number; mediaType: PreviewImageMediaType;
+    stream: ReadableStream<Uint8Array>;
+  }>;
   getSession(input: { runId: string; nodeId: string; visit?: number }): Promise<RunSessionView>;
   listSessionEvents(input: {
     runId: string; nodeId: string; visit?: number; cursor?: string; limit?: number;
@@ -358,9 +363,12 @@ type RunService = {
 };
 ```
 
+`readFileRaw` 返回 `{runId, root, path, name, sizeBytes, mediaType, stream}`；`name` 取相对路径最后一段，`mediaType` 为白名单图片 MIME，`stream` 为原始字节流。
+
 不变量：
 
 - 文件 root 只允许 `task-space`/`workspace`；path 相对、拒绝 `..`/绝对路径/反斜杠/NUL；不额外截断，client 的 `truncated` 原样表达。
+- `readFileRaw` 与 `readFile` 使用同一 run 加载、root 与相对路径校验、空 path 拒绝；在调用 client 前检查 `file-preview-images`：未 poll → `ClientUnsupportedError`（`reason=client_not_seen`），未声明 → `capability_missing`；成功后返回 `{runId, root, path, name, sizeBytes, mediaType, stream}`，不落库、不写日志、不把字节转字符串。`O-12` 的 413/415 由适配器归一为 `PreviewImageTooLargeError` / `UnsupportedFileError`，`O-12` 的其它 4xx 保留 client 状态与错误码。
 - session 通过 `runId + nodeId (+visit)` 找 `run_node.session_id`；为空且 `task_id` 存在时，用 client `O-02` 按 `runId/nodeId/taskId` 反查 sessionId（不代理 attempt、不暴露给产品）；仍为空才抛 `SessionNotLinkedError`（404 `session_not_linked`）。
 - session 产品 DTO 剥离 `sessionId`/`attemptId`（含事件 `data` 中的同名键）；raw 只返回流 + size/sha/etag。
 - `runIdForTask` 只读 `run_node.task_id`；手工任务返回 null。

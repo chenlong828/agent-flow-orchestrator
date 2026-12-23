@@ -1,5 +1,6 @@
 import {
   ClientObservabilityUnavailableError,
+  ClientUnsupportedError,
   NotFoundError,
   SessionNotLinkedError,
   ValidationError,
@@ -158,6 +159,17 @@ async function sessionTarget(
   };
 }
 
+/** 图片原始字节读取前检查 client 是否已声明 `file-preview-images`。 */
+async function ensurePreviewImageCapability(runtime: RunRuntime, clientId: string): Promise<void> {
+  const [presence] = await runtime.deps.scheduler.presence([clientId]);
+  if (presence === undefined || presence.lastPollAt === null) {
+    throw new ClientUnsupportedError("file-preview-images", "client_not_seen");
+  }
+  if (!(presence.capabilities ?? []).includes("file-preview-images")) {
+    throw new ClientUnsupportedError("file-preview-images", "capability_missing");
+  }
+}
+
 async function listFiles(
   runtime: RunRuntime,
   input: { runId: string; root: RunFileRoot; path: string },
@@ -209,6 +221,32 @@ async function readFile(
     truncated: result.truncated,
     reason: binary ? "binary" : result.truncated ? "too_large" : null,
     fetchedAt: runtime.deps.clock.now().toISOString(),
+  };
+}
+
+async function readFileRaw(
+  runtime: RunRuntime,
+  input: { runId: string; root: RunFileRoot; path: string },
+) {
+  const run = await runtime.loadRun(input.runId);
+  const root = normalizedRoot(input.root);
+  const path = assertRelativePath(input.path);
+  if (path === "") throw new ValidationError("path", "不能为空");
+  await ensurePreviewImageCapability(runtime, run.client_id);
+  const result = await requireFiles(runtime).readFileRaw({
+    clientId: run.client_id,
+    runId: run.id,
+    root: root as ClientRunFileRoot,
+    path,
+  });
+  return {
+    runId: run.id,
+    root,
+    path,
+    name: path.split("/").at(-1) ?? "",
+    sizeBytes: result.sizeBytes,
+    mediaType: result.mediaType,
+    stream: result.stream,
   };
 }
 
@@ -283,6 +321,7 @@ export function createClientObservabilityQueries(runtime: RunRuntime) {
   return {
     listFiles: (input: { runId: string; root: RunFileRoot; path: string }) => listFiles(runtime, input),
     readFile: (input: { runId: string; root: RunFileRoot; path: string }) => readFile(runtime, input),
+    readFileRaw: (input: { runId: string; root: RunFileRoot; path: string }) => readFileRaw(runtime, input),
     getSession: (input: { runId: string; nodeId: string; visit?: number }) => getSession(runtime, input),
     listSessionEvents: (input: {
       runId: string;

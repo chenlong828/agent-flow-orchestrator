@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ValidationError } from "../../../src/core/kernel/index.ts";
+import { PreviewImageTooLargeError, UnsupportedFileError, ValidationError } from "../../../src/core/kernel/index.ts";
+import { errorResponse } from "../../../src/components/http-gateway/respond.ts";
 import { handleRun } from "../../../src/components/http-gateway/routes/run.ts";
 import type { RouteContext, RouteDeps } from "../../../src/components/http-gateway/routes/types.ts";
 import type { RunService } from "../../../src/components/run/index.ts";
@@ -27,6 +28,15 @@ const fake = {
     truncated: false,
     reason: null,
     fetchedAt: "2026-11-17T12:00:00Z",
+  }),
+  readFileRaw: async () => ({
+    runId,
+    root: "task-space",
+    path: "a.png",
+    name: "a.png",
+    sizeBytes: 8,
+    mediaType: "image/png",
+    stream: new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])).body as ReadableStream<Uint8Array>,
   }),
   getSession: async () => ({
     runId,
@@ -106,12 +116,51 @@ describe("run 观测产品路由", () => {
     expect(await stream.text()).toContain("event: snapshot");
   });
 
+  test("TC-IMG-003 API-69 图片原始字节与响应头", async () => {
+    const fileRaw = await handleRun(
+      context(`/api/v1/runs/${runId}/files/raw?path=a.png`, ["runs", runId, "files", "raw"]),
+    );
+    expect(fileRaw.status).toBe(200);
+    expect(fileRaw.headers.get("content-type")).toBe("image/png");
+    expect(fileRaw.headers.get("content-length")).toBe("8");
+    expect(fileRaw.headers.get("content-disposition")).toBe("inline; filename*=UTF-8''a.png");
+    expect(fileRaw.headers.get("cache-control")).toBe("no-store");
+    expect(fileRaw.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(fileRaw.headers.get("x-checksum-sha256")).toBeNull();
+    expect([...new Uint8Array(await fileRaw.arrayBuffer())]).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+  });
+
+  test("图片错误映射：415 unsupported_file 与 413 payload_too_large details", async () => {
+    const unsupported = errorResponse(new UnsupportedFileError());
+    expect(unsupported.status).toBe(415);
+    expect(await unsupported.json()).toMatchObject({
+      error: { code: "unsupported_file", details: { reason: "unsupported_image_format" } },
+    });
+
+    const tooLarge = errorResponse(new PreviewImageTooLargeError());
+    expect(tooLarge.status).toBe(413);
+    expect(await tooLarge.json()).toMatchObject({
+      error: {
+        code: "payload_too_large",
+        details: { limit: "preview_image_bytes", maxBytes: 8388608 },
+      },
+    });
+  });
+
   test("非法 root / 缺 path / 非法 visit 被拒", async () => {
     await expect(
       handleRun(context(`/api/v1/runs/${runId}/files?root=bad`, ["runs", runId, "files"])),
     ).rejects.toBeInstanceOf(ValidationError);
     await expect(
       handleRun(context(`/api/v1/runs/${runId}/files/content`, ["runs", runId, "files", "content"])),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      handleRun(context(`/api/v1/runs/${runId}/files/raw`, ["runs", runId, "files", "raw"])),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      handleRun(context(`/api/v1/runs/${runId}/files/raw?path=a.png&root=bad`, ["runs", runId, "files", "raw"])),
     ).rejects.toBeInstanceOf(ValidationError);
     await expect(
       handleRun(context(`/api/v1/runs/${runId}/nodes/n3/session?visit=0`, ["runs", runId, "nodes", "n3", "session"])),

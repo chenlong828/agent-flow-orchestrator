@@ -14,14 +14,22 @@ export {
   PackageUnavailableError,
   PayloadTooLargeError,
   PreconditionRequiredError,
+  PreviewImageTooLargeError,
   ReferencedError,
   RevisionConflictError,
   SessionNotLinkedError,
   SkillMdTooLargeError,
+  UnsupportedFileError,
   UnsupportedMediaTypeError,
   ValidationError,
   WorkspaceConflictError,
 } from "./errors.ts";
+export {
+  MAX_PREVIEW_IMAGE_BYTES,
+  PREVIEW_IMAGE_MEDIA_TYPES,
+  previewImageMediaTypeOf,
+} from "./preview-image.ts";
+export type { PreviewImageMediaType } from "./preview-image.ts";
 export type { ErrorCode, ErrorDetails } from "./errors.ts";
 export {
   PackageNotFoundError,
@@ -47,6 +55,7 @@ export {
 export type { Page, PageQuery } from "./pagination.ts";
 export type {
   ClientCredentialReader,
+  ClientImageFile,
   ClientRunFileContent,
   ClientRunFileEntry,
   ClientRunFileListing,

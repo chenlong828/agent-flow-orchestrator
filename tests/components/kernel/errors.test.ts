@@ -11,9 +11,11 @@ import {
   PackageUnavailableError,
   PayloadTooLargeError,
   PreconditionRequiredError,
+  PreviewImageTooLargeError,
   ReferencedError,
   RevisionConflictError,
   SkillMdTooLargeError,
+  UnsupportedFileError,
   UnsupportedMediaTypeError,
   ValidationError,
   normalizePageQuery,
@@ -127,6 +129,16 @@ describe("kernel 错误分类", () => {
 
     expect(new UnsupportedMediaTypeError()).toMatchObject({
       code: "unsupported_media_type",
+      retryable: false,
+    });
+    expect(new UnsupportedFileError()).toMatchObject({
+      code: "unsupported_file",
+      details: { reason: "unsupported_image_format" },
+      retryable: false,
+    });
+    expect(new PreviewImageTooLargeError()).toMatchObject({
+      code: "payload_too_large",
+      details: { limit: "preview_image_bytes", maxBytes: 8 * 1024 * 1024 },
       retryable: false,
     });
 

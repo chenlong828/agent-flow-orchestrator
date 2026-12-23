@@ -4,7 +4,13 @@ import {
   ClientObservabilityInvalidError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
+  MAX_PREVIEW_IMAGE_BYTES,
+  PREVIEW_IMAGE_MEDIA_TYPES,
+  PreviewImageTooLargeError,
+  UnsupportedFileError,
+  previewImageMediaTypeOf,
   type ClientCredentialReader,
+  type ClientImageFile,
   type ClientRunFileContent,
   type ClientRunFileListing,
   type ClientRunFiles,
@@ -50,8 +56,10 @@ export function createObservabilityClient(options: ObservabilityClientOptions): 
     findSession: (input) => findSession(options, input),
     listFiles: (input) => listFiles(options, input),
     readFile: (input) => readFile(options, input),
+    readFileRaw: (input) => readFileRaw(options, input),
     listDirectory: (input) => listDirectory(options, input),
     readWorkspaceFile: (input) => readWorkspaceFile(options, input),
+    readWorkspaceFileRaw: (input) => readWorkspaceFileRaw(options, input),
     createDirectory: (input) => createDirectory(options, input),
     getSession: (input) => getSession(options, input),
     listEvents: (input) => listEvents(options, input),
@@ -247,6 +255,18 @@ async function readFile(
   return toContent(data);
 }
 
+async function readFileRaw(
+  options: ObservabilityClientOptions,
+  input: { clientId: string; runId: string; root: "task-space" | "workspace"; path: string },
+): Promise<ClientImageFile> {
+  return await requestImage(
+    options,
+    input.clientId,
+    `/runs/${encodeURIComponent(input.runId)}/files/raw`,
+    { root: input.root, path: input.path },
+  );
+}
+
 async function listDirectory(
   options: ObservabilityClientOptions,
   input: { clientId: string; path?: string },
@@ -281,6 +301,82 @@ async function readWorkspaceFile(
     { path: input.path },
   );
   return toWorkspaceContent(data);
+}
+
+async function readWorkspaceFileRaw(
+  options: ObservabilityClientOptions,
+  input: { clientId: string; path: string },
+): Promise<ClientImageFile> {
+  return await requestImage(options, input.clientId, "/workspace/files/raw", { path: input.path });
+}
+
+async function requestImage(
+  options: ObservabilityClientOptions,
+  clientId: string,
+  path: string,
+  query?: Record<string, string | number | undefined>,
+): Promise<ClientImageFile> {
+  let response: Response;
+  try {
+    response = await requestBinary(options, clientId, path, query);
+  } catch (error) {
+    if (error instanceof ClientObservabilityHttpError) {
+      if (error.status === 415 && error.clientCode === "unsupported_file") {
+        throw new UnsupportedFileError();
+      }
+      if (error.status === 413 && error.clientCode === "payload_too_large") {
+        throw new PreviewImageTooLargeError();
+      }
+    }
+    throw error;
+  }
+  const mediaType = previewImageMediaTypeOf(response.headers.get("content-type"));
+  if (mediaType === null) throw new UnsupportedFileError();
+  const declared = response.headers.get("content-length");
+  const sizeBytes = declared === null || declared.trim() === "" ? Number.NaN : Number(declared);
+  if (!Number.isInteger(sizeBytes) || sizeBytes < 0) {
+    throw new ClientObservabilityInvalidError("图片响应缺少合法 content-length");
+  }
+  if (sizeBytes > MAX_PREVIEW_IMAGE_BYTES) throw new PreviewImageTooLargeError();
+  if (response.body === null) throw new ClientObservabilityInvalidError("client 观测面响应无 body");
+  return { stream: response.body, sizeBytes, mediaType };
+}
+
+async function requestBinary(
+  options: ObservabilityClientOptions,
+  clientId: string,
+  path: string,
+  query?: Record<string, string | number | undefined>,
+): Promise<Response> {
+  const target = await resolveTarget(options, clientId);
+  const url = buildRequestUrl(target.base, path, query);
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    const reason = new Error("timeout");
+    reason.name = "AbortError";
+    controller.abort(reason);
+  }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  try {
+    const response = await (options.fetchImpl ?? fetch)(url, {
+      method: "GET",
+      headers: {
+        accept: PREVIEW_IMAGE_MEDIA_TYPES.join(", "),
+        ...(target.token === null ? {} : { authorization: `Bearer ${target.token}` }),
+      },
+      redirect: "manual",
+      signal: controller.signal,
+    });
+    await assertOk(response);
+    return response;
+  } catch (error) {
+    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      throw new ClientObservabilityUnavailableError("client 观测面超时", error);
+    }
+    if (error instanceof AppError) throw error;
+    throw new ClientObservabilityUnavailableError("client 观测面不可达", error);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function createDirectory(

@@ -3,12 +3,12 @@ layer: design
 module: client-workspace
 status: active
 component: CMP-client-workspace
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # `CMP-client-workspace` 组件规格
 
-> 范围：编排侧登记「client 工作区」（名称 + 绝对路径），以及该 client 可访问目录的浏览、文本读取与一级空目录创建用例。
+> 范围：编排侧登记「client 工作区」（名称 + 绝对路径），以及该 client 可访问目录的浏览、文本读取、图片原始字节读取与一级空目录创建用例。
 > 不包含：client 文件接口实现（client 仓库）、UI 入口与启动选择器、运行编排、实例绑定、任务派发、鉴权。
 
 ## 1 主目标
@@ -74,11 +74,12 @@ type ClientWorkspaceService = {
   unregister(input: UnregisterWorkspace): Promise<void>;
   listDirectory(input: { clientId: string; path?: string }): Promise<ClientWorkspaceDirectoryListing>;
   readFile(input: { clientId: string; path: string }): Promise<ClientWorkspaceFileContent>;
+  readFileRaw(input: { clientId: string; path: string }): Promise<WorkspaceFileRaw>;
   createDirectory(input: { clientId: string; path: string }): Promise<{ path: string }>;
 };
 ```
 
-输入输出类型定义在 [`kernel`](../kernel/spec.md) 的端口层；`ClientWorkspaceFiles` 端口的读取方法名是 `readWorkspaceFile`，避免与 `ClientRunFiles.readFile` 冲突。本组件负责业务规则，适配器只做传输与形状映射。
+输入输出类型定义在 [`kernel`](../kernel/spec.md) 的端口层；`ClientWorkspaceFiles` 端口的读取方法名是 `readWorkspaceFile` / `readWorkspaceFileRaw`，避免与 `ClientRunFiles.readFile` / `readFileRaw` 冲突。本组件负责业务规则，适配器只做传输与形状映射。`WorkspaceFileRaw` 为 `{path, name, sizeBytes, mediaType, stream}`。
 
 ### 3.2 方法契约
 
@@ -89,6 +90,7 @@ type ClientWorkspaceService = {
 | `unregister` | 解除登记 | `{clientId, workspaceId}` | `void` | `ValidationError`、`NotFoundError` | 只删记录；不删目录 |
 | `listDirectory` | 列 client 目录 | `{clientId, path?}` | `ClientWorkspaceDirectoryListing` | `ValidationError`、`NotFoundError`、`ClientUnsupportedError`、client HTTP 错误、`DatabaseUnavailableError` | 只读；不缓存 |
 | `readFile` | 读 client 文本文件 | `{clientId, path}` | `ClientWorkspaceFileContent` | 同上 | 只读；不落盘内容 |
+| `readFileRaw` | 读 client 图片原始字节 | `{clientId, path}` | `WorkspaceFileRaw` | `ValidationError`、`NotFoundError`、`ClientUnsupportedError`、`UnsupportedFileError`、`PreviewImageTooLargeError`、client HTTP 错误 | 只读；不落盘、不转文本 |
 | `createDirectory` | 建一级空目录 | `{clientId, path}` | `{path}` | 同上 + `path_exists`（client 409） | 只建一级、不覆盖 |
 
 规则：
@@ -96,6 +98,7 @@ type ClientWorkspaceService = {
 - `name` 去掉首尾空白后 1–80 字，禁止控制字符；`path` 1–1024、绝对、规范化（拒绝 `.`/`..`/空段/尾斜杠，根 `/` 除外）、禁止 NUL/控制字符。
 - `register` 与 client 能力解耦：只校验名称/路径形状与唯一性，不调用 client、不检查目录存在；client 离线也可登记/列出/解除。
 - `listDirectory`/`readFile`/`createDirectory` 先校验 client 已绑定 Harness，再读 scheduler presence：未 poll → `ClientUnsupportedError("workspace-files","client_not_seen")`；未声明能力 → `capability_missing`；通过后调用 client 文件端口。
+- `readFileRaw` 同样先校验 client 已绑定 Harness，再以 `file-preview-images` 检查 presence：未 poll → `ClientUnsupportedError("file-preview-images","client_not_seen")`；未声明 → `capability_missing`；通过后调用 `readWorkspaceFileRaw`，返回 `{path, name, sizeBytes, mediaType, stream}`。`W-04` 所在工作区文件面关闭时由 client 返回 `403 workspace_files_disabled`。
 - 工作区目录操作不校验 git/容器布局；运行前由 client 的 `CMP-workspace` 校验并由发起运行失败返回。
 - 工作区文件面的目录/文本/建目录语义以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准：home 起点、`path` 回显请求路径、条目用 lstat、目录优先排序、1 MiB 文本窗口、建目录不幂等；本组件只做编排侧路径校验与错误透传。
 - 所有 client HTTP 4xx 保留原状态与 `error.code`（如 `file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`413 payload_too_large`、`403 workspace_files_disabled`、`405 method_not_allowed`）；超时/不可达沿用 `client_observability_*`。适配器 JSON 响应上限为 8 MiB，容纳 2000 条 / 1 MiB 原始上限在 JSON 转义后的体积。
@@ -107,7 +110,9 @@ type ClientWorkspaceService = {
 | `ValidationError` | 名称/路径形状非法、字段缺失 | 否 | 400，展示字段错误 |
 | `NotFoundError` | clientId 未绑定 Harness、工作区不存在或不属于该 client | 否 | 404 |
 | `WorkspaceConflictError` | 同 client 名称或路径重复 | 否 | 409，按 `details.field` 提示 |
-| `ClientUnsupportedError` | client 未 poll 或未声明 `workspace-files` | 否（等 client 上线/升级） | 409 |
+| `ClientUnsupportedError` | client 未 poll 或未声明 `workspace-files` / `file-preview-images` | 否（等 client 上线/升级） | 409 |
+| `UnsupportedFileError` | 图片类型不在白名单或字节魔数不符 | 否 | 415，`details.reason=unsupported_image_format` |
+| `PreviewImageTooLargeError` | 图片超过 8 MiB | 否 | 413，`details.limit=preview_image_bytes`、`maxBytes` |
 | `ClientObservabilityHttpError` | client 返回 4xx | 视情况 | 保留 client 状态与错误码 |
 | `ClientObservabilityUnavailableError` | client 不可达/超时/5xx | 是 | 504 |
 | `DatabaseUnavailableError` | 数据库不可用 | 是 | 503 |
@@ -123,7 +128,7 @@ type ClientWorkspaceService = {
 
 ## 5 验证
 
-- 组件契约测试：`tests/components/http-gateway/client-workspace.test.ts` 覆盖 3 正 1 反场景（`SCN-0310`）——列目录/读文本、建目录/登记/解除、client 离线登记与能力门禁、未知 client/非法输入/重复/client 错误映射。
+- 组件契约测试：`tests/components/http-gateway/client-workspace.test.ts` 覆盖 3 正 1 反场景（`SCN-0310`）——列目录/读文本、建目录/登记/解除、client 离线登记与能力门禁、未知 client/非法输入/重复/client 错误映射；`TC-CWS-005` 覆盖 `API-70` 图片原始字节、`file-preview-images` 能力与 413/415 映射。
 - 适配器测试：`tests/components/observability-client/adapter.test.ts` 覆盖 `/workspace/*` 的 GET/POST、路径参数、Bearer、4xx/非法响应。
 - 数据库测试：`tests/db/schema.test.ts` 覆盖 `workspace` 表、唯一约束与迁移版本。
 - 依赖规则：`tests/architecture.test.ts` 覆盖本组件的允许依赖、无环、无直接文件 API；本组件加入领域组件白名单并仅额外允许 `harness`/`scheduler` 读依赖。

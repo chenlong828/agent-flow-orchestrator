@@ -1,4 +1,5 @@
 import type {
+  ClientImageFile,
   ClientWorkspaceDirectoryListing,
   ClientWorkspaceFileContent,
 } from "../../core/kernel/index.ts";
@@ -25,6 +26,12 @@ export type UnregisterWorkspace = {
   workspaceId: string;
 };
 
+/** 工作区图片原始字节；路径回显请求的绝对路径，名称取最后一段。 */
+export type WorkspaceFileRaw = ClientImageFile & {
+  path: string;
+  name: string;
+};
+
 export type ClientWorkspaceService = {
   /** 读：该 client 已登记的工作区；client 未绑定 Harness 时 404。 */
   list(clientId: string): Promise<Workspace[]>;
@@ -42,6 +49,11 @@ export type ClientWorkspaceService = {
     clientId: string;
     path: string;
   }): Promise<ClientWorkspaceFileContent>;
+  /** client 文件面：读图片原始字节；不落盘内容。 */
+  readFileRaw(input: {
+    clientId: string;
+    path: string;
+  }): Promise<WorkspaceFileRaw>;
   /** client 文件面：建一级空目录；不递归、不覆盖。 */
   createDirectory(input: {
     clientId: string;

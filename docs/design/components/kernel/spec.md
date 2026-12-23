@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -36,6 +36,7 @@ type ErrorCode =
   | "draft_expired"           // 410
   | "payload_too_large"       // 413
   | "unsupported_media_type"  // 415
+  | "unsupported_file"        // 415
   | "skill_md_too_large"      // 422
   | "precondition_required"   // 428
   | "task_not_found"          // 404
@@ -68,6 +69,8 @@ class FileConflictError extends AppError {}
 class DraftExpiredError extends AppError {}
 class PayloadTooLargeError extends AppError {}
 class UnsupportedMediaTypeError extends AppError {}
+class UnsupportedFileError extends AppError {}
+class PreviewImageTooLargeError extends AppError {}
 class SkillMdTooLargeError extends AppError {}
 class PreconditionRequiredError extends AppError {}
 class TaskNotFoundError extends AppError {}
@@ -89,7 +92,8 @@ class DatabaseUnavailableError extends AppError {}
 - `name_conflict` 用于任何名称唯一约束冲突；Harness、工具、Skill、专家按各自唯一规则使用。
 - `draft_expired` 只用于草稿记录仍在但 `expires_at` 已过；草稿已清理时用 `not_found`。
 - `file_conflict` 用于草稿附件改名目标已存在；`revision_conflict` 只用于 revision/baseRevision 闸门。
-- `payload_too_large` 覆盖单文件、文件数、包总量/草稿总量；`skill_md_too_large` 只覆盖生成的 `SKILL.md`。
+- `payload_too_large` 覆盖单文件、文件数、包总量/草稿总量与预览图片超限；`PreviewImageTooLargeError` 的 `details` 为 `{limit:"preview_image_bytes", maxBytes:8388608}`，不强塞 `limitValue`/`actualValue`；`skill_md_too_large` 只覆盖生成的 `SKILL.md`。
+- `unsupported_file` 只用于预览图片：类型不在白名单或字节魔数不符时由 `UnsupportedFileError` 抛出，`details.reason=unsupported_image_format`；与请求体媒体类型错误的 `unsupported_media_type` 区分。
 - `package_unavailable` 表示已保存 Skill 的包缺失/损坏/`SKILL.md` 无效；不用于草稿目录缺失。
 - `unauthorized` 只由执行面守护产生：Bearer 缺失或 token 未映射到 `clientId`；产品端点不使用。
 - `task_not_found` 只用于执行面 `P-02`：请求的 `taskId` 不存在或不属于该 client 的实例；其他资源的「不存在」仍用 `not_found`。
@@ -292,6 +296,7 @@ type ExecutorAuthenticator = {
 | `ExecutorAuthenticator.resolveClientId` | 凭据解析 | `token` | `string \| null` | `DatabaseUnavailableError` | 未登记/已解绑返回 `null` |
 | `ClientWorkspaceFiles.listDirectory` | 列 client 目录 | `{clientId, path?}` | `ClientWorkspaceDirectoryListing` | client HTTP 错误 | `path` 省略时为 home；最多 2000 条 |
 | `ClientWorkspaceFiles.readWorkspaceFile` | 读 client 文本 | `{clientId, path}` | `ClientWorkspaceFileContent` | client HTTP 错误 | 1 MiB 上限；二进制只返回元数据 |
+| `ClientWorkspaceFiles.readWorkspaceFileRaw` | 读 client 图片原始字节 | `{clientId, path}` | `ClientImageFile` | 图片 413/415 映射；client HTTP 错误 | 8 MiB 上限；流返回，不转文本 |
 | `ClientWorkspaceFiles.createDirectory` | 建一级目录 | `{clientId, path}` | `{path}` | client HTTP 错误 | 不递归、不覆盖；已存在 `path_exists` |
 
 ### 3.10 client 工作区文件端口
@@ -322,24 +327,38 @@ type ClientWorkspaceFileContent = {
   truncated: boolean;
 };
 
+type ClientImageFile = {
+  stream: ReadableStream<Uint8Array>;
+  sizeBytes: number;
+  mediaType: PreviewImageMediaType;
+};
+
 type ClientWorkspaceFiles = {
   listDirectory(input: { clientId: string; path?: string }): Promise<ClientWorkspaceDirectoryListing>;
   readWorkspaceFile(input: { clientId: string; path: string }): Promise<ClientWorkspaceFileContent>;
+  readWorkspaceFileRaw(input: { clientId: string; path: string }): Promise<ClientImageFile>;
   createDirectory(input: { clientId: string; path: string }): Promise<{ path: string }>;
 };
 ```
 
-- 端口由 `CMP-observability-client` 实现，组合根注入 `CMP-client-workspace`；对应 client HTTP 面的 `/workspace/files`、`/workspace/files/content`、`/workspace/directories`。
-- `readWorkspaceFile` 命名用于避免与 `ClientRunFiles.readFile` 冲突；`ClientRunFiles`/`ClientSessionObservability` 已是既有端口。
+- 端口由 `CMP-observability-client` 实现，组合根注入 `CMP-client-workspace`；对应 client HTTP 面的 `/workspace/files`、`/workspace/files/content`、`/workspace/files/raw`、`/workspace/directories`。
+- `readWorkspaceFile` / `readWorkspaceFileRaw` 命名用于避免与 `ClientRunFiles.readFile` / `readFileRaw` 冲突；`ClientRunFiles`/`ClientSessionObservability` 已是既有端口，`ClientRunFiles` 另增 `readFileRaw`（返回同一 `ClientImageFile`）。
 - 路径是绝对 POSIX 路径（由业务组件校验规范化）；端口只做传输与响应形状校验，不判断 Harness。`path` 省略时由 client 返回 home；客户端错误保留状态与错误码。
 - 结果类型不落盘、不缓存；client 是文件内容的权威。端口不含 HTTP 状态码、URL 或 token 语义。
+
+### 3.11 图片预览常量与类型
+
+- `PREVIEW_IMAGE_MEDIA_TYPES`：`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/bmp`、`image/avif`；SVG 不在首期白名单。
+- `MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024`（8,388,608）。
+- `previewImageMediaTypeOf(value)` 只接受白名单内的完整媒体类型；缺省、非法或带非白名单类型返回 `null`。
+- 这些常量由编排侧适配器、业务组件与测试共用，不新增表或配置项；client 侧实现同一组值，契约见 [`client-proposal.md`](../../../works/2026-12-23-image-preview/client-proposal.md)。
 
 ## 4. 依赖与边界
 
 - 允许依赖：仅 TypeScript 标准库与纯类型工具。
 - 禁止依赖：`platform`、任何领域组件、`catalog`、`http-gateway`、Bun/PostgreSQL 驱动。
 - 本组件不拥有数据表；`schema_migrations` 属于 `platform`。
-- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`run_conflict` 已于 2026-12-21 删除（REQ-0011 允许同工作区多 run）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；其余错误类型与端口不变。
+- **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`run_conflict` 已于 2026-12-21 删除（REQ-0011 允许同工作区多 run）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；`unsupported_file`、`PreviewImageTooLargeError`、`ClientImageFile`、图片白名单常量与两个 `read*Raw` 端口方法随图片原始字节工序实现（2026-12-23）；其余错误类型与端口不变。
 - 所有公开类型不得包含 HTTP 状态码、SQL 行类型或框架类型。
 
 ## 5. 单独验证

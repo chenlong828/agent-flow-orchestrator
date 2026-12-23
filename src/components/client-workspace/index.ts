@@ -7,6 +7,7 @@ export type {
   RegisterWorkspace,
   UnregisterWorkspace,
   Workspace,
+  WorkspaceFileRaw,
 } from "./types.ts";
 export { createClientWorkspaceService } from "./service.ts";
 export type { ClientWorkspaceDeps } from "./service.ts";

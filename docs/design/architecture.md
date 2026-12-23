@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # B1+B3 架构与契约边界
@@ -16,7 +16,7 @@ updated: 2026-12-21
 2. 外部契约只有 **REST API `/api/v1`**；本仓库不提供 CLI、库或产品 UI。UI 是独立项目，若接入只按契约调用；双方互不进入对方项目改代码。Swagger UI 仅作为开发者文档，不是产品界面。
 3. 内部契约按同一原则逐层收窄：函数/类 → 组件 → 模块 → 进程/项目；每层只通过公开契约交互，不越过边界读写对方内部。
 4. 每个组件只有一个主目标；数据只有一个写入口；读模型通过公开读契约组合。
-5. 37 个 B1 业务端点 + 10 个 B3 工作流端点 + 19 个运行编排端点 + 2 个工作流整体包端点 + 6 个客户端工作区端点 = 74 个已实现产品业务端点。执行面另有 7 个已实现端点（`/api/v1/executor/*`），不计入产品端点；另有 `/healthz` 与开发者文档端点 `/docs`、`/docs/*`、`/openapi.yaml`，不计入业务端点。
+5. 37 个 B1 业务端点 + 10 个 B3 工作流端点 + 19 个运行编排端点 + 2 个工作流整体包端点 + 6 个客户端工作区端点 + 2 个文件图片原始读取端点 = 76 个已实现产品业务端点。执行面另有 7 个已实现端点（`/api/v1/executor/*`），不计入产品端点；另有 `/healthz` 与开发者文档端点 `/docs`、`/docs/*`、`/openapi.yaml`，不计入业务端点。
 
 ## 2 契约边界原则
 
@@ -183,7 +183,7 @@ config
 ## 6 外部 REST 契约
 
 - 基础路径：`/api/v1`；健康检查：`/healthz`（不在 `/api/v1` 下）。
-- 74 个已实现的产品业务端点：B1 37 个（Harness 8、工具 6、Skill 15、专家 8）+ B3 工作流 10 个 + 运行编排 19 个（`API-42`–`API-58`、`API-61`、`API-62`）+ 工作流整体包 2 个（`API-59`–`API-60`）+ 客户端工作区 6 个（`API-63`–`API-68`）。执行面另有 7 个已实现端点（`EXE-01`–`EXE-07`），不计入产品端点；语义权威为 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
+- 76 个已实现的产品业务端点：B1 37 个（Harness 8、工具 6、Skill 15、专家 8）+ B3 工作流 10 个 + 运行编排 19 个（`API-42`–`API-58`、`API-61`、`API-62`）+ 工作流整体包 2 个（`API-59`–`API-60`）+ 客户端工作区 6 个（`API-63`–`API-68`）+ 运行/工作区图片原始读取 2 个（`API-69`–`API-70`）。执行面另有 7 个已实现端点（`EXE-01`–`EXE-07`），不计入产品端点；语义权威为 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
 - 开发者文档：Swagger UI `/docs`、静态资源 `/docs/*`、OpenAPI `/openapi.yaml`；OpenAPI 资产由 `CMP-http-gateway` 直接提供，不在 `docs/` 维护设计副本；不计入业务端点，不写入 OpenAPI `paths`。
 - 契约明细：方法、路径、查询参数、请求/响应 DTO、错误码、并发头、删除引用列表，全部在 [`components/http-gateway/spec.md`](components/http-gateway/spec.md)。
 - 外部 UI 页面映射（参考）：Harness 页、工具页、Skill 页、专家页、工作流页；客户端工作区由 UI 独立项目接入 `API-63`–`API-68`；本仓库无 Key/看板端点。
@@ -196,7 +196,7 @@ config
 - 方法定义在各组件 `spec.md`；`http-gateway` 的 DTO 只是传输形状，不是领域方法或领域类型的定义来源。
 - `catalog` 对外暴露读模型契约；不暴露领域内部类型。
 - `http-gateway` 对外暴露 REST DTO；不把领域实体直接序列化，避免内部字段泄漏。
-- 错误按层映射：领域错误（`ValidationError`、`NotFoundError`、`NameConflictError`、`RevisionConflictError`、`ReferencedError`、`BindingConflictError`、`WorkspaceConflictError`、`FileConflictError`、`DraftExpiredError`、`PayloadTooLargeError`、`UnsupportedMediaTypeError`、`SkillMdTooLargeError`、`PreconditionRequiredError`、`PackageUnavailableError`、`RunNotFoundError`、`SessionLogMissingError`、`InvalidStateError`、`InvalidArchiveError`、`UnsupportedNodeTypeError`、`DatabaseUnavailableError`）→ HTTP 错误码；`http-gateway` 不解析数据库错误文本。
+- 错误按层映射：领域错误（`ValidationError`、`NotFoundError`、`NameConflictError`、`RevisionConflictError`、`ReferencedError`、`BindingConflictError`、`WorkspaceConflictError`、`FileConflictError`、`DraftExpiredError`、`PayloadTooLargeError`、`UnsupportedMediaTypeError`、`UnsupportedFileError`、`PreviewImageTooLargeError`、`SkillMdTooLargeError`、`PreconditionRequiredError`、`PackageUnavailableError`、`RunNotFoundError`、`SessionLogMissingError`、`InvalidStateError`、`InvalidArchiveError`、`UnsupportedNodeTypeError`、`DatabaseUnavailableError`）→ HTTP 错误码；`http-gateway` 不解析数据库错误文本。
 - 契约中只出现稳定概念；数据库列名、索引名、迁移文件名不进 REST DTO。
 
 ## 8 契约变更流程
@@ -218,7 +218,7 @@ config
 
 ## 10 实施状态
 
-- 当前 16 个已实现组件、22 张表、4 个只向前迁移；REST 74 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
+- 当前 16 个已实现组件、22 张表、4 个只向前迁移；REST 76 个已实现产品业务端点 + `/healthz`；执行面 7 个已实现端点。
 - B1 资产注册中心与 B3 工作流定义已实现并通过验证；节点目录（`API-41` + `client_id`/`client_token` + `NodeDirectory`/`ExecutorAuthenticator` + 派生 `health`/`lastHeartbeatAt`）、执行面调度层（`P-01`–`P-03` + `S-01`–`S-08`）、B4 运行编排（`API-42`–`API-53`、`P-04`/`P-05`、DSL 7 类节点）、client 观测面代理（文件 + session）与客户端工作区（`workspace` 表 + `API-63`–`API-68` + `workspace-files` 能力）已实现；B2 的 Key 管理、看板与 ACP 执行模型未实现。
 - Skill 包形态 v2 已落地：草稿/保存/下载与 `GET /skills/{id}/document`；不再提供 `POST /skills`、`PUT /skills/{id}`。
 - `ReferenceGuard` 按端口方案实现：端口在 `kernel`，定义侧由 `catalog` 实现、未终态 run 由 `CMP-run-orchestrator` 实现，组合根合成后注入领域删除服务。

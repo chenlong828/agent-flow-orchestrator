@@ -1,7 +1,7 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
 import type { ClientWorkspaceService } from "../../client-workspace/index.ts";
 import { WORKSPACE_DIRECTORY_FIELDS, WORKSPACE_REGISTER_FIELDS } from "../fields.ts";
-import { json, noContent } from "../respond.ts";
+import { image, json, noContent } from "../respond.ts";
 import { actorFrom, assertUuid, queryValue, readJsonObject } from "../validation.ts";
 import type { RouteContext } from "./types.ts";
 
@@ -73,6 +73,15 @@ async function routeFiles(
     const pathValue = queryValue(url, "path");
     if (pathValue === undefined) throw new ValidationError("path", "不能为空");
     return json(await service.readFile({ clientId, path: pathValue }));
+  }
+  if (
+    segments.length === 4
+    && segments[3] === "raw"
+    && request.method === "GET"
+  ) {
+    const pathValue = queryValue(url, "path");
+    if (pathValue === undefined || pathValue === "") throw new ValidationError("path", "不能为空");
+    return image(await service.readFileRaw({ clientId, path: pathValue }));
   }
   throw new NotFoundError("路径", path);
 }
