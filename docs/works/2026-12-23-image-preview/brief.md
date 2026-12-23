@@ -42,7 +42,7 @@ level: P2
 | `T-IMG-01a` | design | global | 编排侧 P2 影响规格（端口、错误映射、网关、测试计划） | 完成（2026-12-23，见 [`design.md`](design.md)） |
 | `T-IMG-02` | change | client（跨仓库） | 实现 `O-12` / `W-04`、能力声明、魔数校验与测试 | 待 client（由用户通知） |
 | `T-IMG-03` | change | `run` / `client-workspace` / `observability-client` / `http-gateway` | 实现 `API-69` / `API-70`、原始读取端口、能力门禁、OpenAPI 与测试 | 完成（2026-12-23） |
-| `T-IMG-04` | verify | global | 两仓测试与真实图片联调 | 部分完成（编排侧全量测试通过；真实 client 联调待 `T-IMG-02`） |
+| `T-IMG-04` | verify | global | 两仓测试与真实图片联调 | 部分完成（编排侧全量测试通过；跨仓适配器探针通过；client 提交与全量验证待 `T-IMG-02`） |
 | `T-IMG-05` | handoff | global | UI 接入交接与结果收口 | 完成（2026-12-23，见 [`ui-handoff.md`](ui-handoff.md)） |
 
 ## 装载清单
@@ -65,7 +65,8 @@ level: P2
 
 - `bun run check`（2026-12-23）：536 pass / 1 skip / 0 fail；`docs:check` 通过，场景索引 25 个。
 - `bun run quality:report`：违规 0 条；报告仍有 8 项存量 WARN，`quality:gate` 因存量 WARN 退出 1；本次未新增规则违规，`routes/run.ts` 的 `request.method` 分支回到基线 17。
-- 图片真实样本与反例：`fixtures/README.md`；真实 client `O-12`/`W-04` 联调待 `T-IMG-02`。
+- 跨仓适配器探针（2026-12-23，基于 client 工作区当前未提交实现）：`bun docs/works/2026-12-23-image-preview/probe/cross-repo-image-raw.ts` → `CROSS_REPO_IMAGE_RAW_OK`；O-12 六种格式、W-04、4 个反例 415、恰好/超出 8 MiB、O-12 不受工作区开关影响、W-04 关闭 403 均通过。
+- 图片真实样本与反例：`fixtures/README.md`；client 侧全量测试与提交仍待 `T-IMG-02`。
 
 ## 待定
 
