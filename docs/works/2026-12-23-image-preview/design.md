@@ -1,7 +1,7 @@
 ---
 layer: works
 module: global
-status: active
+status: closed
 updated: 2026-12-23
 procedure: 2026-12-23-image-preview
 ---
@@ -153,4 +153,4 @@ UI <img src> → CMP-http-gateway → CMP-run-orchestrator / CMP-client-workspac
 
 - 2026-12-23 用户确认契约建议值：8 MiB；PNG / JPEG / GIF / WebP / BMP / AVIF；不含 SVG；`file-preview-images`；`API-69` / `API-70`；复用现有开关；`Content-Disposition: inline` 且文件名安全编码；代码文件复用现有接口。
 - 顺序：client 提案先交用户转交，client 完成后再实现编排侧；本规格不构成对 client 仓库的修改。
-- 2026-12-23 live 验证：client 已提交 `76c5100`；真实 client + 编排侧 `API-69`/`API-70` 验证六种图片、415/404/8 MiB 边界，发现并修复大图 `Content-Length` 丢失与 AVIF 列表元数据；任务生成型走查因本机 DSH 安装缺包失败，详见 [`result.md`](result.md)。
+- 2026-12-23 live 验证：client 已提交 `76c5100`；真实 client + 编排侧 `API-69`/`API-70` 验证六种图片、415/404/8 MiB 边界，发现并修复大图 `Content-Length` 丢失与 AVIF 列表元数据；DSH 升级到 `0.3.0-rc.4` 后真实任务生成图片并通过 API 验证，详见 [`result.md`](result.md)。

@@ -1,7 +1,7 @@
 ---
 layer: requirements
 module: global
-status: accepted
+status: delivered
 updated: 2026-12-23
 req: REQ-0012
 ---
@@ -54,4 +54,4 @@ req: REQ-0012
 
 ## 7 状态
 
-`accepted`（2026-12-23）：场景叙述可判定、非目标明确、影响场景已识别。编排侧 `API-69`/`API-70`、适配器、能力门禁、OpenAPI 与 `SCN-0313` 已实现并通过测试；client 侧 `O-12`/`W-04` 与真实图片联调、UI 接入仍待完成。验收 = 影响场景的 3 正 1 反测试通过；client 与编排侧契约、测试和真实图片联调记录可追溯。
+`delivered`（2026-12-23）：编排侧 `API-69`/`API-70`、适配器、能力门禁、OpenAPI、`SCN-0313` 与 `SCN-0310` 断言已实现并通过测试；client 侧 `O-12`/`W-04` 与 `file-preview-images` 已实现并提交 `76c5100`；真实 client + 编排侧 API 与真实任务生成图片文件均已完成 live 验证。UI 接入由 UI 项目按交接件实现；`SCN-0305` 仍为独立欠账。

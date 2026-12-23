@@ -1,7 +1,7 @@
 ---
 layer: works
 module: global
-status: active
+status: closed
 updated: 2026-12-23
 procedure: 2026-12-23-image-preview
 ---
