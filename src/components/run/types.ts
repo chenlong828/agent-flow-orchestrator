@@ -137,10 +137,18 @@ export type RunNodePromptList = {
   items: RunNodePromptView[];
 };
 
+export type RunListSort = "created" | "queue";
+
 export type RunQuery = {
   workflowId?: string;
   /** 多个状态取并集；缺省不按状态过滤。 */
   states?: RunState[];
+  /** 只返回该执行节点 client 的运行；可单独使用。 */
+  clientId?: string;
+  /** 只返回规范化后等于该绝对路径的工作区运行；可单独使用。 */
+  workspacePath?: string;
+  /** 缺省 created（created_at desc）；queue 表示当前工作区真实执行顺序。 */
+  sort?: RunListSort;
   /** 缺省 visible，只返回未隐藏的运行。 */
   hidden?: RunVisibility;
   page: PageQuery;

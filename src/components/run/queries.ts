@@ -1,4 +1,4 @@
-import { normalizePageQuery, NotFoundError } from "../../core/kernel/index.ts";
+import { ensureClientId, normalizePageQuery, NotFoundError, ValidationError } from "../../core/kernel/index.ts";
 import type { Page } from "../../core/kernel/index.ts";
 import type { TaskPromptView, TaskSnapshot } from "../scheduler/index.ts";
 import { graphOf, nodeById } from "./graph-checks.ts";
@@ -11,9 +11,11 @@ import type {
   RunQuery,
   RunRow,
   RunSummary,
+  RunListSort,
 } from "./types.ts";
 import type { RunRuntime } from "./runtime.ts";
 import { advanceAfterResult, applyResult } from "./results.ts";
+import { ensureAbsolutePath } from "./validate.ts";
 import { scheduleInstance } from "./run-queue.ts";
 import { toNodeView, toRunSummary } from "./store.ts";
 
@@ -135,6 +137,36 @@ async function reconcileRun(runtime: RunRuntime, run: RunRow): Promise<boolean> 
   return true;
 }
 
+function normalizeListQuery(query: RunQuery): {
+  clientId?: string;
+  workspacePath?: string;
+  sort: RunListSort;
+} {
+  const clientId = query.clientId === undefined ? undefined : ensureClientId(query.clientId);
+  const workspacePath = query.workspacePath === undefined
+    ? undefined
+    : ensureAbsolutePath("workspacePath", query.workspacePath);
+  const sort = query.sort ?? "created";
+  if (sort === "queue") {
+    if (clientId === undefined || workspacePath === undefined) {
+      throw new ValidationError("sort", "sort=queue 需要同时提供 clientId 与 workspacePath");
+    }
+    const states = query.states;
+    if (
+      states === undefined
+      || states.length === 0
+      || !states.every((state) => state === "running" || state === "queued")
+    ) {
+      throw new ValidationError("state", "sort=queue 的 state 只能包含 running / queued 且不能为空");
+    }
+  }
+  return {
+    ...(clientId === undefined ? {} : { clientId }),
+    ...(workspacePath === undefined ? {} : { workspacePath }),
+    sort,
+  };
+}
+
 async function resumePending(runtime: RunRuntime): Promise<{ resumed: number }> {
   const runs = await runtime.store.listActive(runtime.deps.db);
   const instances = new Set<string>();
@@ -172,12 +204,18 @@ export function createQueries(runtime: RunRuntime) {
 
     async list(query: RunQuery): Promise<Page<RunSummary>> {
       const page = normalizePageQuery(query.page.limit, query.page.offset);
+      const normalized = normalizeListQuery(query);
       if (query.states !== undefined && query.states.length === 0) {
         return { items: [], total: 0, limit: page.limit, offset: page.offset };
       }
       const { rows, total } = await runtime.store.listRuns(runtime.deps.db, {
         ...(query.workflowId === undefined ? {} : { workflowId: query.workflowId }),
         ...(query.states === undefined ? {} : { states: query.states }),
+        ...(normalized.clientId === undefined ? {} : { clientId: normalized.clientId }),
+        ...(normalized.workspacePath === undefined
+          ? {}
+          : { workspacePath: normalized.workspacePath }),
+        sort: normalized.sort,
         hidden: query.hidden ?? "visible",
         limit: page.limit,
         offset: page.offset,

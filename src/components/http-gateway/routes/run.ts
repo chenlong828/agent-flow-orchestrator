@@ -1,5 +1,6 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
 import type {
+  RunListSort,
   RunService,
   RunState,
   RunVisibility,
@@ -174,6 +175,13 @@ function parseRunStates(url: URL): RunState[] | undefined {
   return states;
 }
 
+function parseRunSort(url: URL): RunListSort | undefined {
+  const raw = queryValue(url, "sort");
+  if (raw === undefined) return undefined;
+  if (raw === "created" || raw === "queue") return raw;
+  throw new ValidationError("sort", "必须是 created 或 queue");
+}
+
 function parseRunVisibility(url: URL): RunVisibility {
   const raw = queryValue(url, "hidden");
   if (raw === undefined || raw === "false") return "visible";
@@ -203,9 +211,15 @@ async function listRuns(ctx: RouteContext, runService: RunService): Promise<Resp
   const states = parseRunStates(ctx.url);
   const workflowId = queryValue(ctx.url, "workflowId");
   if (workflowId !== undefined) assertUuid(workflowId, "workflowId");
+  const clientId = queryValue(ctx.url, "clientId");
+  const workspacePath = queryValue(ctx.url, "workspacePath");
+  const sort = parseRunSort(ctx.url);
   const page = await runService.list({
     ...(workflowId === undefined ? {} : { workflowId }),
     ...(states === undefined ? {} : { states }),
+    ...(clientId === undefined ? {} : { clientId }),
+    ...(workspacePath === undefined ? {} : { workspacePath }),
+    ...(sort === undefined ? {} : { sort }),
     hidden: parseRunVisibility(ctx.url),
     page: parsePageQuery(ctx.url),
   });

@@ -179,9 +179,14 @@ type RunSummary = {
   intentPreview: string;       // 列表展示用单行预览；≤160 个 Unicode 码点，空诉求为 ""
 };
 
+type RunListSort = "created" | "queue";
+
 type RunQuery = {
   workflowId?: string;
   states?: RunState[];         // 多个状态取并集；缺省不按状态过滤
+  clientId?: string;           // 只返回该执行节点 client 的运行
+  workspacePath?: string;      // 只返回规范化后等于该绝对路径的工作区运行
+  sort?: RunListSort;          // 缺省 created；queue 为当前工作区真实执行顺序
   hidden?: RunVisibility;      // 缺省 visible
   page: PageQuery;
 };
@@ -321,12 +326,13 @@ type RunService = {
 | `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；确认点冻结答复后进入 `queued`（`answered_at=now`），等待工作区执行位；`confirm` 节点按决策结算/推进；幂等：同决策重复提交返回当前详情 |
 | `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；先校验 task 为 done(timeout)，节点进入 `queued`、run 进入 `queued`（`answered_at=now`）；取得执行位后再由 `scheduler.resumeTask` 重开同一 task；已 `dispatched` 或已排队幂等 |
 | `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，否则无任务取消；随后置 run 终态并触发工作区选择 |
-| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；`intentMarkdown` 只在详情返回，列表返回 `intentPreview` |
+| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError`、`ValidationError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；支持 `clientId`/`workspacePath` 精确过滤；`sort=queue` 仅与两项过滤和 `running`/`queued` 状态一起使用，按真实执行顺序返回；`intentMarkdown` 只在详情返回，列表返回 `intentPreview` |
 | `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts({runId, nodeId})` 按 task 的 run 归属取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
 | `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；扫描 `queued`/`running`/`waiting_confirm`；补结算已接受任务、保留队列字段并按实例触发选择 |
 
+- `list` 的过滤与排序：`clientId` 按内核 clientId 规则校验；`workspacePath` 复用启动时的绝对路径规范化（去尾斜杠、必须绝对、≤1024）；`clientId`/`workspacePath` 可与 `workflowId`/`state`/`hidden` 按 AND 叠加。`sort=queue` 要求同时存在 `clientId` 与 `workspacePath`，且 `state` 非空并只包含 `running`/`queued`；返回顺序为 `running` 在前，`queued` 按 `answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序）；不传 `sort` 保持 `created_at desc`。列表 DTO 不增加位置或工作区字段，位置由返回顺序推导。
 - `start` 的可运行性校验（按顺序）：工作流存在且图非空 → 恰好一个 `start` 与一个 `end` → 每节点 ≤1 条 seq 入/出边 → `review`/`confirm` 的回退边目标为祖先 → 专家矩阵（`start`/`agent`/`split`/`review`/`fanout`/`end` 必须绑专家且启用，`confirm` 不得绑专家）→ **不含 `split`/`fanout`**（返回 `ValidationError`，`details.field=graph.nodes[<i>].type`，`reason=unsupported_node_type`）。同一工作区可接受多个 run，不再校验单活跃 run。
 - `start` 登记实例：按 `(clientId, workspacePath)` 查已有实例并**复用**（`CMP-instance` 的 `getByBinding`），不存在才 `enroll` 新实例。一个工作区一个实例、可承载多个 run——`CMP-instance` 的「同 client 同 `workspacePath` 唯一」不变量不变；同一实例同时最多一个 `running` run，多个 run 排队/等待人工；工作区级任务失败只结算同一 run 的任务（其他 run 的任务保留，等自己被选中后执行）。复用时若命中 `retired` → 拒绝启动（`ValidationError`，`reason=instance_retired`）；实例保持 `active`，同工作区下一次启动照常派发。
 - `handleTaskResult` 的归属判定：`run_node.task_id = result.taskId` 命中 → 编排结算；未命中 → 委托 `scheduler.acceptResult` 并直接返回（兼容手工注入的临时任务，`jd.ts`）。结果接受时 run 已 `done`（如取消）→ 不再改变节点/run，只触发工作区选择。
@@ -592,6 +598,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 契约 | `RunSummary.workflowName`/`harnessName`、`RunDetail.graph`、`RunNodeView.expertName` 在 HTTP 响应中可读；`workflowId` 过滤按 `workflow_ref_id` 命中已删除工作流的历史 run |
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
 | 可见性 | 默认列表排除隐藏；`hidden=true/all` 分别查看已隐藏/全部；详情仍可读；批量隐藏/取消隐藏幂等且任一非 `done` 整批拒绝；`state` 多值并集与分页 `total`/`offset` 叠加正确 |
+| 列表过滤/队列顺序 | `clientId`/`workspacePath` 组合与单条件、尾斜杠规范化、AND 过滤；`sort=queue` running 置顶、queued 按答复/延续/FIFO；非法组合 400；默认排序不变 |
 | 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 重叠 run 按 `task.run_id` 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
 | 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
 | prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |

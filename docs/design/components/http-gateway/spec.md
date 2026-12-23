@@ -186,7 +186,7 @@ updated: 2026-12-23
 |---|---|---|---|---|
 | `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、进入工作区队列；空闲时选中并派发首节点 | 201 `{runId}` + Location |
 | `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态） | 200 `RunDetail` |
-| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`hidden` 过滤，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview` | 200 `Page<RunSummary>` |
+| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`clientId`、`workspacePath`、`hidden` 过滤，`sort=queue` 可按当前工作区真实顺序排序，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview` | 200 `Page<RunSummary>` |
 | `API-45` | POST | `/runs/{id}/cancel` | 取消 run；只取消目标 run 的任务；幂等 | 200 `RunDetail` |
 | `API-46` | POST | `/runs/{id}/nodes/{nodeId}/decision` | `confirm` 或 `confirmation_request` 确认点决策 `pass` / `reject` | 200 `RunDetail` |
 | `API-47` | GET | `/runs/{id}/nodes/{nodeId}/session-log` | 下载会话日志（gzip JSONL） | 200 + `Content-Encoding: gzip` |
@@ -206,8 +206,9 @@ updated: 2026-12-23
 | `API-69` | GET | `/runs/{id}/files/raw` | 读取运行 task-space/workspace 内图片原始字节（`root` + `path`） | 200 图片二进制 |
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
-- `queued` 是正常非终态：`API-42` 创建的 run、`API-46` 的决策响应与 `API-54` 的续跑响应都可能返回 `state=queued`（例如工作区正忙）；接口不暴露队列位置或预计等待时间，UI 应按非终态展示并继续轮询。`API-44` 支持 `state=queued` 过滤。
-- `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容；`queued` 可作为状态过滤值。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
+- `queued` 是正常非终态：`API-42` 创建的 run、`API-46` 的决策响应与 `API-54` 的续跑响应都可能返回 `state=queued`（例如工作区正忙）；接口不暴露队列位置或预计等待时间，UI 应按非终态展示并继续轮询。`API-44` 支持 `state=queued` 过滤；`sort=queue` 可返回 running 在前的真实队列顺序（不返回独立位置字段）。
+- `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容；`queued` 可作为状态过滤值。
+- `API-44` 新增可选 `clientId`/`workspacePath` 过滤：`workspacePath` 沿用启动时的绝对路径规范化（去尾斜杠、必须为绝对路径、≤1024），二者可单独或组合使用，并与 `workflowId`/`state`/`hidden` 按 AND 叠加。`sort=queue` 仅在同时提供 `clientId`、`workspacePath` 且 `state` 非空、只含 `running`/`queued` 时可用；先返回 `running`，`queued` 按已答复 → 当前运行延续 → 就绪 FIFO 排列。不新增 `RunSummary` 字段，UI 可按返回顺序显示位置；不传 `sort` 时保持 `created_at desc`。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
 - `API-44` 每项返回 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，含末尾省略号），由 `workflow_run.intent_markdown` 清洗截断生成，不缓存、不落库；列表仍不带完整 `intentMarkdown`。详情的 `RunDetail` 因继承 `RunSummary` 同时带 `intentPreview` 与完整 `intentMarkdown`，两者同源；旧客户端可忽略新字段，新 UI 在字段缺失时显示占位，不回调详情做 N+1。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
@@ -869,7 +870,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 工作流：列表/详情、复制后缀、图保存/校验、DSL JSON/YAML、导入缺失专家、revision 冲突、validate 404。
 - 契约快照：响应字段集合与 DTO 表一致；新增字段必须更新本文。
 - 执行面（§4.3）：协议版本闸门、Bearer → `clientId`、未知字段 400、`maxResultBytes` 413、`P-03` 的 ETag/304/`X-Checksum-Sha256`/404/500；三个已实现端点各自 3 正 1 反，断言见场景 `SCN-0201`–`SCN-0205`。
-- 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、同工作区多 run 排队与 `queued` 状态过滤、run 详情/列表、取消幂等且只影响目标 run、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`、`SCN-0312`。
+- 运行编排（`API-42`–`API-47`、`API-54`）：启动校验（含 `split`/`fanout` 拒绝）、同工作区多 run 排队与 `queued` 状态过滤、`clientId`/`workspacePath` 过滤与 `sort=queue` 真实顺序、run 详情/列表、取消幂等且只影响目标 run、决策状态校验、日志下载头；断言见场景 `SCN-0301`–`SCN-0304`、`SCN-0312`、`SCN-0316`。
 - 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。

@@ -1886,7 +1886,7 @@ paths:
       operationId: listRuns
       x-api-id: API-44
       x-component-method: run.list
-      description: 按工作流、运行状态与可见性筛选；返回分页摘要（含提交内容单行预览 intentPreview），不含节点明细与完整诉求原文。缺省只返回未隐藏的运行。
+      description: 按工作流、运行状态、执行节点、工作区与可见性筛选；返回分页摘要（含提交内容单行预览 intentPreview），不含节点明细与完整诉求原文。缺省只返回未隐藏的运行；默认按 `created_at desc` 排序，`sort=queue` 可返回当前工作区的真实执行顺序。
       parameters:
       - name: workflowId
         in: query
@@ -1905,6 +1905,33 @@ paths:
           type: array
           items:
             "$ref": "#/components/schemas/RunState"
+      - name: clientId
+        in: query
+        required: false
+        description: 只返回该执行节点的运行；与 `workspacePath` 同时传时取交集。
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: workspacePath
+        in: query
+        required: false
+        description: 只返回规范化后等于该绝对路径的工作区运行；与 `clientId` 同时传时取交集，尾斜杠按启动规则规范化。
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          example: /Users/example/project
+      - name: sort
+        in: query
+        required: false
+        description: "默认 `created`（`created_at desc`）。`sort=queue` 仅用于当前工作区队列：必须同时提供 `clientId` 与 `workspacePath`，`state` 非空且只能包含 `running` / `queued`；返回 `running` 在前，`queued` 按已答复 → 当前运行延续 → 就绪 FIFO 排列。"
+        schema:
+          type: string
+          enum:
+          - created
+          - queue
+          default: created
       - name: hidden
         in: query
         required: false

@@ -11,6 +11,8 @@ level: P1
 
 > 面向 `agent-flow-ui`。后端已实现并验证；本仓库不改 UI。UI 只调用编排侧 `/api/v1`，不直连 client。
 > 本文按当前实现与 `agent-flow-ui` 现有结构（2026-12-22）整理。接口权威是 [`CMP-http-gateway` §4.1.1](../../design/components/http-gateway/spec.md) 与运行时 `GET /openapi.yaml`；本文只列 UI 需要感知的差异与建议交互。
+>
+> 2026-12-23 后续：运行队列页需要按真实执行顺序展示 `running + queued` 排序列表并支持取消；该后续的接口与 UI 交接见 [`REQ-0014`](../../requirements/REQ-0014-run-list-workspace-filter-and-queue-order.md) 和 [`2026-12-23-run-list-queue-order/ui-handoff.md`](../2026-12-23-run-list-queue-order/ui-handoff.md)。本文 §8 中“不提供队列位置/顺序”的早期边界由该后续替代。
 
 ## 1 结论
 

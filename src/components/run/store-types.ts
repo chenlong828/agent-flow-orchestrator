@@ -1,4 +1,12 @@
-import type { EnterReason, RunArtifactKind, RunNodeState, RunRow, RunState, RunVisibility } from "./types.ts";
+import type {
+  EnterReason,
+  RunArtifactKind,
+  RunListSort,
+  RunNodeState,
+  RunRow,
+  RunState,
+  RunVisibility,
+} from "./types.ts";
 
 export const RUN_COLUMNS = `
   id, workflow_id, workflow_ref_id, workflow_name, workflow_revision, graph_snapshot,
@@ -76,6 +84,9 @@ export type ArchiveRow = {
 export type RunListQuery = {
   workflowId?: string;
   states?: RunState[];
+  clientId?: string;
+  workspacePath?: string;
+  sort?: RunListSort;
   hidden?: RunVisibility;
   limit: number;
   offset: number;

@@ -82,6 +82,20 @@ describe("OpenAPI 契约结构", () => {
     });
   });
 
+  test("运行列表支持执行节点/工作区过滤与 queue 排序", () => {
+    const operation = spec.paths["/api/v1/runs"].get;
+    const clientId = operation.parameters.find((item: any) => item.name === "clientId");
+    const workspacePath = operation.parameters.find((item: any) => item.name === "workspacePath");
+    const sort = operation.parameters.find((item: any) => item.name === "sort");
+    expect(clientId).toMatchObject({ in: "query", required: false, schema: { type: "string" } });
+    expect(workspacePath).toMatchObject({ in: "query", required: false, schema: { type: "string" } });
+    expect(sort).toMatchObject({
+      in: "query",
+      required: false,
+      schema: { type: "string", enum: ["created", "queue"], default: "created" },
+    });
+  });
+
   test("核心 DTO 字段都带说明", () => {
     const core = [
       "HarnessListItem",

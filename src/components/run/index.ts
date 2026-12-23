@@ -3,6 +3,7 @@ export type {
   RunFileEntry,
   RunFileListing,
   RunFileRoot,
+  RunListSort,
   RunNodePromptList,
   RunNodePromptState,
   RunNodePromptView,
