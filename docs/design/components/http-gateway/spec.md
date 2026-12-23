@@ -214,7 +214,7 @@ updated: 2026-12-23
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
 - `API-62` 只读、不进 5 秒轮询；run 不存在或 `nodeId` 不在图快照返回 `404`，`nodeId` 形状非法返回 `400`，非 GET 走 `404`；节点存在但从未派发返回 `200` 空 `items`。
 - `API-48`–`API-53` 是 client 观测面的产品代理：消费 `client-observability-v1` 的 `O-06`–`O-11`，内部用 `O-02` 按 taskId 反查运行中 sessionId（不代理 attempt）；session/事件/SSE 响应不包含 client `sessionId`/`attemptId`。文件沿用 client 2000 条 / 1 MiB 截断并以 `truncated` 表达。
-- `API-69` / `API-70` 是图片原始字节读取：单张上限 8 MiB；MIME 白名单为 PNG/JPEG/GIF/WebP/BMP/AVIF，不含 SVG；类型由 client 按实际字节魔数校验，编排侧校验响应头白名单与长度。成功响应为原始字节，带 `Content-Type`、`Content-Length`、`Content-Disposition: inline; filename*=UTF-8''<安全编码文件名>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`；不返回 JSON、`Range`、`ETag` 或 `X-Checksum-Sha256`。调用 client 前要求 `file-preview-images` 能力：未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`；`W-04` 关闭时由 client 返回 `403 workspace_files_disabled`。超限为 `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型不符为 `415 unsupported_file`（`details.reason=unsupported_image_format`）。
+- `API-69` / `API-70` 是图片原始字节读取：单张上限 8 MiB；MIME 白名单为 PNG/JPEG/GIF/WebP/BMP/AVIF，不含 SVG；类型由 client 按实际字节魔数校验，编排侧校验响应头白名单与长度。成功响应为原始字节，带 `Content-Type`、`Content-Length`、`Content-Disposition: inline; filename*=UTF-8''<安全编码文件名>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`；不返回 JSON、`Range`、`ETag` 或 `X-Checksum-Sha256`。为了让 Bun 对较大图片响应保留 `Content-Length`（流式 body 会被改为 chunked），网关在写出前把上游图片流读成有界字节（≤8 MiB）；端口与适配器仍以流传递，UI BFF 可继续流式转发。调用 client 前要求 `file-preview-images` 能力：未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`；`W-04` 关闭时由 client 返回 `403 workspace_files_disabled`。超限为 `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型不符为 `415 unsupported_file`（`details.reason=unsupported_image_format`）。
 
 ### 4.1.2 客户端工作区端点
 
@@ -873,7 +873,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 工作流整体包（`API-59`/`API-60`）：zip 头与 manifest/Skill 原包、空环境导入、重复导入后缀、非法包 400 与错误 Content-Type 415；断言见 `TC-WFB-001`～`004`。
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
-- 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-CWS-005` 与场景 `SCN-0313`。
+- 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-PREVIEW-001`、`TC-CWS-005` 与场景 `SCN-0313`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界

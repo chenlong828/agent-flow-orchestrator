@@ -107,7 +107,7 @@ externalRefs:
 | R3 | `TC-CWS-005` | `API-70` 返回原始字节与响应头；`file-preview-images` 能力缺失/未连接返回 409；client 413/415 透传 |
 | N1 | `TC-IMG-004` | `readFileRaw` 空 path/越界 path 拒绝；能力缺失与 client 未 poll 分别返回 `client_unsupported` |
 
-补充：`TC-IMG-003` 覆盖 `API-69` 路由的字节与响应头。
+补充：`TC-IMG-003` 覆盖 `API-69` 路由的字节与响应头；`TC-PREVIEW-001` 覆盖网关有界缓冲后大图仍保留 `Content-Length`；`TC-IMG-002` 覆盖 `API-48` 中 AVIF 的二进制元数据。
 
 测试落点：`tests/components/observability-client/adapter.test.ts`、`tests/components/run/client-observability.test.ts`、`tests/components/http-gateway/run-observability.test.ts`、`tests/components/http-gateway/client-workspace.test.ts`；OpenAPI 在 `tests/components/http-gateway/openapi.test.ts`。
 

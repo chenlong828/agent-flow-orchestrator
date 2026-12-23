@@ -1,4 +1,8 @@
-import { AppError, ClientObservabilityHttpError } from "../../core/kernel/index.ts";
+import {
+  AppError,
+  ClientObservabilityHttpError,
+  ClientObservabilityInvalidError,
+} from "../../core/kernel/index.ts";
 
 export type JsonValue = Record<string, unknown> | unknown[];
 
@@ -24,19 +28,36 @@ export type ImageContent = {
   name: string;
 };
 
+function imageHeaders(content: ImageContent): Record<string, string> {
+  return {
+    "content-type": content.mediaType,
+    "content-length": String(content.sizeBytes),
+    "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(content.name)}`,
+    ...(content.sha256 === undefined ? {} : { "x-checksum-sha256": content.sha256 }),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+}
+
 /** 图片二进制响应：类型/长度/no-store/nosniff；有摘要时附校验头。 */
 export function image(content: ImageContent): Response {
   return new Response(content.stream as unknown as BodyInit, {
     status: 200,
-    headers: {
-      "content-type": content.mediaType,
-      "content-length": String(content.sizeBytes),
-      "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(content.name)}`,
-      ...(content.sha256 === undefined ? {} : { "x-checksum-sha256": content.sha256 }),
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
+    headers: imageHeaders(content),
   });
+}
+
+/**
+ * 需要稳定 `Content-Length` 的图片响应：先把流读成有界字节再写出。
+ * Bun 对较大的流式响应会改用 chunked，无法保留 `Content-Length`；图片上限 8 MiB，
+ * 一次请求的内存缓冲与 client 侧同量级，UI BFF 仍从本响应流式转发。
+ */
+export async function previewImage(content: ImageContent): Promise<Response> {
+  const bytes = new Uint8Array(await new Response(content.stream).arrayBuffer());
+  if (bytes.byteLength !== content.sizeBytes) {
+    throw new ClientObservabilityInvalidError("图片字节数与 Content-Length 不一致");
+  }
+  return new Response(bytes, { status: 200, headers: imageHeaders(content) });
 }
 
 export function noContent(): Response {

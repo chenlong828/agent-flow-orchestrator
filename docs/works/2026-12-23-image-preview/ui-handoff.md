@@ -8,7 +8,7 @@ procedure: 2026-12-23-image-preview
 
 # UI 接入交接：文件图片原始字节预览
 
-> 编排侧 `API-69`/`API-70` 已实现并通过测试（`REQ-0012`、`SCN-0313`）；client 侧 `O-12`/`W-04` 与 `file-preview-images` 由 `agent-flow-client` 按 [`client-proposal.md`](client-proposal.md) 实现。UI 可按本交接先做 BFF 与视图，真实图片端到端验证等 client 完成后进行。
+> 编排侧 `API-69`/`API-70` 已实现并通过测试（`REQ-0012`、`SCN-0313`）；client 侧 `O-12`/`W-04` 与 `file-preview-images` 已实现并提交 `76c5100`，真实 client + 编排侧 API 已用真实图片样本完成 live 验证。UI 可按本交接接入 BFF 与视图。
 
 ## 1 已就绪的接口
 
@@ -30,7 +30,7 @@ OpenAPI operation：`getRunFileRaw`、`getClientWorkspaceFileRaw`；完整契约
 
 ## 2 UI 侧必须完成的接入
 
-1. **BFF 流式转发**：把 `/api/v1/runs/{id}/files/raw` 与 `/api/v1/clients/{clientId}/files/raw` 加入响应流式白名单；透传 `Content-Type`、`Content-Length`、`Content-Disposition`，不把 8 MiB 图片在 BFF 缓冲或转 JSON。保持同源。
+1. **BFF 流式转发**：把 `/api/v1/runs/{id}/files/raw` 与 `/api/v1/clients/{clientId}/files/raw` 加入响应流式白名单；透传 `Content-Type`、`Content-Length`、`Content-Disposition`，不把 8 MiB 图片在 BFF 缓冲或转 JSON。保持同源。编排侧网关已对图片做 ≤8 MiB 有界缓冲以保证 `Content-Length`，但 BFF 仍应从本响应流式转发。
 2. **数据层**：`run/data` 与 `client-workspaces/data` 只增加拼 raw URL 的方法；视图用同源 `<img src>` 加载，不 `fetch` 后在 JS 中读入大图。
 3. **图片分支**：按扩展名/`contentType` 白名单选择图片分支；仅当文件元数据是图片且当前 client 支持时渲染图片。`reason=binary` 且不在白名单时继续显示「二进制文件，暂不支持预览」。
 4. **错误文案**：
@@ -41,13 +41,13 @@ OpenAPI operation：`getRunFileRaw`、`getClientWorkspaceFileRaw`；完整契约
 
 ## 3 联调前置
 
-- client 已实现 `O-12`/`W-04` 并在 poll 声明 `file-preview-images`；`workspace-files` 能力仍按原开关声明。
+- client 已实现 `O-12`/`W-04` 并提交 `76c5100`，在 poll 声明 `file-preview-images`；`workspace-files` 能力仍按原开关声明。真实 client 的 `API-69`/`API-70` live 验证已通过。
 - `W-04` 可用性还要求 client 配置 `[observability.http].workspace_files_enabled=true`；否则 `API-70` 返回 `403 workspace_files_disabled`。
 - 测试样本见 [`fixtures/README.md`](fixtures/README.md)：真实 PNG/JPEG/GIF/WebP/BMP/AVIF 与 `.png` 文本、SVG、PDF、ZIP 反例；`exact.png`/`oversize.png` 本地生成。
 - 上游需求 `REQ-0044`（UI 仓库）与本仓库 [`REQ-0012`](../../requirements/REQ-0012-image-file-preview.md)；客户提案 [`client-proposal.md`](client-proposal.md)。
 
 ## 4 已知边界
 
-- client 侧 `O-12`/`W-04` 与真实图片联调尚未完成；本交接的 API 契约与编排侧测试已完成。
+- client 侧 `O-12`/`W-04` 与编排侧 API 已 live 验证；UI 视图与 BFF 仍需按本交接实现，界面验收由 UI 项目完成。
 - 鉴权、多租户与敏感文件策略沿用当前仅本机、无鉴权基线。
 - 不做 SVG、Range/ETag、全屏阅读、图片写入/删除/上传。

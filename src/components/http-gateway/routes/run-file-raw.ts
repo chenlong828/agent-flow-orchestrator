@@ -1,6 +1,6 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
 import type { RunFileRoot, RunService } from "../../run/index.ts";
-import { image } from "../respond.ts";
+import { previewImage } from "../respond.ts";
 import { queryValue } from "../validation.ts";
 import type { RouteContext } from "./types.ts";
 
@@ -24,5 +24,5 @@ export async function runFileRaw(
     root: runRoot(queryValue(ctx.url, "root")),
     path,
   });
-  return image(raw);
+  return await previewImage(raw);
 }

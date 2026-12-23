@@ -37,6 +37,7 @@ function runtimeWith(
           entries: [
             { name: "a.md", type: "file", sizeBytes: 5, modifiedAt: "2026-11-17T11:00:00Z" },
             { name: ".secret.txt", type: "file", sizeBytes: 2, modifiedAt: "2026-11-17T11:00:00Z" },
+            { name: "pixel.avif", type: "file", sizeBytes: 317, modifiedAt: "2026-11-17T11:00:00Z" },
           ],
           truncated: false,
         }),
@@ -106,6 +107,12 @@ describe("run client 观测查询", () => {
       contentType: "text/markdown; charset=utf-8",
     });
     expect(listing.entries[1]?.hidden).toBe(true);
+    expect(listing.entries[2]).toMatchObject({
+      name: "pixel.avif",
+      previewable: false,
+      contentType: null,
+      language: null,
+    });
     const content = await queries.readFile({ runId: "run-1", root: "task-space", path: "big.ts" });
     expect(content).toMatchObject({ truncated: true, reason: "too_large", language: "typescript" });
   });

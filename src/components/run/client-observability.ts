@@ -23,7 +23,7 @@ const MAX_PATH_LENGTH = 1024;
 const MAX_PATH_SEGMENTS = 64;
 
 const BINARY_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "pdf", "zip", "gz", "tgz", "tar", "7z",
+  "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "pdf", "zip", "gz", "tgz", "tar", "7z",
   "rar", "exe", "dll", "so", "dylib", "woff", "woff2", "ttf", "otf", "mp3", "mp4", "mov", "avi",
   "webm", "wasm", "class", "jar", "bin",
 ]);
