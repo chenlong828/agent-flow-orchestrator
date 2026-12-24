@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -135,7 +135,7 @@ const MAX_PAGE_LIMIT = 200;
 type ReferenceOwner = "harness" | "tool" | "skill" | "expert" | "workflow";
 
 type Reference = {
-  type: "tool" | "expert" | "workflow" | "run";
+  type: "tool" | "expert" | "workflow" | "run" | "scheduled_task";
   id: string;
   name: string;
 };
@@ -143,6 +143,11 @@ type Reference = {
 /** 未终态 run 的引用；由 CMP-run-orchestrator 实现。 */
 type RunReferenceReader = {
   active(owner: "workflow" | "harness" | "expert", id: string): Promise<Reference[]>;
+};
+
+/** 计划任务引用；由 CMP-schedule-task 实现，供工作流/Harness/触发器删除保护使用。 */
+type ScheduledTaskReferenceReader = {
+  active(owner: "workflow" | "harness" | "trigger", id: string): Promise<Reference[]>;
 };
 
 /** 只读专家状态端口；由 CMP-expert 实现，组合根注入工作流服务。 */
@@ -161,8 +166,9 @@ type ReferenceGuard = {
 };
 ```
 
-- `ReferenceGuard` 是端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run-orchestrator` 的 `RunReferenceReader` 实现，组合根合成后注入领域删除服务。`expert` owner 返回引用该专家的去重工作流摘要（`type="workflow"`）与未终态 run（`type="run"`）；`workflow` owner 只返回未终态 run。
+- `ReferenceGuard` 是端口：定义侧引用由 `catalog` 实现，未终态 run 引用由 `CMP-run-orchestrator` 的 `RunReferenceReader` 实现，计划任务引用由 `CMP-schedule-task` 的 `ScheduledTaskReferenceReader` 实现，组合根合成后注入领域删除服务。`expert` owner 返回引用该专家的去重工作流摘要（`type="workflow"`）与未终态 run（`type="run"`）；`workflow` 与 `harness` owner 返回定义侧引用、未终态 run 与计划任务引用（`type="scheduled_task"`）；`workflow`/`harness` 的计划任务引用由组合根合并。
 - `RunReferenceReader.active` 只返回 `created`/`running`/`waiting_confirm`/`waiting_resume` 的 run；终态 run 不返回，也不负责删除后的补偿。
+- `ScheduledTaskReferenceReader.active` 返回仍绑定该来源的启用或停用计划任务；它适用于 `workflow`、`harness` 与 `trigger` 三个来源。触发器不是资产 `ReferenceOwner`，触发器服务删除前直接调用该端口，不经过 `ReferenceGuard`。
 - 返回空数组表示可删除；返回非空数组表示被引用，由领域服务抛 `ReferencedError`。
 - 本端口不负责删除后的级联清理；工作流删除级联自身定义/引用，不跨聚合删除专家。
 - `ExpertStatusReader` 只返回启停状态，不暴露专家实体；供工作流保存/校验判断 `expert_missing` / `expert_disabled`。
@@ -280,6 +286,7 @@ type ExecutorAuthenticator = {
 |---|---|---|---|---|---|
 | `normalizePageQuery` | 规范化分页参数 | `limit?`, `offset?` | `PageQuery` | `ValidationError` | 默认 50，上限 200 |
 | `ReferenceGuard.check` | 查询引用方 | `owner`, `id` | `Reference[]` | 无 | 空数组表示可删除；owner 含 expert |
+| `ScheduledTaskReferenceReader.active` | 查询计划任务引用 | `workflow`/`harness`/`trigger` + `id` | `Reference[]` | 无 | 启停任务都算引用；返回 `type=scheduled_task` |
 | `ExpertStatusReader.statuses` | 批量专家启停 | `expertIds[]` | `Record<string,boolean>` | 无 | 只读状态，不暴露实体 |
 | `SkillSlugReader.slugsFor` | 批量技能系统标识 | `skillIds[]` | `Record<string,string>` | 无 | 未知 id 不出现；空输入返回空对象 |
 | `FileStore.put` | 原子写/覆盖 | `key`, `data` | `void` | 平台存储错误 | fsync 文件与目录 |

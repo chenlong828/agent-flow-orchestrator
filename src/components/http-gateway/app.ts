@@ -17,9 +17,11 @@ import { handleExpert } from "./routes/expert.ts";
 import { handleHarness } from "./routes/harness.ts";
 import { handleRun } from "./routes/run.ts";
 import { handleRunInputs } from "./routes/run-inputs.ts";
+import { handleScheduledTask } from "./routes/schedule-task.ts";
 import { handleSkillDrafts } from "./routes/skill-drafts.ts";
 import { handleSkills } from "./routes/skills.ts";
 import { handleTool } from "./routes/tool.ts";
+import { handleTrigger } from "./routes/trigger.ts";
 import type { RouteContext, RouteDeps } from "./routes/types.ts";
 import { handleWorkflow } from "./routes/workflow.ts";
 
@@ -40,6 +42,8 @@ export type HttpDeps = {
   bundleService: RouteDeps["bundleService"];
   runService?: RouteDeps["runService"];
   clientWorkspaceService?: ClientWorkspaceService;
+  triggerService?: RouteDeps["triggerService"];
+  scheduleTaskService?: RouteDeps["scheduleTaskService"];
   health: Health;
   actor: string;
   docs?: ApiDocs;
@@ -78,6 +82,8 @@ function toRouteDeps(deps: HttpDeps): RouteDeps {
     bundleService: deps.bundleService,
     runService: deps.runService,
     clientWorkspaceService: deps.clientWorkspaceService,
+    triggerService: deps.triggerService,
+    scheduleTaskService: deps.scheduleTaskService,
     actor: deps.actor,
   };
 }
@@ -196,6 +202,10 @@ function dispatch(
       return handleRunInputs(ctx);
     case "clients":
       return handleClientWorkspace(ctx);
+    case "triggers":
+      return handleTrigger(ctx);
+    case "scheduled-tasks":
+      return handleScheduledTask(ctx);
     default:
       throw new NotFoundError("路径", path);
   }

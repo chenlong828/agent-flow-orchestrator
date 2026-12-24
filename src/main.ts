@@ -28,6 +28,11 @@ import { createInstanceService } from "./components/instance/index.ts";
 import { createClientWorkspaceService } from "./components/client-workspace/index.ts";
 import { createScheduler } from "./components/scheduler/index.ts";
 import { createRunReferenceReader, createRunService } from "./components/run/index.ts";
+import {
+  createScheduledTaskReferenceReader,
+  createScheduledTaskService,
+} from "./components/schedule-task/index.ts";
+import { createTriggerService } from "./components/trigger/index.ts";
 import { createObservabilityClient } from "./components/observability-client/index.ts";
 import { createExecutorBackend } from "./executor-backend.ts";
 import {
@@ -119,6 +124,26 @@ const runService = createRunService({
   maxInputBytes: config.runMaxInputBytes,
 });
 await runService.resumePending();
+const scheduleReferences = createScheduledTaskReferenceReader({ db });
+const triggerService = createTriggerService({
+  db,
+  clock: systemClock,
+  ids: uuidv7Ids,
+  references: scheduleReferences,
+  actor: config.actor,
+  onError: (error) => console.error("[trigger] 定时处理失败", error),
+});
+const scheduleTaskService = createScheduledTaskService({
+  db,
+  clock: systemClock,
+  ids: uuidv7Ids,
+  actor: config.actor,
+  trigger: triggerService,
+  run: runService,
+  workflowRead,
+  harnessRead,
+  onError: (error) => console.error("[schedule-task] 定时处理失败", error),
+});
 const executorAuthenticator = createHarnessAuthenticator({ db });
 
 const executorBackend = createExecutorBackend({
@@ -144,7 +169,11 @@ const guard: ReferenceGuard = {
   async check(owner, id) {
     const definitionReferences = await catalog.check(owner, id);
     if (owner === "workflow" || owner === "harness" || owner === "expert") {
-      return [...definitionReferences, ...(await runReferences.active(owner, id))];
+      const references = [...definitionReferences, ...(await runReferences.active(owner, id))];
+      if (owner === "workflow" || owner === "harness") {
+        references.push(...(await scheduleReferences.active(owner, id)));
+      }
+      return references;
     }
     return definitionReferences;
   },
@@ -229,6 +258,8 @@ const app = createHttpApp({
   },
   runService,
   clientWorkspaceService,
+  triggerService,
+  scheduleTaskService,
   harnessService,
   toolService,
   skillDraftService,
@@ -239,6 +270,9 @@ const app = createHttpApp({
   actor: config.actor,
   docs,
 });
+
+await triggerService.start();
+await scheduleTaskService.start();
 
 const server = Bun.serve({
   hostname: config.host,
@@ -251,6 +285,8 @@ console.log(`API 文档：http://${config.host}:${server.port}/docs`);
 
 async function shutdown(): Promise<void> {
   server.stop();
+  triggerService.stop();
+  scheduleTaskService.stop();
   await db.close();
   process.exit(0);
 }

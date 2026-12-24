@@ -17,6 +17,11 @@ import {
   RUN_DECISION_FIELDS,
   RUN_START_FIELDS,
   RUN_VISIBILITY_FIELDS,
+  SCHEDULED_TASK_CREATE_FIELDS,
+  SCHEDULED_TASK_EXECUTE_FIELDS,
+  SCHEDULED_TASK_UPDATE_FIELDS,
+  TRIGGER_CREATE_FIELDS,
+  TRIGGER_UPDATE_FIELDS,
   WORKSPACE_DIRECTORY_FIELDS,
   WORKSPACE_REGISTER_FIELDS,
 } from "../../../src/components/http-gateway/fields.ts";
@@ -56,6 +61,11 @@ const CASES: [string, readonly string[]][] = [
   ["RunVisibilityPatch", RUN_VISIBILITY_FIELDS],
   ["WorkspaceRegister", WORKSPACE_REGISTER_FIELDS],
   ["WorkspaceDirectoryCreate", WORKSPACE_DIRECTORY_FIELDS],
+  ["TriggerCreate", TRIGGER_CREATE_FIELDS],
+  ["TriggerUpdate", TRIGGER_UPDATE_FIELDS],
+  ["ScheduledTaskCreate", SCHEDULED_TASK_CREATE_FIELDS],
+  ["ScheduledTaskUpdate", SCHEDULED_TASK_UPDATE_FIELDS],
+  ["ScheduledTaskExecuteRequest", SCHEDULED_TASK_EXECUTE_FIELDS],
 ];
 
 describe("HTTP 字段白名单与 OpenAPI 请求体一致", () => {

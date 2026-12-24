@@ -3,7 +3,7 @@ layer: design
 module: catalog
 status: current
 component: CMP-catalog
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 # `CMP-catalog` 组件规格
@@ -253,7 +253,7 @@ type ExpertDetailView = Omit<ExpertListItem, "skills"> & {
 - 批量：Skills/Experts 列表使用一次批量引用/摘要查询；多 Skill、多专家的 `usedByCount`、前 3 个预览、顺序与逐条读取一致。
 - 节点状态：Harness 列表/详情的 `health`/`lastHeartbeatAt` 按 `SchedulerPresenceRead` 派生四类值（`unknown`/`online`/`overloaded`/`offline`）；未绑定 `clientId` 的 Harness 恒为 `unknown`；presence 读失败时降级 `unknown` 并记 warning。
 - 引用：Harness 被工具引用、工具/Skill 被专家引用；删除前引用列表与详情一致。
-- 端口：`ReferenceGuard` 对 Harness/工具/Skill/专家/工作流分别返回定义侧引用；专家引用项 `type="workflow"`，工作流返回 `[]`；未终态 run 由组合根叠加，不在本组件读 run 表。
+- 端口：`ReferenceGuard` 对 Harness/工具/Skill/专家/工作流分别返回定义侧引用；专家引用项 `type="workflow"`，工作流返回 `[]`；未终态 run 与计划任务引用由组合根叠加，不在本组件读 run 或计划任务表。
 - 工作流：列表/详情透传；专家 `refCount` 与 `WorkflowRead.countByExperts` 一致。
 - 专家按流程过滤：`workflowIds` 非空时先取去重专家 ID 集再查专家列表；多个流程取并集；ID 集为空直接返回空分页信封，保留请求的 `limit`/`offset`；未传时行为与全量列表一致。
 - 架构：无写操作、无 SQL、无 store 导入。

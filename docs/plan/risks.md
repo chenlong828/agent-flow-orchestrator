@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # 风险登记
@@ -18,3 +18,4 @@ updated: 2026-12-17
 | `R-005` | 执行面默认无鉴权（fail-open） | 服务暴露到非 loopback、或多人共用同一实例且未设 `EXECUTOR_AUTH=on` | 任意能连上网关的人可用任意 `clientId` 领取任务，读到 `intent.md` 全文与工作区路径 | 2026-11-12 接受（开发期）：默认 `off` + 启动告警；旁路仅限 loopback，暴露到非 loopback 前另立鉴权设计（未排期）（[`2026-11-12-executor-auth-dev-bypass.md`](../history/decisions/2026-11-12-executor-auth-dev-bypass.md)） | 接受 |
 | `R-006` | 自动登记节点累积垃圾行 | 开发期反复更换 `clientId` 或拼错 `X-Client-Id` | Harness 列表变长、调度可读性下降；不产生重复的同一 `clientId` 行 | 2026-11-12 接受：不做自动回收；需要时按「未 poll 超过 N 天」另立节点回收工序 | 接受 |
 | `R-007` | client 任意路径文件面暴露给无鉴权编排 API | client 开启 `workspace-files` 且编排服务被本机其他进程或非 loopback 访问 | 能调用编排 API 的进程可读取 client 运行用户可读的任意文件并创建目录；比 run 级文件面范围更大 | 2026-12-17 接受：用户选择任意可读路径；client 文件面默认关闭需显式开启、能力声明后才可用；沿用 Bearer 与 loopback；只读 + 一级建目录、不落盘、限制条目与字节数；生产暴露前必须补鉴权或收敛范围（[`proposal.md`](../works/2026-12-17-client-workspace-management/proposal.md) §8） | 接受 |
+| `R-008` | 计划任务自动触发在异常中断窗口可能重复启动运行，或留下无法与执行记录关联的运行 | 执行记录已写入、`run.start` 已返回或实际已创建运行，但进程在写入 `runId` 前中断；恢复时按“启动结果未知”再尝试一次 | 同一触发出现两个运行，或运行列表中出现一条无法从计划任务追到执行记录的运行 | 2026-12-23 接受，按用户选择不修改 `run.start`：执行记录最多再尝试一次，失败写 `failed` 并保留错误；计划任务提供手动执行兜底；若要关闭该窗口，后续为 `run.start` 增加启动幂等键（`REQ-0013`、`SCN-0315`） | 接受 |

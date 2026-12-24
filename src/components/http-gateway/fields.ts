@@ -60,4 +60,24 @@ export const RUN_DECISION_FIELDS = ["decision", "comment"] as const;
 export const RUN_VISIBILITY_FIELDS = ["runIds", "hidden"] as const;
 export const WORKSPACE_REGISTER_FIELDS = ["name", "path"] as const;
 export const WORKSPACE_DIRECTORY_FIELDS = ["path"] as const;
+export const TRIGGER_CREATE_FIELDS = ["name", "type", "config", "enabled"] as const;
+export const TRIGGER_UPDATE_FIELDS = ["name", "config"] as const;
+export const SCHEDULED_TASK_CREATE_FIELDS = [
+  "name",
+  "triggerId",
+  "workflowId",
+  "harnessId",
+  "workspacePath",
+  "intentTemplate",
+  "enabled",
+] as const;
+export const SCHEDULED_TASK_UPDATE_FIELDS = [
+  "name",
+  "triggerId",
+  "workflowId",
+  "harnessId",
+  "workspacePath",
+  "intentTemplate",
+] as const;
+export const SCHEDULED_TASK_EXECUTE_FIELDS = ["macroTime"] as const;
 export const WORKFLOW_SORT = HARNESS_SORT;

@@ -5,14 +5,14 @@ info:
   version: 0.6.7
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
-    工作流定义、工作流整体包、运行编排、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
+    工作流定义、工作流整体包、运行编排、计划任务、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
 
     本文件是 `CMP-http-gateway` 的运行时 OpenAPI 资产，由 `spec.md` 派生，供外部 HTTP 客户端与接口调试工具对照使用。
     本仓库只提供 HTTP API，不提供产品 UI、CLI 或库；Swagger UI 是开发者文档，不是产品 UI。
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（76 个），不含 `/healthz`；本文件共 77 个 operation、58 个 path。
+    - `x-api-count` 统计产品业务端点（90 个），不含 `/healthz`；本文件共 91 个 operation、66 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 76
+  x-api-count: 90
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -47,6 +47,10 @@ tags:
   description: 进程与数据库健康检查。
 - name: ClientWorkspace
   description: 客户端工作区登记与该 client 可访问目录的只读浏览、新建一级目录。
+- name: Trigger
+  description: 定时触发器的周期、启停与删除。
+- name: ScheduledTask
+  description: 计划任务、手动执行与自动触发执行记录。
 paths:
   "/healthz":
     get:
@@ -3071,6 +3075,480 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/ErrorResponse"
+  "/api/v1/triggers":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - Trigger
+      summary: API-72 查询定时触发器列表
+      operationId: listTriggers
+      x-api-id: API-72
+      x-component-method: trigger.list
+      description: 返回定时触发器分页列表；可按启停过滤，按更新时间倒序。只读，不返回触发事实历史。
+      parameters:
+      - name: enabled
+        in: query
+        required: false
+        description: 只返回启用或停用的触发器；省略返回全部。
+        schema:
+          type: boolean
+      - "$ref": "#/components/parameters/Limit"
+      - "$ref": "#/components/parameters/Offset"
+      responses:
+        '200':
+          description: 触发器分页列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TriggerList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    post:
+      tags:
+      - Trigger
+      summary: API-71 创建定时触发器
+      operationId: createTrigger
+      x-api-id: API-71
+      x-component-method: trigger.create
+      description: 创建 timer 类型触发器；周期按 IANA 时区计算，一次性时间必须落在未来，名称大小写不敏感唯一。创建响应只返回 id 与 revision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TriggerCreate"
+      responses:
+        '201':
+          description: 已创建的触发器；详情通过 GET 获取。
+          headers:
+            Location:
+              description: 新触发器资源地址。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/triggers/{id}":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - Trigger
+      summary: API-73 查询定时触发器详情
+      operationId: getTrigger
+      x-api-id: API-73
+      x-component-method: trigger.get
+      description: 返回触发器名称、周期配置、启停状态、下一次触发时间与修订号；不返回触发事实历史。
+      responses:
+        '200':
+          description: 触发器详情。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TriggerView"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    patch:
+      tags:
+      - Trigger
+      summary: API-74 更新定时触发器
+      operationId: updateTrigger
+      x-api-id: API-74
+      x-component-method: trigger.update
+      description: 部分更新名称或周期配置，必须带 If-Match。配置变更后按当前时间重算下一次触发时间；一次性的过期时刻被拒绝。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TriggerUpdate"
+      responses:
+        '200':
+          description: 更新成功；返回新的 revision。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    delete:
+      tags:
+      - Trigger
+      summary: API-76 删除定时触发器
+      operationId: deleteTrigger
+      x-api-id: API-76
+      x-component-method: trigger.delete
+      description: 删除触发器并级联删除其触发事实；仍被计划任务引用时返回 409 referenced。必须带 If-Match。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      responses:
+        '204':
+          description: 删除成功，无响应体。
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/triggers/{id}/enabled":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    patch:
+      tags:
+      - Trigger
+      summary: API-75 启用或停用定时触发器
+      operationId: setTriggerEnabled
+      x-api-id: API-75
+      x-component-method: trigger.setEnabled
+      description: 启用时按当前时间重算下一次触发，错过不补；停用清空下一次时间。一次性触发器执行后没有未来时刻，重新启用返回 409 invalid_state。必须带 If-Match。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EnabledPatch"
+      responses:
+        '200':
+          description: 更新成功；返回新的 revision。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/scheduled-tasks":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ScheduledTask
+      summary: API-78 查询计划任务列表
+      operationId: listScheduledTasks
+      x-api-id: API-78
+      x-component-method: scheduleTask.list
+      description: 返回计划任务分页摘要；可按触发器、工作流与启停过滤，按更新时间倒序，不含完整 intent 模板。
+      parameters:
+      - name: triggerId
+        in: query
+        required: false
+        description: 只返回绑定到该触发器的计划任务。
+        schema:
+          type: string
+          format: uuid
+      - name: workflowId
+        in: query
+        required: false
+        description: 只返回指向该工作流的计划任务。
+        schema:
+          type: string
+          format: uuid
+      - name: enabled
+        in: query
+        required: false
+        description: 只返回启用或停用的计划任务。
+        schema:
+          type: boolean
+      - "$ref": "#/components/parameters/Limit"
+      - "$ref": "#/components/parameters/Offset"
+      responses:
+        '200':
+          description: 计划任务分页列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduledTaskList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    post:
+      tags:
+      - ScheduledTask
+      summary: API-77 创建计划任务
+      operationId: createScheduledTask
+      x-api-id: API-77
+      x-component-method: scheduleTask.create
+      description: 创建计划任务并绑定一个触发器、一个已存在的工作流和一个已存在的 Harness；校验工作区绝对路径与 intent 模板，名称大小写不敏感唯一。创建响应只返回 id 与 revision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ScheduledTaskCreate"
+      responses:
+        '201':
+          description: 已创建的计划任务；详情通过 GET 获取。
+          headers:
+            Location:
+              description: 新计划任务资源地址。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/scheduled-tasks/{id}":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ScheduledTask
+      summary: API-79 查询计划任务详情
+      operationId: getScheduledTask
+      x-api-id: API-79
+      x-component-method: scheduleTask.get
+      description: 返回计划任务的绑定、执行目标、启停、修订号与完整 intent 模板。
+      responses:
+        '200':
+          description: 计划任务详情。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduledTaskView"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    patch:
+      tags:
+      - ScheduledTask
+      summary: API-80 更新计划任务
+      operationId: updateScheduledTask
+      x-api-id: API-80
+      x-component-method: scheduleTask.update
+      description: 部分更新名称、触发器、工作流、Harness、工作区路径或 intent 模板；必须带 If-Match，变更只影响之后处理的触发事实。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ScheduledTaskUpdate"
+      responses:
+        '200':
+          description: 更新成功；返回新的 revision。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    delete:
+      tags:
+      - ScheduledTask
+      summary: API-82 删除计划任务
+      operationId: deleteScheduledTask
+      x-api-id: API-82
+      x-component-method: scheduleTask.delete
+      description: 删除计划任务及其自动触发执行记录；不取消已经启动的运行，不删除工作流或 Harness。必须带 If-Match。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      responses:
+        '204':
+          description: 删除成功，无响应体。
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/scheduled-tasks/{id}/enabled":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    patch:
+      tags:
+      - ScheduledTask
+      summary: API-81 启用或停用计划任务
+      operationId: setScheduledTaskEnabled
+      x-api-id: API-81
+      x-component-method: scheduleTask.setEnabled
+      description: 启停只影响之后处理的触发事实，不取消已启动运行；必须带 If-Match。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/EnabledPatch"
+      responses:
+        '200':
+          description: 更新成功；返回新的 revision。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduleMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/scheduled-tasks/{id}/execute":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    post:
+      tags:
+      - ScheduledTask
+      summary: API-83 手动执行计划任务
+      operationId: executeScheduledTask
+      x-api-id: API-83
+      x-component-method: scheduleTask.execute
+      description: 立即启动一次运行；可选 macroTime 只用于日期时间宏，不延迟执行。不写计划任务侧执行记录，也不受计划任务或触发器启停影响；启动失败沿用运行启动的错误。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ScheduledTaskExecuteRequest"
+      responses:
+        '201':
+          description: 运行已创建。
+          headers:
+            Location:
+              description: 新运行资源地址。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RunStartResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '413':
+          "$ref": "#/components/responses/PayloadTooLarge"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/scheduled-tasks/{id}/executions":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - ScheduledTask
+      summary: API-84 查询计划任务触发执行记录
+      operationId: listScheduledTaskExecutions
+      x-api-id: API-84
+      x-component-method: scheduleTask.listExecutions
+      description: 返回该计划任务自动触发产生的执行记录，按预定触发时间倒序分页；只含 runId，不复制运行状态或结果，结果通过运行详情读取。手动执行不产生记录。
+      parameters:
+      - "$ref": "#/components/parameters/Limit"
+      - "$ref": "#/components/parameters/Offset"
+      responses:
+        '200':
+          description: 触发执行记录分页列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ScheduledExecutionList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
 components:
   parameters:
     Actor:
@@ -3183,6 +3661,7 @@ components:
       - unsupported_file
       - skill_md_too_large
       - precondition_required
+      - invalid_state
       - package_unavailable
       - internal
       - service_unavailable
@@ -4368,6 +4847,7 @@ components:
           - expert
           - workflow
           - run
+          - scheduled_task
           description: 引用方类型
         id:
           type: string
@@ -4376,7 +4856,7 @@ components:
         name:
           type: string
           description: 引用方名称
-      description: 引用页条目；type 为 tool/expert/workflow/run。
+      description: 引用页条目；type 为 tool/expert/workflow/run/scheduled_task。
     ReferencePage:
       type: object
       required:
@@ -5758,6 +6238,558 @@ components:
           minimum: 0
           description: 实际发生变化的运行行数；重复设置同一值为 0。
       description: 运行列表可见性设置结果。
+    TriggerType:
+      type: string
+      enum:
+      - timer
+      description: 触发器类型；本期只有定时器。
+    TimerRecurrenceOnce:
+      type: object
+      required:
+      - kind
+      - date
+      - time
+      properties:
+        kind:
+          type: string
+          enum:
+          - once
+          description: 一次性触发
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: 本地日期，格式 YYYY-MM-DD
+        time:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          description: 本地时刻，格式 HH:mm
+      description: 一次性周期；必须落在未来。
+    TimerRecurrenceDaily:
+      type: object
+      required:
+      - kind
+      - time
+      properties:
+        kind:
+          type: string
+          enum:
+          - daily
+          description: 每天触发
+        time:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          description: 本地时刻，格式 HH:mm
+      description: 每天在指定本地时刻触发。
+    TimerRecurrenceWeekly:
+      type: object
+      required:
+      - kind
+      - weekdays
+      - time
+      properties:
+        kind:
+          type: string
+          enum:
+          - weekly
+          description: 每周触发
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          description: 星期列表，1=周一至 7=周日
+        time:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          description: 本地时刻，格式 HH:mm
+      description: 每周指定星期几触发。
+    TimerRecurrenceBiweekly:
+      type: object
+      required:
+      - kind
+      - weekdays
+      - time
+      - anchorDate
+      properties:
+        kind:
+          type: string
+          enum:
+          - biweekly
+          description: 每两周触发
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          description: 星期列表，1=周一至 7=周日
+        time:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          description: 本地时刻，格式 HH:mm
+        anchorDate:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: 起始周期日期；该日期所在周为第一个活跃周，周一为一周起点
+      description: 每两周的指定星期几触发；锚定日期当天及之后才产生触发。
+    TimerRecurrenceMonthly:
+      type: object
+      required:
+      - kind
+      - dayOfMonth
+      - time
+      properties:
+        kind:
+          type: string
+          enum:
+          - monthly
+          description: 每月触发
+        dayOfMonth:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: 每月第几天；当月无此日则跳过该月
+        time:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          description: 本地时刻，格式 HH:mm
+      description: 每月指定日期触发；当月不存在该日期时跳过，不顺延到月末。
+    TimerRecurrence:
+      description: 结构化定时周期；时间按触发器时区的本地时刻解释。
+      oneOf:
+      - "$ref": "#/components/schemas/TimerRecurrenceOnce"
+      - "$ref": "#/components/schemas/TimerRecurrenceDaily"
+      - "$ref": "#/components/schemas/TimerRecurrenceWeekly"
+      - "$ref": "#/components/schemas/TimerRecurrenceBiweekly"
+      - "$ref": "#/components/schemas/TimerRecurrenceMonthly"
+    TimerConfig:
+      type: object
+      required:
+      - timezone
+      - recurrence
+      properties:
+        timezone:
+          type: string
+          description: IANA 时区名，例如 Asia/Shanghai
+        recurrence:
+          "$ref": "#/components/schemas/TimerRecurrence"
+          description: 结构化周期
+      description: 定时触发器配置；时区与周期一起决定下一次触发时间。
+    TriggerCreate:
+      type: object
+      required:
+      - name
+      - type
+      - config
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 触发器名称，大小写不敏感唯一
+        type:
+          "$ref": "#/components/schemas/TriggerType"
+          description: 触发器类型
+        config:
+          "$ref": "#/components/schemas/TimerConfig"
+          description: 定时配置
+        enabled:
+          type: boolean
+          default: true
+          description: 是否启用；省略时默认 true
+      description: 创建定时触发器请求。
+    TriggerUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 新名称，大小写不敏感唯一
+        config:
+          "$ref": "#/components/schemas/TimerConfig"
+          description: 新的定时配置；下一次触发按当前时间重算
+      description: 部分更新定时触发器；不接收 type 与 enabled，启停走独立端点。
+    ScheduleMutationResult:
+      type: object
+      required:
+      - id
+      - revision
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 新建或更新成功的资源 ID
+        revision:
+          type: integer
+          minimum: 1
+          description: 写入后的修订号
+      description: 触发器或计划任务写入结果；详情通过 GET 获取。
+    TriggerView:
+      type: object
+      required:
+      - id
+      - name
+      - type
+      - config
+      - enabled
+      - nextFireAt
+      - revision
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 触发器 ID（UUIDv7）
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 触发器名称
+        type:
+          "$ref": "#/components/schemas/TriggerType"
+          description: 触发器类型
+        config:
+          "$ref": "#/components/schemas/TimerConfig"
+          description: 定时配置
+        enabled:
+          type: boolean
+          description: 是否启用；一次性触发完成后为空闲禁用状态
+        nextFireAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 下一次触发时间；停用或一次性完成后为 null
+        revision:
+          type: integer
+          minimum: 1
+          description: 配置修订号；只有人工写入递增
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最近人工写入时间
+      description: 定时触发器详情与列表项。
+    TriggerList:
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TriggerView"
+          description: 当前页触发器
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: 每页数量
+        offset:
+          type: integer
+          minimum: 0
+          description: 偏移量
+      description: 定时触发器分页列表。
+    ScheduledTaskCreate:
+      type: object
+      required:
+      - name
+      - triggerId
+      - workflowId
+      - harnessId
+      - workspacePath
+      - intentTemplate
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 计划任务名称，大小写不敏感唯一
+        triggerId:
+          type: string
+          format: uuid
+          description: 绑定的触发器 ID；任务只绑定一个触发器
+        workflowId:
+          type: string
+          format: uuid
+          description: 要启动的工作流 ID
+        harnessId:
+          type: string
+          format: uuid
+          description: 执行节点 Harness ID
+        workspacePath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 绝对、规范化的 POSIX 工作区路径；不检查目录存在
+        intentTemplate:
+          type: string
+          maxLength: 262144
+          description: intent 模板，支持 {{date}}、{{time}}、{{datetime}}、{{workspacePath}} 四个宏
+        enabled:
+          type: boolean
+          default: true
+          description: 是否启用；省略时默认 true
+      description: 创建计划任务请求。
+    ScheduledTaskUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 新名称
+        triggerId:
+          type: string
+          format: uuid
+          description: 新的触发器绑定
+        workflowId:
+          type: string
+          format: uuid
+          description: 新的工作流
+        harnessId:
+          type: string
+          format: uuid
+          description: 新的 Harness
+        workspacePath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 新的绝对工作区路径
+        intentTemplate:
+          type: string
+          maxLength: 262144
+          description: 新的 intent 模板
+      description: 部分更新计划任务；不接收 enabled，启停走独立端点。
+    ScheduledTaskSummary:
+      type: object
+      required:
+      - id
+      - name
+      - triggerId
+      - workflowId
+      - harnessId
+      - workspacePath
+      - enabled
+      - revision
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 计划任务 ID（UUIDv7）
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 计划任务名称
+        triggerId:
+          type: string
+          format: uuid
+          description: 绑定的触发器 ID
+        workflowId:
+          type: string
+          format: uuid
+          description: 要启动的工作流 ID
+        harnessId:
+          type: string
+          format: uuid
+          description: 执行节点 Harness ID
+        workspacePath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 绝对工作区路径
+        enabled:
+          type: boolean
+          description: 是否启用
+        revision:
+          type: integer
+          minimum: 1
+          description: 修订号
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最近写入时间
+      description: 计划任务摘要；列表项不包含 intent 模板。
+    ScheduledTaskView:
+      allOf:
+      - "$ref": "#/components/schemas/ScheduledTaskSummary"
+      - type: object
+        required:
+        - intentTemplate
+        properties:
+          intentTemplate:
+            type: string
+            maxLength: 262144
+            description: intent 模板原文，包含未渲染的宏
+      description: 计划任务详情。
+    ScheduledTaskList:
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ScheduledTaskSummary"
+          description: 当前页计划任务摘要
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: 每页数量
+        offset:
+          type: integer
+          minimum: 0
+          description: 偏移量
+      description: 计划任务分页列表。
+    ScheduledTaskExecuteRequest:
+      type: object
+      properties:
+        macroTime:
+          type: string
+          format: date-time
+          description: 仅用于日期时间宏的 RFC 3339 时间；不延迟执行，省略时取当前时间
+      description: 手动执行计划任务请求；请求体可省略。
+    ScheduledExecutionState:
+      type: string
+      enum:
+      - pending
+      - starting
+      - started
+      - failed
+      description: 计划任务触发执行记录的启动状态；started 只表示运行已创建，不表示运行完成。
+    ScheduledExecutionError:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+          description: 稳定错误码或 start_unknown
+        message:
+          type: string
+          description: 错误说明
+      description: 触发执行启动失败的错误摘要。
+    ScheduledExecutionView:
+      type: object
+      required:
+      - id
+      - taskId
+      - triggerId
+      - scheduledFor
+      - state
+      - attempts
+      - runId
+      - error
+      - createdAt
+      - startedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 触发执行记录 ID
+        taskId:
+          type: string
+          format: uuid
+          description: 计划任务 ID
+        triggerId:
+          type: string
+          format: uuid
+          description: 产生该次触发的触发器 ID
+        scheduledFor:
+          type: string
+          format: date-time
+          description: 预定触发时间；宏按它渲染
+        state:
+          "$ref": "#/components/schemas/ScheduledExecutionState"
+          description: 启动状态
+        attempts:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: 已尝试启动次数
+        runId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 运行 ID；未启动或启动失败为 null
+        error:
+          allOf:
+          - "$ref": "#/components/schemas/ScheduledExecutionError"
+          nullable: true
+          description: 启动失败错误；成功或未启动为 null
+        createdAt:
+          type: string
+          format: date-time
+          description: 执行记录创建时间
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 运行创建成功时间；未成功为 null
+      description: 计划任务自动触发的启动记录；结果通过 runId 读取运行详情。
+    ScheduledExecutionList:
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ScheduledExecutionView"
+          description: 当前页触发执行记录
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: 每页数量
+        offset:
+          type: integer
+          minimum: 0
+          description: 偏移量
+      description: 计划任务触发执行记录分页列表。
   responses:
     BadRequest:
       description: 请求形状/字段/枚举/范围错误，或请求体引用的目标不存在。多字段图校验的 `error.details.issues` 为 `{code,path,message}`，并保留 `fieldErrors` 兼容；路径使用数组下标。

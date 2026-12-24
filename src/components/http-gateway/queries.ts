@@ -82,6 +82,26 @@ export function parseWorkflowListQuery(url: URL) {
   };
 }
 
+export function parseTriggerListQuery(url: URL) {
+  return {
+    enabled: parseBooleanQuery(url, "enabled"),
+    page: parsePageQuery(url),
+  };
+}
+
+export function parseScheduledTaskListQuery(url: URL) {
+  const triggerId = queryValue(url, "triggerId");
+  if (triggerId !== undefined) assertUuid(triggerId, "triggerId");
+  const workflowId = queryValue(url, "workflowId");
+  if (workflowId !== undefined) assertUuid(workflowId, "workflowId");
+  return {
+    triggerId,
+    workflowId,
+    enabled: parseBooleanQuery(url, "enabled"),
+    page: parsePageQuery(url),
+  };
+}
+
 export function pagePayload<T>(page: Page<T>): Record<string, unknown> {
   return {
     items: page.items,

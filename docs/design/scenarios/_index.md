@@ -3,14 +3,14 @@ layer: design
 module: global
 status: current
 generated: true
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # 业务场景索引
 
 > 生成物，不手改。修改场景后运行 `bun run docs:index`；校验运行 `bun run docs:check`。
 
-共 26 个场景。
+共 28 个场景。
 
 ## 智能体能力资产
 
@@ -76,3 +76,10 @@ updated: 2026-12-23
 | 场景 | 状态 | 流程设计 | 代码入口 | 文档 | 测试 | 外部引用 |
 |---|---|---|---|---|---|---|
 | [SCN-0313 运行与工作区图片原始字节预览](workflow-orchestration/file-preview/run-and-workspace-image-raw-preview/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/file-preview/run-and-workspace-image-raw-preview/scenario.md#3-运行序) | `CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-run-orchestrator src/components/run/service.ts#createRunService`<br>`CMP-client-workspace src/components/client-workspace/service.ts#createClientWorkspaceService`<br>`CMP-observability-client src/components/observability-client/adapter.ts#createObservabilityClient` | [docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点)<br>[docs/design/components/http-gateway/spec.md#4.1.2 客户端工作区端点](../components/http-gateway/spec.md#412-客户端工作区端点)<br>[docs/design/components/run-orchestrator/spec.md#3.3 client 观测读（文件 + session）](../components/run-orchestrator/spec.md#33-client-观测读文件-session)<br>[docs/design/components/client-workspace/spec.md#3.2 方法契约](../components/client-workspace/spec.md#32-方法契约)<br>[docs/design/components/observability-client/spec.md#3 公共契约](../components/observability-client/spec.md#3-公共契约)<br>[docs/design/components/kernel/spec.md#3.11 图片预览常量与类型](../components/kernel/spec.md#311-图片预览常量与类型) | `R1 TC-IMG-001` 图片原始读取：字节流、头校验与 413/415 映射<br>`R2 TC-IMG-002` 图片原始读取：成功返回字节流<br>`R3 TC-CWS-005` API-70 图片原始字节、能力门禁与 client 错误映射<br>`N1 TC-IMG-004` 图片原始读取：能力缺失与非法路径 | `src/components/http-gateway/openapi.yaml#getRunFileRaw`<br>`src/components/http-gateway/openapi.yaml#getClientWorkspaceFileRaw` |
+
+### 计划任务调度
+
+| 场景 | 状态 | 流程设计 | 代码入口 | 文档 | 测试 | 外部引用 |
+|---|---|---|---|---|---|---|
+| [SCN-0314 定时触发器与计划任务管理](workflow-orchestration/scheduled-task-scheduling/trigger-and-scheduled-task-management/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/scheduled-task-scheduling/trigger-and-scheduled-task-management/scenario.md#3-运行序) | `CMP-trigger src/components/trigger/service.ts#createTriggerService`<br>`CMP-schedule-task src/components/schedule-task/service.ts#createScheduledTaskService`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp` | [docs/design/components/trigger/spec.md#3 公共契约](../components/trigger/spec.md#3-公共契约)<br>[docs/design/components/schedule-task/spec.md#3 公共契约](../components/schedule-task/spec.md#3-公共契约)<br>[docs/design/components/kernel/spec.md#3.3 引用检查端口](../components/kernel/spec.md#33-引用检查端口)<br>[docs/design/components/workflow/spec.md#2 拥有的数据](../components/workflow/spec.md#2-拥有的数据)<br>[docs/design/components/harness/spec.md#2 拥有的数据](../components/harness/spec.md#2-拥有的数据)<br>[docs/design/components/http-gateway/spec.md#4.1.3 计划任务端点](../components/http-gateway/spec.md#413-计划任务端点) | `R1 TC-SCH-001` 五种周期按触发时区计算下一次，停用与启用跳过错过，一次性触发完成<br>`R2 TC-SCH-002` 创建计划任务、一个触发器绑定多任务、更新绑定与启停、名称唯一<br>`R3 TC-SCH-003` 计划任务引用阻止删除触发器、工作流、Harness，停用仍阻止，解除后可删<br>`N1 TC-SCH-004` 非法周期、时区、路径、模板、未知目标、重名与 If-Match 被拒绝 |  |
+| [SCN-0315 计划任务触发、手动执行与结果查看](workflow-orchestration/scheduled-task-scheduling/scheduled-run-firing-and-result/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/scheduled-task-scheduling/scheduled-run-firing-and-result/scenario.md#3-运行序) | `CMP-trigger src/components/trigger/service.ts#createTriggerService`<br>`CMP-schedule-task src/components/schedule-task/service.ts#createScheduledTaskService`<br>`CMP-run-orchestrator src/components/run/service.ts#createRunService`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp` | [docs/design/components/trigger/spec.md#4 定时规则](../components/trigger/spec.md#4-定时规则)<br>[docs/design/components/schedule-task/spec.md#4 触发消费与运行启动](../components/schedule-task/spec.md#4-触发消费与运行启动)<br>[docs/design/components/run-orchestrator/spec.md#4.3 推进规则](../components/run-orchestrator/spec.md#43-推进规则)<br>[docs/design/components/http-gateway/spec.md#4.1.3 计划任务端点](../components/http-gateway/spec.md#413-计划任务端点) | `R1 TC-SCH-005` 到期触发按启用任务建执行记录并启动运行，宏按预定时刻渲染<br>`R2 TC-SCH-006` 上一轮等待人工时下一次触发仍新建运行，且使用释放的执行位<br>`R3 TC-SCH-007` 手动执行传宏时间立即启动、不写执行记录，停用状态仍可执行并可查看结果<br>`N1 TC-SCH-008` 启动时错过触发不补跑，下一次到点启动失败并记录错误 |  |

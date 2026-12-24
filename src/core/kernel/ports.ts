@@ -12,7 +12,7 @@ export type IdGenerator = {
 export type ReferenceOwner = "harness" | "tool" | "skill" | "expert" | "workflow";
 
 export type Reference = {
-  type: "tool" | "expert" | "workflow" | "run";
+  type: "tool" | "expert" | "workflow" | "run" | "scheduled_task";
   id: string;
   name: string;
 };
@@ -23,6 +23,15 @@ export type RunReferenceOwner = "workflow" | "harness" | "expert";
 export type RunReferenceReader = {
   /** 仍处于 created/running/waiting_confirm/waiting_resume 的 run；终态不返回。 */
   active(owner: RunReferenceOwner, id: string): Promise<Reference[]>;
+};
+
+/** 计划任务引用的来源类型；触发器不属于资产 ReferenceOwner，单独列出。 */
+export type ScheduledTaskReferenceOwner = "workflow" | "harness" | "trigger";
+
+/** 计划任务引用读取；由 CMP-schedule-task 实现，供删除保护合并计划任务来源。 */
+export type ScheduledTaskReferenceReader = {
+  /** 仍绑定该来源的计划任务（含停用任务）；没有时返回空数组。 */
+  active(owner: ScheduledTaskReferenceOwner, id: string): Promise<Reference[]>;
 };
 
 /** 只读专家可用性查询；由专家组件实现，供工作流校验不跨组件读表。 */

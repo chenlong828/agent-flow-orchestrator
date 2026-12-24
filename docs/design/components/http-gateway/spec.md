@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -42,11 +42,11 @@ updated: 2026-12-23
 - 例外 4：`POST /workflows/import-bundle` 请求为 `multipart/form-data`，字段 `file`（zip）；上限 512 MiB，超出 413。
 - 例外 5：`GET /workflows/{id}/bundle` 返回 `application/zip`，带 `Content-Length`、`Content-Disposition: attachment`、`Cache-Control: no-cache` 与 `X-Content-Type-Options: nosniff`。
 - ID 为 UUIDv7 字符串；时间为 ISO-8601 UTC 字符串；金额不涉及。
-- 创建：Harness/工具/专家 `POST` 成功 201，返回资源详情，`Location: /api/v1/<resource>/<id>`；Skill 新建走 `POST /skill-drafts/{id}/save`，成功 201 返回 `SaveSkillResult`，`Location: /api/v1/skills/{id}`。
-- 更新：Harness/工具/专家 `PUT` 成功 200，返回资源详情；Skill 更新走 `POST /skill-drafts/{id}/save`，成功 200 返回 `SaveSkillResult`；已移除 `POST /skills` 与 `PUT /skills/{id}`，调用按 404 `not_found` 处理。
+- 创建：Harness/工具/专家 `POST` 成功 201，返回资源详情，`Location: /api/v1/<resource>/<id>`；触发器与计划任务创建成功 201，返回 `{id,revision}`，`Location` 指向资源；Skill 新建走 `POST /skill-drafts/{id}/save`，成功 201 返回 `SaveSkillResult`，`Location: /api/v1/skills/{id}`。
+- 更新：Harness/工具/专家 `PUT` 成功 200，返回资源详情；触发器与计划任务用 `PATCH` 部分更新，成功 200 返回 `{id,revision}`；Skill 更新走 `POST /skill-drafts/{id}/save`，成功 200 返回 `SaveSkillResult`；已移除 `POST /skills` 与 `PUT /skills/{id}`，调用按 404 `not_found` 处理。
 - 草稿：`POST /skill-drafts` 成功 201，返回 `SkillDraft` 与 `Location`；文件上传/改名成功 200，返回 `{file,files}`；保存成功消费草稿。
-- 启停：`PATCH .../enabled`，请求体 `{enabled:boolean}`，成功 200，返回资源详情。
-- 写操作返回的资源详情由 `catalog` 组合；HTTP 在写入成功后按 ID 回读，不在路由层拼字段；Skill 保存返回 `SaveSkillResult`，需要详情时再 `GET`。
+- 启停：`PATCH .../enabled`，请求体 `{enabled:boolean}`，成功 200，返回资源详情；触发器与计划任务启停成功 200，返回 `{id,revision}`。
+- Harness/工具/专家等写操作返回的资源详情由 `catalog` 组合；HTTP 在写入成功后按 ID 回读，不在路由层拼字段；触发器与计划任务写操作返回 `{id,revision}`，详情通过 `GET` 回读；Skill 保存返回 `SaveSkillResult`，需要详情时再 `GET`。
 - 若写入已提交但回读失败，响应 500；调用方可用 `Location` / `GET` 重试，不把 500 当作未写入。
 - 删除：成功 204，无响应体。
 - 列表：`{items,total,limit,offset}`；默认 `limit=50`，上限 200；`offset>=0`。
@@ -65,7 +65,7 @@ updated: 2026-12-23
 
 ### 3.2 并发与幂等
 
-- Harness/工具/专家/工作流的更新、删除，专家装配，工作流保存定义，以及 Skill 的启停、删除，必须带 `If-Match: "<revision>"`；`revision` 从 1 开始，每次写 +1。工作流复制、校验、导入（含整体包导入）不需要 `If-Match`。
+- Harness/工具/专家/工作流/触发器/计划任务的更新、删除、启停，专家装配，工作流保存定义，以及 Skill 的启停、删除，必须带 `If-Match: "<revision>"`；`revision` 从 1 开始，每次写 +1；触发器与计划任务的自动调度推进不递增 `revision`。工作流复制、校验、导入（含整体包导入）不需要 `If-Match`。
 - 已有 Skill 草稿保存必须带 `If-Match: "<baseRevision>"`；新建草稿保存不带 `If-Match`，带了返回 400。
 - 缺少 `If-Match`：428 `precondition_required`；格式非法 400 `validation_error`。
 - 版本不匹配：409 `revision_conflict`，`details.currentRevision` 返回当前值；草稿保存不消费草稿。
@@ -122,7 +122,7 @@ updated: 2026-12-23
 
 ## 4 端点总表
 
-76 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2），`openapi.yaml` 的 `x-api-count` 为 76。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+90 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 计划任务 14），`openapi.yaml` 的 `x-api-count` 为 90。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -133,7 +133,7 @@ updated: 2026-12-23
 | `API-03` | POST | `/harnesses` | `UC-B1-01` | 创建 Harness | 201 + Location |
 | `API-04` | PUT | `/harnesses/{id}` | `UC-B1-01` | 全量更新 Harness | 200 详情 |
 | `API-05` | PATCH | `/harnesses/{id}/enabled` | `UC-B1-01` | 启用/停用 | 200 详情 |
-| `API-06` | DELETE | `/harnesses/{id}` | `UC-B1-01` | 删除；被工具或未终态 run 引用则 409，终态 run 不阻止 | 204 |
+| `API-06` | DELETE | `/harnesses/{id}` | `UC-B1-01` | 删除；被工具、计划任务或未终态 run 引用则 409，终态 run 不阻止 | 204 |
 | `API-07` | GET | `/harnesses/{id}/references` | `UC-B1-06` | 查询引用工具 | 200 引用页 |
 | `API-41` | PATCH | `/harnesses/{id}/client` | `UC-B1-01` | 登记/解绑执行节点（`clientId` + 凭据） | 200 详情 |
 | `API-08` | GET | `/tools` | `UC-B1-02` | 工具列表/检索 | 200 列表 |
@@ -169,7 +169,7 @@ updated: 2026-12-23
 | `API-32` | POST | `/workflows` | `UC-B3-01` | 创建工作流并同时写入合法图 | 201 `{id,revision,warnings}` + Location |
 | `API-33` | GET | `/workflows/{id}` | `UC-B3-01` | 工作流详情（含 graph） | 200 详情 |
 | `API-34` | PUT | `/workflows/{id}` | `UC-B3-01` | 更新名称/类型/描述 | 200 详情 |
-| `API-35` | DELETE | `/workflows/{id}` | `UC-B3-01` | 删除工作流及定义/引用；被未终态 run 引用则 409 | 204 |
+| `API-35` | DELETE | `/workflows/{id}` | `UC-B3-01` | 删除工作流及定义/引用；被计划任务或未终态 run 引用则 409 | 204 |
 | `API-36` | POST | `/workflows/{id}/copy` | `UC-B3-01` | 校验并复制图，自动处理名称后缀 | 201 `{id,revision,warnings}` + Location |
 | `API-37` | PUT | `/workflows/{id}/definition` | `UC-B3-02` | 保存当前图；结构/拓扑/绑定错误 400，停用专家 warning | 200 `{workflow,warnings}` |
 | `API-38` | POST | `/workflows/{id}/validate` | `UC-B3-02` | 只校验图，不写入 | 200 `ValidationReport` |
@@ -237,6 +237,35 @@ updated: 2026-12-23
 - 目录列表最多 2000 条、文本最多 1 MiB，超出由 client 以 `truncated` 表达；文件内容不落盘、不缓存。
 - client HTTP 4xx 保留原状态与 `error.code`（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file`/`413 payload_too_large`/`403 workspace_files_disabled`/`405 method_not_allowed` 等）；client 不可达/超时 → 504，client 鉴权/非法响应/其它 4xx → 502，client 未声明能力 → 409；未知 client 或工作区 → 404 `not_found`。目录/文本/建目录的语义（home 起点、路径回显、符号链接、1 MiB 窗口等）以 client 最终契约 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 为准；适配器 JSON 响应上限为 8 MiB。
 - 工作区名称/路径重复 → 409 `workspace_conflict`（`details.field`）；`API-63`–`API-65` 不要求 client 具有 `workspace-files` 能力。
+
+### 4.1.3 计划任务端点
+
+> 新增于 2026-12-24（`REQ-0013`）；领域契约见 [`CMP-trigger`](../trigger/spec.md) 与 [`CMP-schedule-task`](../schedule-task/spec.md)。
+
+| ID | 方法 | 路径 | 用途 | 成功 |
+|---|---|---|---|---|
+| `API-71` | POST | `/triggers` | 创建定时触发器；周期按触发时区计算 | 201 `{id,revision}` + Location |
+| `API-72` | GET | `/triggers` | 触发器列表；可按启停过滤，分页 | 200 `Page<Trigger>` |
+| `API-73` | GET | `/triggers/{id}` | 触发器详情 | 200 `Trigger` |
+| `API-74` | PATCH | `/triggers/{id}` | 更新名称或周期配置 | 200 `{id,revision}` |
+| `API-75` | PATCH | `/triggers/{id}/enabled` | 启用/停用触发器 | 200 `{id,revision}` |
+| `API-76` | DELETE | `/triggers/{id}` | 删除触发器；有任务引用时 409 | 204 |
+| `API-77` | POST | `/scheduled-tasks` | 创建计划任务并绑定触发器、工作流、Harness 与工作区 | 201 `{id,revision}` + Location |
+| `API-78` | GET | `/scheduled-tasks` | 计划任务列表；可按触发器、工作流、启停过滤，分页 | 200 `Page<ScheduledTaskSummary>` |
+| `API-79` | GET | `/scheduled-tasks/{id}` | 计划任务详情（含 intent 模板） | 200 `ScheduledTask` |
+| `API-80` | PATCH | `/scheduled-tasks/{id}` | 更新计划任务 | 200 `{id,revision}` |
+| `API-81` | PATCH | `/scheduled-tasks/{id}/enabled` | 启用/停用计划任务 | 200 `{id,revision}` |
+| `API-82` | DELETE | `/scheduled-tasks/{id}` | 删除计划任务；不取消已启动运行 | 204 |
+| `API-83` | POST | `/scheduled-tasks/{id}/execute` | 手动立即执行；可选宏时间 | 201 `{runId}` + Location |
+| `API-84` | GET | `/scheduled-tasks/{id}/executions` | 自动触发执行记录；分页 | 200 `Page<ScheduledExecution>` |
+
+- 触发器与计划任务的更新、启停、删除必须带 `If-Match`；缺失 428，格式非法 400，旧版本 409 `revision_conflict`。创建不需要 `If-Match`。创建/更新/启停只返回 `{id,revision}`，详情和列表由 GET 读取。
+- 触发器只接受 `type=timer`；周期为一次性、每天、每周、每两周或每月，非法周期/时区/日期为 400 `validation_error`；一次性时间已过或更新后无未来时刻为 400；启用已过期一次性规则为 409 `invalid_state`。触发器列表不返回触发事实历史。
+- 计划任务固定绑定一个触发器、一个工作流、一个 Harness、一个绝对工作区路径和 intent 模板；未知触发器/工作流/Harness 为 404 `not_found`；名称大小写不敏感唯一，冲突为 409 `name_conflict`。列表不返回完整 intent 模板，详情返回。
+- `API-83` 不要求 `If-Match`，`macroTime` 只用于日期时间宏，run 立即启动；不写 `scheduled_execution`，任务或触发器停用也可执行；启动失败沿用 `run.start` 的错误。成功 `Location` 指向 `/api/v1/runs/{runId}`。
+- `API-84` 只返回自动触发记录，按预定触发时间倒序；记录包含 `runId`、启动状态、尝试次数与错误，不复制运行状态或结果；最终结果通过 `API-43` 读取。手动执行不产生记录。
+- 计划任务引用工作流、Harness 和触发器。删除仍被计划任务引用的工作流、Harness 或触发器返回 409 `referenced`，`details.references` 含 `type=scheduled_task` 的任务；停用的计划任务也算引用。删除计划任务不取消已经启动的运行。
+- 周期、时区、每两周锚点、每月缺日与宏语义以两个组件规格为准；`API-84` 的正式 schema 见 §5.11。
 
 ### 4.2 健康检查
 
@@ -676,6 +705,8 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 - 平台：[`../platform/spec.md`](../platform/spec.md)
 - 共享契约：[`../kernel/spec.md`](../kernel/spec.md)
 - 客户端工作区：[`../client-workspace/spec.md`](../client-workspace/spec.md)
+- 定时触发器：[`../trigger/spec.md`](../trigger/spec.md)
+- 计划任务：[`../schedule-task/spec.md`](../schedule-task/spec.md)
 
 | 端点 | 组件方法 |
 |---|---|
@@ -736,6 +767,20 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-68` | `clientWorkspace.createDirectory` |
 | `API-69` | `run.readFileRaw` |
 | `API-70` | `clientWorkspace.readFileRaw` |
+| `API-71` | `trigger.create` |
+| `API-72` | `trigger.list` |
+| `API-73` | `trigger.get` |
+| `API-74` | `trigger.update` |
+| `API-75` | `trigger.setEnabled` |
+| `API-76` | `trigger.delete` |
+| `API-77` | `scheduleTask.create` |
+| `API-78` | `scheduleTask.list` |
+| `API-79` | `scheduleTask.get` |
+| `API-80` | `scheduleTask.update` |
+| `API-81` | `scheduleTask.setEnabled` |
+| `API-82` | `scheduleTask.delete` |
+| `API-83` | `scheduleTask.execute` |
+| `API-84` | `scheduleTask.listExecutions` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
@@ -808,7 +853,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`）；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 76。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`）；计划任务 DTO（`API-71`–`API-84`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 90。
 
 ### 5.10 客户端工作区 DTO
 
@@ -825,7 +870,32 @@ type PollRequest = {
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
-- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 76，当前 77 个 operation、58 个 path。
+- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 90，当前 91 个 operation、66 个 path。
+
+### 5.11 计划任务 DTO
+
+**`TriggerType`**：`"timer"`。
+
+**`TimerRecurrence`**：`oneOf` 一次性、每天、每周、每两周、每月；一次性用 `{date,time}`，每周/每两周用 `weekdays`（1=周一至 7=周日），每两周另带 `anchorDate`，每月用 `dayOfMonth`（1–31）；时间均为触发器 IANA 时区的本地 `HH:mm` 时刻。
+
+**`TriggerCreate` / `TriggerUpdate`**：创建必填 `name`、`type`、`config`，可选 `enabled`；更新只接受 `name`/`config`；启停走 `EnabledPatch`。`config` 为 `{timezone, recurrence}`。
+
+**`Trigger`**（`API-71`～`API-76` 的读结果）：`{id,name,type,config,enabled,nextFireAt,revision,createdAt,updatedAt}`；`nextFireAt` 只能由服务端计算，停用或一次性完成后为 null。列表为 `{items,total,limit,offset}`。
+
+**`ScheduledTaskCreate` / `ScheduledTaskUpdate`**：创建必填 `name`、`triggerId`、`workflowId`、`harnessId`、`workspacePath`、`intentTemplate`，可选 `enabled`；更新全部字段可选，但至少一个；启停走 `EnabledPatch`。
+
+**`ScheduledTaskSummary`**：`{id,name,triggerId,workflowId,harnessId,workspacePath,enabled,revision,createdAt,updatedAt}`，用于 `API-78` 列表，不含 intent 模板。
+
+**`ScheduledTask`**（`API-79` 详情）：Summary 加 `intentTemplate`；模板支持 `{{date}}`、`{{time}}`、`{{datetime}}`、`{{workspacePath}}` 四个宏，未识别 `{{...}}` 原样保留。
+
+**`ScheduledExecution`**（`API-84`）：`{id,taskId,triggerId,scheduledFor,state,attempts,runId,error,createdAt,startedAt}`；`state` 闭集 `pending` / `starting` / `started` / `failed`，`error` 为 `{code,message}` 或 null；`started` 只表示运行已创建，结果通过 `runId` 读取 `API-43`。手动执行不产生记录。
+
+**`ScheduledTaskExecuteRequest`**（`API-83`）：可选 `{macroTime}`；`macroTime` 为 RFC 3339 时间，只用于日期时间宏；省略时取当前时间，不延迟执行。
+
+**创建/更新/启停结果**：`{id,revision}`；创建 `201` + Location。`API-83` 返回 `{runId}` + 运行 Location。
+
+- 以上 DTO 在 `openapi.yaml` 对应同名 schema；列表分页沿用 `{items,total,limit,offset}`。
+- `API-71`–`API-84` 的 14 个 operation 已进入 OpenAPI；当前共 91 个 operation、66 个 path，`x-api-count=90`。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -837,6 +907,7 @@ type PollRequest = {
 | `experts.html` / `CMP-experts` | `API-22`～`API-28`、`API-30` | 列表、详情、职责范围、启停、删除、Skill 装配、聚合保存 |
 | 工作流定义页 | `API-31`～`API-40` | 列表、创建、详情、编辑、删除、复制、图保存/校验、DSL 导入导出 |
 | 客户端工作区（新入口） | `API-63`～`API-70` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表、图片原始字节；UI 入口由独立项目接入 |
+| 计划任务（新入口） | `API-71`～`API-84` | 触发器与计划任务管理、手动立即执行、自动触发执行记录；结果通过运行详情读取 |
 | 其他页面 | 无端点 | Key、看板不在本仓库 |
 
 外部 UI 夹具与契约字段不同（如 `k`→`key`、`desc`→`description`、`harness`→`harnessId`/`harnessName`、`usedBy`→`usedByCount`、`CLI/MCP/脚本`→`cli/mcp/script`、中文状态→英文代码）；若接入，由该项目适配层映射，不把 `MOCK` 形状带进契约。
@@ -875,11 +946,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
 - 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-PREVIEW-001`、`TC-CWS-005` 与场景 `SCN-0313`。
+- 计划任务（`API-71`–`API-84`）：触发器/计划任务创建与查询、周期与下一次时间、启停与 `If-Match`、引用保护、名称冲突、非法周期/路径/模板、手动执行与宏时间、自动触发执行记录与 `runId`；断言见 `TC-SCH-001`～`TC-SCH-008` 与场景 `SCN-0314`、`SCN-0315`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界
 
-- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`client-workspace` 的工作区登记/浏览方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
+- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`client-workspace` 的工作区登记/浏览方法；`trigger` 的触发器读写方法；`schedule-task` 的计划任务、手动执行与执行记录方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
 - 禁止：导入任何 store；执行 SQL；直接使用 `FileStore` 或 Bun 文件 API 读写包/草稿；在路由层实现名称唯一、引用保护、版本递增、路径校验等业务规则；直接序列化领域实体；文档子模块接触数据库或领域服务。
 - 执行面路由分工：`poll` 直连 `scheduler` 并合并 `run` 的归档电平；`result` 先经 `run`（无 run 归属时委托调度器）；`session-log`/`archive` 直接经 `run` 透传流；网关不做 verdict/task.db/解包等业务解析。
 - 校验分工：HTTP 校验 multipart/JSON 形状、必填、类型、简单范围、未知字段、请求体大小；领域校验路径、文件数/总量、唯一性、引用、状态与事务不变量。
@@ -889,12 +961,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 76 个产品业务 operation 与 `/healthz`（共 77 个 operation、58 个 path），`x-api-count=76`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 90 个产品业务 operation 与 `/healthz`（共 91 个 operation、66 个 path），`x-api-count=90`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排、客户端工作区与文件图片原始读取端点均已实现，运行时 OpenAPI 为 58 个 path、77 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取与计划任务端点均已实现，运行时 OpenAPI 为 66 个 path、91 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；计划任务（`API-71`–`API-84`）于 2026-12-24 实现。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 

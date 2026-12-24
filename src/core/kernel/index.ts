@@ -86,6 +86,8 @@ export type {
   ReferenceOwner,
   RunReferenceOwner,
   RunReferenceReader,
+  ScheduledTaskReferenceOwner,
+  ScheduledTaskReferenceReader,
   SkillPackageRef,
   SkillPackageSource,
   SkillSlugReader,
