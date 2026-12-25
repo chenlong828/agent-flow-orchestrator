@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: closed
-updated: 2026-12-24
+updated: 2026-12-25
 procedure: 2026-12-23-scheduled-tasks
 level: P1
 ---
@@ -47,6 +47,7 @@ level: P1
 | 迁移 | [`0006_scheduled_tasks.sql`](../../../db/migrations/0006_scheduled_tasks.sql) |
 | 场景 | [`SCN-0314`](../../design/scenarios/workflow-orchestration/scheduled-task-scheduling/trigger-and-scheduled-task-management/scenario.md)、[`SCN-0315`](../../design/scenarios/workflow-orchestration/scheduled-task-scheduling/scheduled-run-firing-and-result/scenario.md) |
 | 需求与决策 | [`REQ-0013`](../../requirements/REQ-0013-scheduled-tasks.md)、[`决策记录`](../../history/decisions/2026-12-24-scheduled-task-architecture.md) |
+| UI 交接 | [`ui-handoff.md`](ui-handoff.md)：页面入口、表单与宏、`If-Match`、执行记录、引用/删除与 UI 验收清单 |
 
 ## 5 偏差与待办
 
@@ -56,3 +57,4 @@ level: P1
 - 名称、修订号与 `If-Match` 等设计默认已落地；`revision` 只随管理写入递增，自动调度推进不递增。
 - 本次没有改 UI/client 仓库，也没有改 `run.start`、运行执行面协议或运行队列语义。
 - 实现过程中发现并处理了并发提交 `978f4c3`（`REQ-0014` 运行列表过滤）带来的同文件改动；其测试与改动保留，未与本次需求混写。
+- UI 接入交接见 [`ui-handoff.md`](ui-handoff.md)；本仓库未修改 UI 或 BFF。
