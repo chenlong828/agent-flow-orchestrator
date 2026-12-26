@@ -9,7 +9,7 @@ import {
   type Clock,
   type IdGenerator,
   type Page,
-  type ScheduledTaskReferenceReader,
+  type PredefinedTaskReferenceReader,
 } from "../../core/kernel/index.ts";
 import {
   isReferenceViolation,
@@ -38,7 +38,7 @@ export type TriggerDeps = {
   db: Db;
   clock: Clock;
   ids: IdGenerator;
-  references: ScheduledTaskReferenceReader;
+  references: PredefinedTaskReferenceReader;
   actor: string;
   /** 定时循环间隔；缺省 1000ms。 */
   intervalMs?: number;

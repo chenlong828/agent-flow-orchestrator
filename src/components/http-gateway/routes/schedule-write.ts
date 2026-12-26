@@ -4,7 +4,7 @@ import { parseIfMatch, readJsonObject } from "../validation.ts";
 
 type MutationResult = { id: string; revision: number };
 
-/** 创建资源并返回 201 与 Location；触发器与计划任务共用。 */
+/** 创建资源并返回 201 与 Location；触发器和任务资源共用。 */
 export async function createWithLocation(
   request: Request,
   fields: readonly string[],
@@ -17,7 +17,7 @@ export async function createWithLocation(
   return json(created, 201, { Location: `${locationPrefix}/${created.id}` });
 }
 
-/** 计划任务相关资源共用的 If-Match 更新入口。 */
+/** 带修订号的资源共用的 If-Match 更新入口。 */
 export async function updateWithRevision(
   request: Request,
   fields: readonly string[],
@@ -28,7 +28,7 @@ export async function updateWithRevision(
   return json(await write(revision, body));
 }
 
-/** 计划任务相关资源共用的启停入口。 */
+/** 带修订号的资源共用的启停入口。 */
 export async function setEnabledWithRevision(
   request: Request,
   write: (revision: number, enabled: boolean) => Promise<MutationResult>,

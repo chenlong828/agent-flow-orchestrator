@@ -65,24 +65,27 @@ async function createTrigger(
   return response.body as { id: string; revision: number };
 }
 
-async function createTask(input: {
+async function createPredefinedTask(input: {
   name: string;
-  triggerId: string;
   workflowId: string;
   harnessId: string;
   workspacePath: string;
   intentTemplate: string;
-  enabled?: boolean;
 }): Promise<{ id: string; revision: number }> {
-  const response = await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+  const response = await call(ctx.app, "POST", "/api/v1/predefined-tasks", { body: input });
+  expect(response.status).toBe(201);
+  return response.body as { id: string; revision: number };
+}
+
+async function bindTask(
+  triggerId: string,
+  predefinedTaskId: string,
+  enabled?: boolean,
+): Promise<{ id: string; revision: number }> {
+  const response = await call(ctx.app, "POST", `/api/v1/triggers/${triggerId}/tasks`, {
     body: {
-      name: input.name,
-      triggerId: input.triggerId,
-      workflowId: input.workflowId,
-      harnessId: input.harnessId,
-      workspacePath: input.workspacePath,
-      intentTemplate: input.intentTemplate,
-      ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+      predefinedTaskId,
+      ...(enabled === undefined ? {} : { enabled }),
     },
   });
   expect(response.status).toBe(201);
@@ -91,11 +94,15 @@ async function createTask(input: {
 
 async function fireDue(): Promise<void> {
   await ctx.triggerService.tick();
-  await ctx.scheduleTaskService.tick();
+  await ctx.predefinedTaskService.tick();
 }
 
-async function executionsOf(taskId: string): Promise<any> {
-  const response = await call(ctx.app, "GET", `/api/v1/scheduled-tasks/${taskId}/executions`);
+async function executionsOf(triggerTaskId: string): Promise<any> {
+  const response = await call(
+    ctx.app,
+    "GET",
+    `/api/v1/trigger-tasks/${triggerTaskId}/executions`,
+  );
   expect(response.status).toBe(200);
   return response.body;
 }
@@ -125,60 +132,62 @@ afterAll(async () => {
   await closeTestDb();
 });
 
-describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
-  test("TC-SCH-005 到期触发按启用任务建执行记录并启动运行，宏按预定时刻渲染", async () => {
+describe("SCN-0315 预定义任务触发、手动执行与结果查看", () => {
+  test("TC-SCH-005 到期触发按启用绑定建执行记录并启动运行，宏按预定时刻渲染", async () => {
     const fixture = await createRunFixture(ctx, graphLinear);
     const trigger = await createTrigger("自动触发", { kind: "daily", time: "09:00" });
-    const first = await createTask({
+    const first = await createPredefinedTask({
       name: "自动任务一",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-a",
+      workspacePath: "/work/predefined-a",
       intentTemplate: "日期 {{date}} 时间 {{time}} 日期时间 {{datetime}} 目录 {{workspacePath}} 未知 {{unknown}}",
     });
-    const second = await createTask({
+    const second = await createPredefinedTask({
       name: "自动任务二",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-b",
+      workspacePath: "/work/predefined-b",
       intentTemplate: "第二任务 {{workspacePath}}",
     });
-    const disabled = await createTask({
+    const disabled = await createPredefinedTask({
       name: "停用任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-disabled",
+      workspacePath: "/work/predefined-disabled",
       intentTemplate: "不应启动",
-      enabled: false,
     });
+    const firstBinding = await bindTask(trigger.id, first.id);
+    const secondBinding = await bindTask(trigger.id, second.id);
+    const disabledBinding = await bindTask(trigger.id, disabled.id, false);
 
     clock.set("2026-02-01T01:00:00.000Z");
     await fireDue();
 
-    const firstExecutions = await executionsOf(first.id);
+    const firstExecutions = await executionsOf(firstBinding.id);
     expect(firstExecutions.total).toBe(1);
     expect(firstExecutions.items[0].scheduledFor).toBe("2026-02-01T01:00:00.000Z");
     expect(firstExecutions.items[0].state).toBe("started");
-    const secondExecutions = await executionsOf(second.id);
+    expect(firstExecutions.items[0].triggerTaskId).toBe(firstBinding.id);
+    expect(firstExecutions.items[0].predefinedTaskId).toBe(first.id);
+    expect(firstExecutions.items[0].triggerId).toBe(trigger.id);
+    const secondExecutions = await executionsOf(secondBinding.id);
     expect(secondExecutions.total).toBe(1);
     expect(secondExecutions.items[0].state).toBe("started");
-    expect((await executionsOf(disabled.id)).total).toBe(0);
+    expect((await executionsOf(disabledBinding.id)).total).toBe(0);
 
     const firstRun = await getRun(ctx, firstExecutions.items[0].runId);
     expect(firstRun.status).toBe(200);
     expect(firstRun.body.autoConfirm).toBe(false);
-    expect(firstRun.body.workspacePath).toBe("/work/schedule-a");
+    expect(firstRun.body.workspacePath).toBe("/work/predefined-a");
     expect(firstRun.body.workflowId).toBe(fixture.workflowId);
     expect(firstRun.body.harnessId).toBe(fixture.harnessId);
     expect(firstRun.body.intentMarkdown).toBe(
-      "日期 2026-02-01 时间 09:00:00 日期时间 2026-02-01T09:00:00+08:00 目录 /work/schedule-a 未知 {{unknown}}",
+      "日期 2026-02-01 时间 09:00:00 日期时间 2026-02-01T09:00:00+08:00 目录 /work/predefined-a 未知 {{unknown}}",
     );
     const secondRun = await getRun(ctx, secondExecutions.items[0].runId);
     expect(secondRun.status).toBe(200);
-    expect(secondRun.body.intentMarkdown).toBe("第二任务 /work/schedule-b");
+    expect(secondRun.body.intentMarkdown).toBe("第二任务 /work/predefined-b");
 
     expect((await runsOf(fixture.workflowId)).total).toBe(2);
     expect((await triggerDetail(trigger.id)).nextFireAt).toBe("2026-02-02T01:00:00.000Z");
@@ -187,18 +196,18 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
   test("TC-SCH-006 上一轮等待人工时下一次触发仍新建运行，且使用释放的执行位", async () => {
     const fixture = await createRunFixture(ctx, graphConfirm);
     const trigger = await createTrigger("人工等待触发", { kind: "daily", time: "09:00" });
-    const task = await createTask({
+    const task = await createPredefinedTask({
       name: "人工等待任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-human",
+      workspacePath: "/work/predefined-human",
       intentTemplate: "人工等待 {{date}}",
     });
+    const binding = await bindTask(trigger.id, task.id);
 
     clock.set("2026-02-01T01:00:00.000Z");
     await fireDue();
-    const firstExecutions = await executionsOf(task.id);
+    const firstExecutions = await executionsOf(binding.id);
     const firstRunId = firstExecutions.items[0].runId as string;
     await completeNextTask(ctx, fixture.token, "n1 完成");
     const waiting = await getRun(ctx, firstRunId);
@@ -206,7 +215,7 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
 
     clock.set("2026-02-02T01:00:00.000Z");
     await fireDue();
-    const executions = await executionsOf(task.id);
+    const executions = await executionsOf(binding.id);
     expect(executions.total).toBe(2);
     const second = executions.items.find(
       (item: any) => item.scheduledFor === "2026-02-02T01:00:00.000Z",
@@ -231,29 +240,35 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
       { headers: withRevision(trigger.revision), body: { enabled: false } },
     );
     expect(disabledTrigger.status).toBe(200);
-    const task = await createTask({
+    const task = await createPredefinedTask({
       name: "手动任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-manual",
+      workspacePath: "/work/predefined-manual",
       intentTemplate: "手动 {{date}} {{time}} {{datetime}} {{workspacePath}}",
-      enabled: false,
     });
+    const binding = await bindTask(trigger.id, task.id);
+    const disabledBinding = await call(
+      ctx.app,
+      "PATCH",
+      `/api/v1/trigger-tasks/${binding.id}/enabled`,
+      { headers: withRevision(binding.revision), body: { enabled: false } },
+    );
+    expect(disabledBinding.status).toBe(200);
 
-    const executed = await call(ctx.app, "POST", `/api/v1/scheduled-tasks/${task.id}/execute`, {
+    const executed = await call(ctx.app, "POST", `/api/v1/trigger-tasks/${binding.id}/execute`, {
       body: { macroTime: "2026-01-15T09:30:00+08:00" },
     });
     expect(executed.status).toBe(201);
     const runId = executed.body.runId as string;
     expect(executed.headers.get("location")).toBe(`/api/v1/runs/${runId}`);
-    expect((await executionsOf(task.id)).total).toBe(0);
+    expect((await executionsOf(binding.id)).total).toBe(0);
 
     const started = await getRun(ctx, runId);
     expect(started.status).toBe(200);
     expect(started.body.autoConfirm).toBe(false);
     expect(started.body.intentMarkdown).toBe(
-      "手动 2026-01-15 09:30:00 2026-01-15T09:30:00+08:00 /work/schedule-manual",
+      "手动 2026-01-15 09:30:00 2026-01-15T09:30:00+08:00 /work/predefined-manual",
     );
     await driveRun(ctx, fixture, runId, {
       messageOf: (taskValue) => (taskValue.nodeId === "n3" ? "手动结果" : `step-${taskValue.nodeId}`),
@@ -267,21 +282,21 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
   test("TC-SCH-008 启动时错过触发不补跑，下一次到点启动失败并记录错误", async () => {
     const fixture = await createRunFixture(ctx, graphLinear);
     const trigger = await createTrigger("错过触发", { kind: "daily", time: "09:00" });
-    const task = await createTask({
+    const task = await createPredefinedTask({
       name: "错过任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-missed",
+      workspacePath: "/work/predefined-missed",
       intentTemplate: "错过检查",
     });
+    const binding = await bindTask(trigger.id, task.id);
 
     clock.set("2026-02-03T02:00:00.000Z"); // 本地 2/3 10:00，错过 2/1、2/2、2/3 09:00
     await ctx.triggerService.start();
     ctx.triggerService.stop();
     await fireDue();
     expect((await runsOf(fixture.workflowId)).total).toBe(0);
-    expect((await executionsOf(task.id)).total).toBe(0);
+    expect((await executionsOf(binding.id)).total).toBe(0);
     expect((await triggerDetail(trigger.id)).nextFireAt).toBe("2026-02-04T01:00:00.000Z");
 
     const harness = await ctx.harnessRead.get(fixture.harnessId);
@@ -295,7 +310,7 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
 
     clock.set("2026-02-04T01:00:00.000Z");
     await fireDue();
-    const executions = await executionsOf(task.id);
+    const executions = await executionsOf(binding.id);
     expect(executions.total).toBe(1);
     expect(executions.items[0].state).toBe("failed");
     expect(executions.items[0].runId).toBeNull();
@@ -306,27 +321,29 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
   test("TC-SCH-010 启动中记录恢复最多重试一次，无法确认时标记失败", async () => {
     const fixture = await createRunFixture(ctx, graphLinear);
     const trigger = await createTrigger("恢复触发", { kind: "daily", time: "09:00" });
-    const task = await createTask({
+    const task = await createPredefinedTask({
       name: "恢复任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-recover",
+      workspacePath: "/work/predefined-recover",
       intentTemplate: "恢复检查",
     });
-    const stored = await ctx.scheduleTaskService.get(task.id);
+    const binding = await bindTask(trigger.id, task.id);
+    const stored = await ctx.predefinedTaskService.getPredefinedTask(task.id);
     const now = clock.now();
     const retryId = crypto.randomUUID();
     const exhaustedId = crypto.randomUUID();
-    const insert = `insert into scheduled_execution
-      (id, task_id, trigger_id, trigger_occurrence_id, scheduled_for, workflow_id,
-       harness_id, workspace_path, intent_markdown, state, attempts, created_at, updated_at)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'starting', $10, $11, $11)`;
+    const insert = `insert into trigger_execution
+      (id, trigger_task_id, trigger_id, predefined_task_id, trigger_occurrence_id,
+       scheduled_for, workflow_id, harness_id, workspace_path, intent_markdown,
+       state, attempts, created_at, updated_at)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'starting', $11, $12, $12)`;
     for (const [id, attempts] of [[retryId, 1], [exhaustedId, 2]] as const) {
       await ctx.db.query(insert, [
         id,
-        task.id,
+        binding.id,
         trigger.id,
+        task.id,
         crypto.randomUUID(),
         now,
         stored.workflowId,
@@ -338,13 +355,13 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
       ]);
     }
 
-    await ctx.scheduleTaskService.tick();
+    await ctx.predefinedTaskService.tick();
     const retried = await ctx.db.one<{
       state: string;
       attempts: number;
       run_id: string | null;
       error: { code: string } | null;
-    }>("select state, attempts, run_id, error from scheduled_execution where id = $1", [retryId]);
+    }>("select state, attempts, run_id, error from trigger_execution where id = $1", [retryId]);
     expect(retried).toEqual({
       state: "started",
       attempts: 2,
@@ -356,7 +373,7 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
       attempts: number;
       run_id: string | null;
       error: { code: string } | null;
-    }>("select state, attempts, run_id, error from scheduled_execution where id = $1", [exhaustedId]);
+    }>("select state, attempts, run_id, error from trigger_execution where id = $1", [exhaustedId]);
     expect(exhausted).toEqual({
       state: "failed",
       attempts: 2,
@@ -365,38 +382,40 @@ describe("SCN-0315 计划任务触发、手动执行与结果查看", () => {
     });
   });
 
-  test("TC-SCH-011 重复消费同一触发事实不重复创建执行记录", async () => {
+  test("TC-SCH-011 同一预定义任务跨触发器复用，重复消费同一触发事实不重复建档", async () => {
     const fixture = await createRunFixture(ctx, graphLinear);
-    const trigger = await createTrigger("幂等触发", { kind: "daily", time: "09:00" });
-    const first = await createTask({
-      name: "幂等任务一",
-      triggerId: trigger.id,
+    const morning = await createTrigger("复用触发甲", { kind: "daily", time: "09:00" });
+    const evening = await createTrigger("复用触发乙", { kind: "daily", time: "09:00" });
+    const shared = await createPredefinedTask({
+      name: "复用任务",
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-idem-a",
-      intentTemplate: "幂等一",
+      workspacePath: "/work/predefined-reuse",
+      intentTemplate: "复用一",
     });
-    const second = await createTask({
-      name: "幂等任务二",
-      triggerId: trigger.id,
+    const extra = await createPredefinedTask({
+      name: "早间附加任务",
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-idem-b",
-      intentTemplate: "幂等二",
+      workspacePath: "/work/predefined-extra",
+      intentTemplate: "复用二",
     });
+    const morningShared = await bindTask(morning.id, shared.id);
+    const morningExtra = await bindTask(morning.id, extra.id);
+    const eveningShared = await bindTask(evening.id, shared.id);
 
     clock.set("2026-02-01T01:00:00.000Z");
     await fireDue();
-    expect((await executionsOf(first.id)).total).toBe(1);
-    expect((await executionsOf(second.id)).total).toBe(1);
-    expect((await runsOf(fixture.workflowId)).total).toBe(2);
+    expect((await executionsOf(morningShared.id)).total).toBe(1);
+    expect((await executionsOf(morningExtra.id)).total).toBe(1);
+    expect((await executionsOf(eveningShared.id)).total).toBe(1);
+    expect((await runsOf(fixture.workflowId)).total).toBe(3);
 
-    await ctx.db.query("update trigger_occurrence set processed_at = null where trigger_id = $1", [
-      trigger.id,
-    ]);
-    await ctx.scheduleTaskService.tick();
-    expect((await executionsOf(first.id)).total).toBe(1);
-    expect((await executionsOf(second.id)).total).toBe(1);
-    expect((await runsOf(fixture.workflowId)).total).toBe(2);
+    await ctx.db.query("update trigger_occurrence set processed_at = null");
+    await ctx.predefinedTaskService.tick();
+    expect((await executionsOf(morningShared.id)).total).toBe(1);
+    expect((await executionsOf(morningExtra.id)).total).toBe(1);
+    expect((await executionsOf(eveningShared.id)).total).toBe(1);
+    expect((await runsOf(fixture.workflowId)).total).toBe(3);
   });
 });

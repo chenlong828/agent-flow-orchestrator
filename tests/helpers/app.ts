@@ -33,9 +33,9 @@ import { createCatalog } from "../../src/components/catalog/index.ts";
 import { createWorkflowBundleService } from "../../src/components/bundle/index.ts";
 import { createHttpApp } from "../../src/components/http-gateway/index.ts";
 import {
-  createScheduledTaskReferenceReader,
-  createScheduledTaskService,
-} from "../../src/components/schedule-task/index.ts";
+  createPredefinedTaskReferenceReader,
+  createPredefinedTaskService,
+} from "../../src/components/predefined-task/index.ts";
 import { createTriggerService } from "../../src/components/trigger/index.ts";
 import type { Clock } from "../../src/core/kernel/index.ts";
 import { getTestDb } from "./test-db.ts";
@@ -61,7 +61,7 @@ export type TestContext = {
   scheduler: ReturnType<typeof createScheduler>;
   runService: ReturnType<typeof createRunService>;
   triggerService: ReturnType<typeof createTriggerService>;
-  scheduleTaskService: ReturnType<typeof createScheduledTaskService>;
+  predefinedTaskService: ReturnType<typeof createPredefinedTaskService>;
   clock: Clock;
   archiveRoot: string;
   authenticator: ReturnType<typeof createHarnessAuthenticator>;
@@ -71,7 +71,7 @@ export type TestContext = {
 export type TestContextOptions = {
   /** 缺省 `on`：既有用例保持严格 Bearer 语义。 */
   executorAuth?: "on" | "off";
-  /** 测试时钟；缺省系统时钟。计划任务用例可传入可推进的时钟。 */
+  /** 测试时钟；缺省系统时钟。预定义任务/触发器用例可传入可推进的时钟。 */
   clock?: Clock;
 };
 
@@ -131,12 +131,12 @@ export async function createTestContext(
     workflowRead,
   });
   const runReferences = createRunReferenceReader({ db });
-  const scheduleReferences = createScheduledTaskReferenceReader({ db });
+  const predefinedTaskReferences = createPredefinedTaskReferenceReader({ db });
   const triggerService = createTriggerService({
     db,
     clock,
     ids: uuidv7Ids,
-    references: scheduleReferences,
+    references: predefinedTaskReferences,
     actor: "tester",
     onError: () => {},
   });
@@ -146,14 +146,14 @@ export async function createTestContext(
       if (owner === "workflow" || owner === "harness" || owner === "expert") {
         const references = [...definitionReferences, ...(await runReferences.active(owner, id))];
         if (owner === "workflow" || owner === "harness") {
-          references.push(...(await scheduleReferences.active(owner, id)));
+          references.push(...(await predefinedTaskReferences.active(owner, id)));
         }
         return references;
       }
       return definitionReferences;
     },
   };
-  const scheduleTaskService = createScheduledTaskService({
+  const predefinedTaskService = createPredefinedTaskService({
     db,
     clock,
     ids: uuidv7Ids,
@@ -259,7 +259,7 @@ export async function createTestContext(
     bundleService,
     runService,
     triggerService,
-    scheduleTaskService,
+    predefinedTaskService,
     health: createHealth(db),
     actor: "tester",
   });
@@ -285,7 +285,7 @@ export async function createTestContext(
     scheduler,
     runService,
     triggerService,
-    scheduleTaskService,
+    predefinedTaskService,
     clock,
     archiveRoot,
     authenticator,

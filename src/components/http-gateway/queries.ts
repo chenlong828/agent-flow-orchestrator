@@ -89,15 +89,14 @@ export function parseTriggerListQuery(url: URL) {
   };
 }
 
-export function parseScheduledTaskListQuery(url: URL) {
-  const triggerId = queryValue(url, "triggerId");
-  if (triggerId !== undefined) assertUuid(triggerId, "triggerId");
+export function parsePredefinedTaskListQuery(url: URL) {
   const workflowId = queryValue(url, "workflowId");
   if (workflowId !== undefined) assertUuid(workflowId, "workflowId");
+  const harnessId = queryValue(url, "harnessId");
+  if (harnessId !== undefined) assertUuid(harnessId, "harnessId");
   return {
-    triggerId,
     workflowId,
-    enabled: parseBooleanQuery(url, "enabled"),
+    harnessId,
     page: parsePageQuery(url),
   };
 }

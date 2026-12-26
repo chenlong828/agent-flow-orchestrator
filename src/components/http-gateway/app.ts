@@ -17,7 +17,8 @@ import { handleExpert } from "./routes/expert.ts";
 import { handleHarness } from "./routes/harness.ts";
 import { handleRun } from "./routes/run.ts";
 import { handleRunInputs } from "./routes/run-inputs.ts";
-import { handleScheduledTask } from "./routes/schedule-task.ts";
+import { handlePredefinedTask } from "./routes/predefined-task.ts";
+import { handleTriggerTask } from "./routes/trigger-task.ts";
 import { handleSkillDrafts } from "./routes/skill-drafts.ts";
 import { handleSkills } from "./routes/skills.ts";
 import { handleTool } from "./routes/tool.ts";
@@ -43,7 +44,7 @@ export type HttpDeps = {
   runService?: RouteDeps["runService"];
   clientWorkspaceService?: ClientWorkspaceService;
   triggerService?: RouteDeps["triggerService"];
-  scheduleTaskService?: RouteDeps["scheduleTaskService"];
+  predefinedTaskService?: RouteDeps["predefinedTaskService"];
   health: Health;
   actor: string;
   docs?: ApiDocs;
@@ -83,7 +84,7 @@ function toRouteDeps(deps: HttpDeps): RouteDeps {
     runService: deps.runService,
     clientWorkspaceService: deps.clientWorkspaceService,
     triggerService: deps.triggerService,
-    scheduleTaskService: deps.scheduleTaskService,
+    predefinedTaskService: deps.predefinedTaskService,
     actor: deps.actor,
   };
 }
@@ -204,8 +205,10 @@ function dispatch(
       return handleClientWorkspace(ctx);
     case "triggers":
       return handleTrigger(ctx);
-    case "scheduled-tasks":
-      return handleScheduledTask(ctx);
+    case "predefined-tasks":
+      return handlePredefinedTask(ctx);
+    case "trigger-tasks":
+      return handleTriggerTask(ctx);
     default:
       throw new NotFoundError("路径", path);
   }

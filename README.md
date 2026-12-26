@@ -13,18 +13,18 @@ AgentFlow 研发智能体工作流编排服务的编排侧工程：目标是把�
 控制面 **B1 资产注册中心**（Harness、工具、Skill、专家）与 **B3 工作流定义**已实现并通过验证：
 
 - Bun 1.4.4 + PostgreSQL 18.4；模块化单体，18 个组件。
-- 26 张表（含 `skill_category` 字典表）；6 个迁移（`0001_baseline.sql` 至 `0006_scheduled_tasks.sql`，基线于 2026-12-03 折叠 0001–0016）。
-- 90 个业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 计划任务 14）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
+- 27 张表（含 `skill_category` 字典表）；6 个迁移（`0001_baseline.sql` 至 `0006_predefined_tasks.sql`，基线于 2026-12-03 折叠 0001–0016）。
+- 93 个业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
 - 客户端工作区：按 client 登记工作区（`workspace` 表），通过 `API-63`–`API-68` 列出/登记/解除工作区，并浏览/读取/新建 client 目录；目录操作要求 client 声明 `workspace-files` 能力。client 已按 [`client-workspace-files-v1`](../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 实现，并完成运行中 dev client serve 的真实联调（2026-12-19），UI 入口待接入。见 [`编排侧结果`](docs/works/2026-12-17-client-workspace-management/result.md)、[`收敛与联调结果`](docs/works/2026-12-19-workspace-files-convergence/result.md)。
 - 文件图片原始字节预览：`API-69` / `API-70` 按已确认契约实现，前置条件为 client 声明 `file-preview-images` 能力（`O-12` / `W-04`）；client 施工提案见 [`client-proposal.md`](docs/works/2026-12-23-image-preview/client-proposal.md)，待 client 完成后补真实图片联调与 UI 接入交接。
-- 计划任务：`CMP-trigger` 维护定时触发器与持久触发事实，`CMP-schedule-task` 维护计划任务、宏渲染与触发执行记录；按固定 Harness + 工作区启动存量工作流，固定 `autoConfirm=false`，支持手动兜底执行。见 [`result.md`](docs/works/2026-12-23-scheduled-tasks/result.md)、[`设计`](docs/works/2026-12-23-scheduled-tasks/design.md)。
+- 预定义任务与触发器：`CMP-trigger` 维护定时触发器与持久触发事实，`CMP-predefined-task` 维护可复用的预定义任务、触发器内任务绑定、宏渲染与触发执行记录；预定义任务可绑定到多个触发器，绑定项只保存引用与启停；按固定 Harness + 工作区启动存量工作流，固定 `autoConfirm=false`，支持手动兜底执行。见 [`result.md`](docs/works/2026-12-23-scheduled-tasks/result.md)、[`设计`](docs/works/2026-12-23-scheduled-tasks/design.md)、[`UI 交接`](docs/works/2026-12-23-scheduled-tasks/ui-handoff.md)。
 - Skill 包形态：内容是一个 zip（根 `SKILL.md`，可选 `scripts/`、`references/`），数据库只存 brief 与包指针；创建/更新走草稿保存，15 个 Skill 端点，`GET /skills/{id}/document` 输出全文。见 [`result.md`](docs/history/works/2026-10-28-skill-package/result.md)。
 - 工作流整体导出/导入：`GET /workflows/{id}/bundle`、`POST /workflows/import-bundle`，按工作流打包图、专家与 Skill 原包；见 [`workflow-bundle/result.md`](docs/works/2026-12-08-workflow-bundle/result.md)。
 - 开发者 API 文档：`/docs`（Swagger UI）与 `/openapi.yaml`，Swagger UI 资源已 vendor 到仓库，可离线使用。
 - 演示种子：15 Skill / 13 专家 / 3 条流程（`TRUN-DEV-01`、`TRUN-DEV-02`、`WORKSPACE-01`），专家技能装配边 52 条；技能内容在 `scripts/seed-skills/`。不预置 Harness 与工具，Harness 由 client 首次 poll 自注册。
 - 实现结果与验证记录：[`result.md`](docs/history/works/2026-10-24-db-backend-infra/result.md)。
 
-B2 的 Key 管理、看板与 ACP 执行模型未实现；客户端工作区已实现编排侧与 client 侧并完成真实联调（2026-12-19），UI 入口待接入；计划任务已实现编排侧能力，UI 入口由独立项目接入。后续运行形态按实际需求另立工序，见 [`docs/plan/roadmap.md`](docs/plan/roadmap.md)。早期开放问题已关闭；当前只有 6 项 hold，见 [`docs/plan/open-questions.md`](docs/plan/open-questions.md)。
+B2 的 Key 管理、看板与 ACP 执行模型未实现；客户端工作区已实现编排侧与 client 侧并完成真实联调（2026-12-19），UI 入口待接入；预定义任务与触发器绑定已实现编排侧能力，UI 入口由独立项目接入。后续运行形态按实际需求另立工序，见 [`docs/plan/roadmap.md`](docs/plan/roadmap.md)。早期开放问题已关闭；当前只有 6 项 hold，见 [`docs/plan/open-questions.md`](docs/plan/open-questions.md)。
 
 ## 运行
 

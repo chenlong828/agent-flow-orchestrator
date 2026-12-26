@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createRunFixture, type RunFixture } from "../../helpers/run.ts";
+import { createRunFixture } from "../../helpers/run.ts";
 import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import {
   call,
@@ -57,37 +57,46 @@ async function triggerDetail(id: string): Promise<any> {
   return response.body;
 }
 
-async function createTask(input: {
+async function createPredefinedTask(input: {
   name: string;
-  triggerId: string;
   workflowId: string;
   harnessId: string;
   workspacePath: string;
   intentTemplate: string;
-  enabled?: boolean;
 }): Promise<{ id: string; revision: number }> {
-  const response = await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+  const response = await call(ctx.app, "POST", "/api/v1/predefined-tasks", { body: input });
+  expect(response.status).toBe(201);
+  return response.body as { id: string; revision: number };
+}
+
+async function predefinedTaskDetail(id: string): Promise<any> {
+  const response = await call(ctx.app, "GET", `/api/v1/predefined-tasks/${id}`);
+  expect(response.status).toBe(200);
+  return response.body;
+}
+
+async function bindTask(
+  triggerId: string,
+  predefinedTaskId: string,
+  enabled?: boolean,
+): Promise<{ id: string; revision: number }> {
+  const response = await call(ctx.app, "POST", `/api/v1/triggers/${triggerId}/tasks`, {
     body: {
-      name: input.name,
-      triggerId: input.triggerId,
-      workflowId: input.workflowId,
-      harnessId: input.harnessId,
-      workspacePath: input.workspacePath,
-      intentTemplate: input.intentTemplate,
-      ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+      predefinedTaskId,
+      ...(enabled === undefined ? {} : { enabled }),
     },
   });
   expect(response.status).toBe(201);
   return response.body as { id: string; revision: number };
 }
 
-async function taskDetail(id: string): Promise<any> {
-  const response = await call(ctx.app, "GET", `/api/v1/scheduled-tasks/${id}`);
+async function triggerTasks(triggerId: string): Promise<any> {
+  const response = await call(ctx.app, "GET", `/api/v1/triggers/${triggerId}/tasks`);
   expect(response.status).toBe(200);
   return response.body;
 }
 
-async function referencesOf(response: any): Promise<any[]> {
+async function referenceItems(response: any): Promise<any[]> {
   return response.body?.error?.details?.references ?? [];
 }
 
@@ -104,7 +113,7 @@ afterAll(async () => {
   await closeTestDb();
 });
 
-describe("SCN-0314 定时触发器与计划任务管理", () => {
+describe("SCN-0314 定时触发器、预定义任务与绑定管理", () => {
   test("TC-SCH-001 五种周期按触发时区计算下一次，停用与启用跳过错过，一次性触发完成", async () => {
     const once = await createTrigger("一次巡检", {
       kind: "once",
@@ -177,92 +186,119 @@ describe("SCN-0314 定时触发器与计划任务管理", () => {
     expect(detail.nextFireAt).toBe("2026-02-06T01:00:00.000Z");
   });
 
-  test("TC-SCH-002 创建计划任务、一个触发器绑定多任务、更新绑定与启停、名称唯一", async () => {
+  test("TC-SCH-002 预定义任务独立可复用，触发器绑定多任务并可启停，名称唯一", async () => {
     const fixture = await createRunFixture(ctx, graphLinear);
-    const trigger = await createTrigger("任务触发器", { kind: "daily", time: "09:00" });
-    const first = await createTask({
+    const firstTrigger = await createTrigger("早间触发器", { kind: "daily", time: "09:00" });
+    const secondTrigger = await createTrigger("晚间触发器", { kind: "daily", time: "21:00" });
+    const first = await createPredefinedTask({
       name: "任务一",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-one",
+      workspacePath: "/work/predefined-one",
       intentTemplate: "任务一 {{date}} {{workspacePath}}",
     });
-    const second = await createTask({
+    const second = await createPredefinedTask({
       name: "任务二",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-two",
+      workspacePath: "/work/predefined-two",
       intentTemplate: "任务二",
     });
 
     expect(first.revision).toBe(1);
-    const list = await call(ctx.app, "GET", `/api/v1/scheduled-tasks?triggerId=${trigger.id}`);
+    const list = await call(
+      ctx.app,
+      "GET",
+      `/api/v1/predefined-tasks?workflowId=${fixture.workflowId}&harnessId=${fixture.harnessId}`,
+    );
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(2);
     expect(Object.keys(list.body.items[0])).not.toContain("intentTemplate");
 
-    const detail = await taskDetail(first.id);
+    const detail = await predefinedTaskDetail(first.id);
     expect(detail.intentTemplate).toBe("任务一 {{date}} {{workspacePath}}");
-    expect(detail.enabled).toBe(true);
+    expect(detail).not.toHaveProperty("enabled");
+    expect(detail).not.toHaveProperty("triggerId");
 
-    const updated = await call(ctx.app, "PATCH", `/api/v1/scheduled-tasks/${first.id}`, {
+    const firstBinding = await bindTask(firstTrigger.id, first.id);
+    const secondBinding = await bindTask(firstTrigger.id, second.id);
+    const reusedBinding = await bindTask(secondTrigger.id, first.id);
+    expect(reusedBinding.revision).toBe(1);
+    expect((await triggerTasks(firstTrigger.id)).total).toBe(2);
+    expect((await triggerTasks(secondTrigger.id)).total).toBe(1);
+    expect((await triggerTasks(firstTrigger.id)).items.map(
+      (item: any) => item.predefinedTaskId,
+    )).toEqual([first.id, second.id]);
+
+    const updated = await call(ctx.app, "PATCH", `/api/v1/predefined-tasks/${first.id}`, {
       headers: withRevision(1),
       body: {
         name: "任务一改",
-        workspacePath: "/work/schedule-one-new",
+        workspacePath: "/work/predefined-one-new",
         intentTemplate: "改后的任务一 {{workspacePath}}",
       },
     });
     expect(updated.status).toBe(200);
     expect(updated.body.revision).toBe(2);
-    expect((await taskDetail(first.id)).intentTemplate).toBe("改后的任务一 {{workspacePath}}");
+    expect((await predefinedTaskDetail(first.id)).intentTemplate).toBe(
+      "改后的任务一 {{workspacePath}}",
+    );
+    expect((await triggerTasks(firstTrigger.id)).items[0].predefinedTaskId).toBe(first.id);
 
     const disabled = await call(
       ctx.app,
       "PATCH",
-      `/api/v1/scheduled-tasks/${first.id}/enabled`,
-      { headers: withRevision(2), body: { enabled: false } },
+      `/api/v1/trigger-tasks/${firstBinding.id}/enabled`,
+      { headers: withRevision(firstBinding.revision), body: { enabled: false } },
     );
     expect(disabled.status).toBe(200);
-    expect(disabled.body.revision).toBe(3);
-    expect((await taskDetail(first.id)).enabled).toBe(false);
+    expect(disabled.body.revision).toBe(2);
+    const disabledList = await triggerTasks(firstTrigger.id);
+    expect(disabledList.items.find((item: any) => item.id === firstBinding.id).enabled).toBe(false);
     const enabled = await call(
       ctx.app,
       "PATCH",
-      `/api/v1/scheduled-tasks/${first.id}/enabled`,
-      { headers: withRevision(3), body: { enabled: true } },
+      `/api/v1/trigger-tasks/${firstBinding.id}/enabled`,
+      { headers: withRevision(2), body: { enabled: true } },
     );
     expect(enabled.status).toBe(200);
-    expect(enabled.body.revision).toBe(4);
+    expect(enabled.body.revision).toBe(3);
 
-    const duplicate = await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+    const duplicate = await call(ctx.app, "POST", "/api/v1/predefined-tasks", {
       body: {
         name: "任务二",
-        triggerId: trigger.id,
         workflowId: fixture.workflowId,
         harnessId: fixture.harnessId,
-        workspacePath: "/work/schedule-dup",
+        workspacePath: "/work/predefined-dup",
         intentTemplate: "重复名称",
       },
     });
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.error.code).toBe("name_conflict");
-    expect((await taskDetail(second.id)).name).toBe("任务二");
+
+    const duplicateBinding = await call(
+      ctx.app,
+      "POST",
+      `/api/v1/triggers/${firstTrigger.id}/tasks`,
+      { body: { predefinedTaskId: first.id } },
+    );
+    expect(duplicateBinding.status).toBe(400);
+    expect(duplicateBinding.body.error.details.field).toBe("predefinedTaskId");
+    expect((await triggerTasks(firstTrigger.id)).total).toBe(2);
+    expect(secondBinding.revision).toBe(1);
   });
 
-  test("TC-SCH-003 计划任务引用阻止删除触发器、工作流、Harness，停用仍阻止，解除后可删", async () => {
-    const fixture: RunFixture = await createRunFixture(ctx, graphLinear);
+  test("TC-SCH-003 预定义任务与绑定引用阻止删除，停用仍阻止，解绑后可删", async () => {
+    const fixture = await createRunFixture(ctx, graphLinear);
     const trigger = await createTrigger("引用触发器", { kind: "daily", time: "09:00" });
-    const task = await createTask({
+    const task = await createPredefinedTask({
       name: "引用任务",
-      triggerId: trigger.id,
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-ref",
+      workspacePath: "/work/predefined-ref",
       intentTemplate: "引用检查",
     });
+    const binding = await bindTask(trigger.id, task.id);
     const workflow = await ctx.workflowRead.get(fixture.workflowId);
     const harness = await ctx.harnessRead.get(fixture.harnessId);
 
@@ -271,33 +307,52 @@ describe("SCN-0314 定时触发器与计划任务管理", () => {
     });
     expect(workflowBlocked.status).toBe(409);
     expect(workflowBlocked.body.error.code).toBe("referenced");
-    expect((await referencesOf(workflowBlocked)).some((item) => item.type === "scheduled_task")).toBe(true);
+    expect((await referenceItems(workflowBlocked)).some(
+      (item) => item.type === "predefined_task",
+    )).toBe(true);
     const harnessBlocked = await call(ctx.app, "DELETE", `/api/v1/harnesses/${fixture.harnessId}`, {
       headers: withRevision(harness.revision),
     });
     expect(harnessBlocked.status).toBe(409);
     const triggerBlocked = await call(ctx.app, "DELETE", `/api/v1/triggers/${trigger.id}`, {
-      headers: withRevision(1),
+      headers: withRevision(trigger.revision),
     });
     expect(triggerBlocked.status).toBe(409);
-    expect((await referencesOf(triggerBlocked)).some((item) => item.type === "scheduled_task")).toBe(true);
+    expect((await referenceItems(triggerBlocked)).some(
+      (item) => item.type === "predefined_task",
+    )).toBe(true);
+    const taskBlocked = await call(ctx.app, "DELETE", `/api/v1/predefined-tasks/${task.id}`, {
+      headers: withRevision(task.revision),
+    });
+    expect(taskBlocked.status).toBe(409);
+    expect(taskBlocked.body.error.code).toBe("referenced");
+    expect((await referenceItems(taskBlocked)).some((item) => item.type === "trigger")).toBe(true);
 
     const disabled = await call(
       ctx.app,
       "PATCH",
-      `/api/v1/scheduled-tasks/${task.id}/enabled`,
-      { headers: withRevision(1), body: { enabled: false } },
+      `/api/v1/trigger-tasks/${binding.id}/enabled`,
+      { headers: withRevision(binding.revision), body: { enabled: false } },
     );
     expect(disabled.status).toBe(200);
     expect((await call(ctx.app, "DELETE", `/api/v1/workflows/${fixture.workflowId}`, {
       headers: withRevision(workflow.revision),
     })).status).toBe(409);
+    expect((await call(ctx.app, "DELETE", `/api/v1/triggers/${trigger.id}`, {
+      headers: withRevision(trigger.revision),
+    })).status).toBe(409);
+    expect((await call(ctx.app, "DELETE", `/api/v1/predefined-tasks/${task.id}`, {
+      headers: withRevision(task.revision),
+    })).status).toBe(409);
 
-    expect((await call(ctx.app, "DELETE", `/api/v1/scheduled-tasks/${task.id}`, {
+    expect((await call(ctx.app, "DELETE", `/api/v1/trigger-tasks/${binding.id}`, {
       headers: withRevision(2),
     })).status).toBe(204);
     expect((await call(ctx.app, "DELETE", `/api/v1/triggers/${trigger.id}`, {
-      headers: withRevision(1),
+      headers: withRevision(trigger.revision),
+    })).status).toBe(204);
+    expect((await call(ctx.app, "DELETE", `/api/v1/predefined-tasks/${task.id}`, {
+      headers: withRevision(task.revision),
     })).status).toBe(204);
     expect((await call(ctx.app, "DELETE", `/api/v1/workflows/${fixture.workflowId}`, {
       headers: withRevision(workflow.revision),
@@ -307,7 +362,7 @@ describe("SCN-0314 定时触发器与计划任务管理", () => {
     })).status).toBe(204);
   });
 
-  test("TC-SCH-004 非法周期、时区、路径、模板、未知目标、重名与 If-Match 被拒绝", async () => {
+  test("TC-SCH-004 非法周期、时区、路径、模板、未知目标、字段覆盖、重复绑定、旧入口与 If-Match 被拒绝", async () => {
     const trigger = await createTrigger("校验触发器", { kind: "daily", time: "09:00" });
     const badType = await call(ctx.app, "POST", "/api/v1/triggers", {
       body: {
@@ -340,28 +395,40 @@ describe("SCN-0314 定时触发器与计划任务管理", () => {
 
     const fixture = await createRunFixture(ctx, graphLinear);
     const taskBody = {
-      name: "非法任务",
-      triggerId: trigger.id,
+      name: "校验用任务",
       workflowId: fixture.workflowId,
       harnessId: fixture.harnessId,
-      workspacePath: "/work/schedule-invalid",
+      workspacePath: "/work/predefined-invalid",
       intentTemplate: "非法检查",
     };
-    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
-      body: { ...taskBody, triggerId: UUID },
-    })).status).toBe(404);
-    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+    expect((await call(ctx.app, "POST", "/api/v1/predefined-tasks", {
       body: { ...taskBody, workflowId: UUID },
     })).status).toBe(404);
-    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+    expect((await call(ctx.app, "POST", "/api/v1/predefined-tasks", {
       body: { ...taskBody, harnessId: UUID },
     })).status).toBe(404);
-    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+    expect((await call(ctx.app, "POST", "/api/v1/predefined-tasks", {
       body: { ...taskBody, workspacePath: "relative/path" },
     })).status).toBe(400);
-    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+    expect((await call(ctx.app, "POST", "/api/v1/predefined-tasks", {
       body: { ...taskBody, intentTemplate: "   " },
     })).status).toBe(400);
+
+    const task = await createPredefinedTask(taskBody);
+    expect((await call(ctx.app, "POST", `/api/v1/triggers/${UUID}/tasks`, {
+      body: { predefinedTaskId: task.id },
+    })).status).toBe(404);
+    expect((await call(ctx.app, "POST", `/api/v1/triggers/${trigger.id}/tasks`, {
+      body: { predefinedTaskId: UUID },
+    })).status).toBe(404);
+    const override = await call(ctx.app, "POST", `/api/v1/triggers/${trigger.id}/tasks`, {
+      body: { predefinedTaskId: task.id, intentTemplate: "不允许覆盖" },
+    });
+    expect(override.status).toBe(400);
+    expect(override.body.error.code).toBe("validation_error");
+    expect((await call(ctx.app, "POST", "/api/v1/scheduled-tasks", {
+      body: { name: "旧入口" },
+    })).status).toBe(404);
 
     const duplicate = await call(ctx.app, "POST", "/api/v1/triggers", {
       body: triggerBody("校验触发器", { kind: "daily", time: "10:00" }),
@@ -377,6 +444,13 @@ describe("SCN-0314 定时触发器与计划任务管理", () => {
     });
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe("revision_conflict");
+    const missingTaskCondition = await call(
+      ctx.app,
+      "PATCH",
+      `/api/v1/predefined-tasks/${task.id}`,
+      { body: { name: "无条件头" } },
+    );
+    expect(missingTaskCondition.status).toBe(428);
   });
 
   test("TC-SCH-009 触发器名称冲突与配置更新重算下一次触发时间", async () => {

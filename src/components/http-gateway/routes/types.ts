@@ -4,7 +4,7 @@ import type { WorkflowBundleService } from "../../bundle/index.ts";
 import type { ExpertService } from "../../expert/index.ts";
 import type { HarnessService } from "../../harness/index.ts";
 import type { RunService } from "../../run/index.ts";
-import type { ScheduledTaskService } from "../../schedule-task/index.ts";
+import type { PredefinedTaskService } from "../../predefined-task/index.ts";
 import type { SkillDraftService } from "../../skill/contract.ts";
 import type { ToolService } from "../../tool/index.ts";
 import type { TriggerService } from "../../trigger/index.ts";
@@ -21,7 +21,7 @@ export type RouteDeps = {
   runService?: RunService;
   clientWorkspaceService?: ClientWorkspaceService;
   triggerService?: TriggerService;
-  scheduleTaskService?: ScheduledTaskService;
+  predefinedTaskService?: PredefinedTaskService;
   actor: string;
 };
 

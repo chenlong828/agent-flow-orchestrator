@@ -4,9 +4,10 @@ import {
   ValidationError,
 } from "../../core/kernel/index.ts";
 import type {
-  CreateScheduledTask,
-  ScheduledExecutionError,
-  UpdateScheduledTask,
+  CreatePredefinedTask,
+  CreateTriggerTask,
+  TriggerExecutionError,
+  UpdatePredefinedTask,
 } from "./types.ts";
 
 const UUID_PATTERN =
@@ -60,34 +61,27 @@ function ensureIntentTemplate(value: unknown): string {
   return value;
 }
 
-export function normalizeCreateScheduledTask(input: CreateScheduledTask): {
+export function normalizeCreatePredefinedTask(input: CreatePredefinedTask): {
   name: string;
-  triggerId: string;
   workflowId: string;
   harnessId: string;
   workspacePath: string;
   intentTemplate: string;
-  enabled: boolean | undefined;
 } {
   const body = ensureObject(input, "body");
   return {
     name: ensureTaskName(body.name),
-    triggerId: ensureUuid(body.triggerId, "triggerId"),
     workflowId: ensureUuid(body.workflowId, "workflowId"),
     harnessId: ensureUuid(body.harnessId, "harnessId"),
     workspacePath: ensureWorkspacePath(body.workspacePath),
     intentTemplate: ensureIntentTemplate(body.intentTemplate),
-    enabled: body.enabled === undefined ? undefined : ensureBoolean(body.enabled, "enabled"),
   };
 }
 
-export function normalizeUpdateScheduledTask(input: UpdateScheduledTask): UpdateScheduledTask {
+export function normalizeUpdatePredefinedTask(input: UpdatePredefinedTask): UpdatePredefinedTask {
   const body = ensureObject(input, "body");
-  const normalized: UpdateScheduledTask = {
+  const normalized: UpdatePredefinedTask = {
     ...(body.name === undefined ? {} : { name: ensureTaskName(body.name) }),
-    ...(body.triggerId === undefined
-      ? {}
-      : { triggerId: ensureUuid(body.triggerId, "triggerId") }),
     ...(body.workflowId === undefined
       ? {}
       : { workflowId: ensureUuid(body.workflowId, "workflowId") }),
@@ -107,7 +101,18 @@ export function normalizeUpdateScheduledTask(input: UpdateScheduledTask): Update
   return normalized;
 }
 
-export function executionErrorOf(error: unknown): ScheduledExecutionError {
+export function normalizeCreateTriggerTask(input: CreateTriggerTask): {
+  predefinedTaskId: string;
+  enabled: boolean | undefined;
+} {
+  const body = ensureObject(input, "body");
+  return {
+    predefinedTaskId: ensureUuid(body.predefinedTaskId, "predefinedTaskId"),
+    enabled: body.enabled === undefined ? undefined : ensureBoolean(body.enabled, "enabled"),
+  };
+}
+
+export function executionErrorOf(error: unknown): TriggerExecutionError {
   if (error instanceof Error) {
     const candidate = error as Error & { code?: unknown };
     if (typeof candidate.code === "string" && candidate.code !== "") {

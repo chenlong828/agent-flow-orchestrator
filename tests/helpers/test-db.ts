@@ -47,8 +47,9 @@ export async function closeTestDb(): Promise<void> {
 }
 
 const BUSINESS_TABLES = [
-  "scheduled_execution",
-  "scheduled_task",
+  "trigger_execution",
+  "trigger_task",
+  "predefined_task",
   "trigger_occurrence",
   "trigger_definition",
   "workspace",

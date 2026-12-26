@@ -3,7 +3,7 @@ layer: design
 module: workflow
 status: current
 component: CMP-workflow
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # `CMP-workflow` 组件规格
@@ -26,7 +26,7 @@ updated: 2026-12-24
 
 - 不建版本、发布、behavior、实例、运行表。
 - 专家引用按工作流去重计数；不从 `expert` 反向写。
-- 删除工作流级联定义与引用；被未终态 run 或计划任务引用时返回 409 `referenced`，终态 run 不阻止删除（run 在终态已脱钩并保留快照）；计划任务无论启停都算引用。
+- 删除工作流级联定义与引用；被未终态 run 或预定义任务引用时返回 409 `referenced`，终态 run 不阻止删除（run 在终态已脱钩并保留快照）；预定义任务无论是否绑定都算引用。
 
 ## 3 公共契约
 
@@ -91,7 +91,7 @@ type WorkflowRead = {
 - 在组件内拼 HTTP 响应或 DTO；
 - 运行组件、Bun 文件 API、ACP。
 
-专家删除保护与工作流自身删除保护通过组合根注入 `ReferenceGuard`；专家存在性与启停状态通过 `ExpertStatusReader` 端口只读查询，由组合根注入专家读实现；计划任务引用由 `CMP-schedule-task` 的 `ScheduledTaskReferenceReader` 并入组合根的 guard；`CMP-workflow` 不导入专家、run 或计划任务组件，也不写 `expert`/`workflow_run`/`scheduled_task` 表。`workflow_expert_ref.expert_id`、`workflow_run.workflow_id` 与 `scheduled_task.workflow_id` 外键是并发兜底；工作流删除的 guard 列**未终态** run 与计划任务引用。
+专家删除保护与工作流自身删除保护通过组合根注入 `ReferenceGuard`；专家存在性与启停状态通过 `ExpertStatusReader` 端口只读查询，由组合根注入专家读实现；预定义任务引用由 `CMP-predefined-task` 的 `PredefinedTaskReferenceReader` 并入组合根的 guard；`CMP-workflow` 不导入专家、run 或预定义任务组件，也不写 `expert`/`workflow_run`/`predefined_task` 表。`workflow_expert_ref.expert_id`、`workflow_run.workflow_id` 与 `predefined_task.workflow_id` 外键是并发兜底；工作流删除的 guard 列**未终态** run 与预定义任务引用。
 
 ## 5 领域不变量
 

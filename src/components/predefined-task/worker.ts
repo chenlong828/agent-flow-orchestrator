@@ -3,27 +3,24 @@ import type { Db } from "../../core/platform/index.ts";
 import type { RunService } from "../run/index.ts";
 import type { TriggerService } from "../trigger/index.ts";
 import { renderIntentTemplate } from "./macros.ts";
-import type {
-  ScheduledExecutionRow,
-  ScheduledTaskStore,
-} from "./store.ts";
+import type { PredefinedTaskStore, TriggerExecutionRow } from "./store.ts";
 import { executionErrorOf } from "./validate.ts";
 
 const OCCURRENCE_BATCH = 50;
 const START_BATCH = 50;
-const SCHEDULE_ACTOR = "schedule";
+const TRIGGER_EXECUTION_ACTOR = "trigger";
 
-export type ScheduleWorkerContext = {
+export type TriggerExecutionWorkerContext = {
   db: Db;
   clock: Clock;
   ids: IdGenerator;
-  store: ScheduledTaskStore;
+  store: PredefinedTaskStore;
   trigger: Pick<TriggerService, "listPendingOccurrences" | "markOccurrenceProcessed">;
   run: Pick<RunService, "start">;
 };
 
 async function insertOccurrenceExecutions(
-  ctx: ScheduleWorkerContext,
+  ctx: TriggerExecutionWorkerContext,
   occurrence: {
     id: string;
     triggerId: string;
@@ -31,30 +28,31 @@ async function insertOccurrenceExecutions(
     timezone: string;
   },
 ): Promise<void> {
-  const tasks = await ctx.store.listEnabledTasksByTrigger(ctx.db, occurrence.triggerId);
+  const rows = await ctx.store.listEnabledTriggerTasks(ctx.db, occurrence.triggerId);
   const scheduledFor = new Date(occurrence.scheduledFor);
-  for (const task of tasks) {
-    const intentMarkdown = renderIntentTemplate(task.intent_template, {
+  for (const row of rows) {
+    const intentMarkdown = renderIntentTemplate(row.intent_template, {
       time: scheduledFor,
       timezone: occurrence.timezone,
-      workspacePath: task.workspace_path,
+      workspacePath: row.workspace_path,
     });
     await ctx.store.insertExecution(ctx.db, {
       id: ctx.ids.next(),
-      taskId: task.id,
-      triggerId: occurrence.triggerId,
+      triggerTaskId: row.trigger_task_id,
+      triggerId: row.trigger_id,
+      predefinedTaskId: row.id,
       triggerOccurrenceId: occurrence.id,
       scheduledFor,
-      workflowId: task.workflow_id,
-      harnessId: task.harness_id,
-      workspacePath: task.workspace_path,
+      workflowId: row.workflow_id,
+      harnessId: row.harness_id,
+      workspacePath: row.workspace_path,
       intentMarkdown,
       now: ctx.clock.now(),
     });
   }
 }
 
-async function consumeOccurrences(ctx: ScheduleWorkerContext): Promise<void> {
+async function consumeOccurrences(ctx: TriggerExecutionWorkerContext): Promise<void> {
   const occurrences = await ctx.trigger.listPendingOccurrences({ limit: OCCURRENCE_BATCH });
   for (const occurrence of occurrences) {
     await insertOccurrenceExecutions(ctx, occurrence);
@@ -63,8 +61,8 @@ async function consumeOccurrences(ctx: ScheduleWorkerContext): Promise<void> {
 }
 
 async function startRunFromExecution(
-  ctx: ScheduleWorkerContext,
-  execution: ScheduledExecutionRow,
+  ctx: TriggerExecutionWorkerContext,
+  execution: TriggerExecutionRow,
 ): Promise<void> {
   const now = ctx.clock.now();
   const claimed =
@@ -79,7 +77,7 @@ async function startRunFromExecution(
       workspacePath: claimed.workspace_path,
       intentMarkdown: claimed.intent_markdown,
       autoConfirm: false,
-      actor: SCHEDULE_ACTOR,
+      actor: TRIGGER_EXECUTION_ACTOR,
     });
     await ctx.store.markStarted(ctx.db, claimed.id, result.runId, ctx.clock.now());
   } catch (error) {
@@ -92,7 +90,7 @@ async function startRunFromExecution(
   }
 }
 
-async function startPendingExecutions(ctx: ScheduleWorkerContext): Promise<void> {
+async function startPendingExecutions(ctx: TriggerExecutionWorkerContext): Promise<void> {
   const candidates = await ctx.store.listStartCandidates(ctx.db, START_BATCH);
   for (const execution of candidates) {
     if (execution.state === "starting" && execution.attempts >= 2) {
@@ -108,7 +106,9 @@ async function startPendingExecutions(ctx: ScheduleWorkerContext): Promise<void>
   }
 }
 
-export async function processScheduleTick(ctx: ScheduleWorkerContext): Promise<void> {
+export async function processTriggerExecutionTick(
+  ctx: TriggerExecutionWorkerContext,
+): Promise<void> {
   await consumeOccurrences(ctx);
   await startPendingExecutions(ctx);
 }

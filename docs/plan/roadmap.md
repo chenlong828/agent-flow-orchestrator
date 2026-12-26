@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # 路线图
@@ -34,7 +34,7 @@ updated: 2026-12-24
 - 已知欠账：无 CI 门禁；文档校验目前只有场景索引（`docs:check`），完整文档树校验待补。
 
 ## 近期完成
-- `2026-12-23-scheduled-tasks`（P1）：新增 `CMP-trigger` 与 `CMP-schedule-task`，落地五种定时周期、持久触发事实、计划任务、宏渲染、触发执行记录与手动执行（`API-71`–`API-84`，迁移 `0006`）；`SCN-0314`/`SCN-0315` verified、`REQ-0013` delivered；564 pass / 1 skip、quality 0 违规、本机 dev `/healthz` 与 `/openapi.yaml` 已含本次版本。见 [`result.md`](../works/2026-12-23-scheduled-tasks/result.md)、[`review.md`](../works/2026-12-23-scheduled-tasks/review.md)。
+- `2026-12-23-scheduled-tasks`（P1，2026-12-26 模型修订）：新增 `CMP-trigger` 与 `CMP-predefined-task`；预定义任务可跨触发器复用，触发器内维护任务绑定，绑定只存引用与启停；五种定时周期、持久触发事实、触发执行记录与手动执行（`API-71`–`API-87`，迁移 `0006`）；`SCN-0314`/`SCN-0315` verified、`REQ-0013` delivered；566 pass / 1 skip、quality 0 违规、本机 dev `/healthz` 与 `/openapi.yaml` 已含本次版本。见 [`result.md`](../works/2026-12-23-scheduled-tasks/result.md)、[`review.md`](../works/2026-12-23-scheduled-tasks/review.md)、[`UI 交接`](../works/2026-12-23-scheduled-tasks/ui-handoff.md)。
 - `2026-12-23-run-list-queue-order`（P2）：`API-44` 增加 `clientId`/`workspacePath` 过滤与 `sort=queue`，按真实执行顺序返回当前工作区 `running + queued`；取消沿用既有接口；`SCN-0316` verified、`REQ-0014` delivered，543 pass / 1 skip、quality 0 违规；UI 交接见 `ui-handoff.md`。见 [`result.md`](../works/2026-12-23-run-list-queue-order/result.md)。
 - `2026-12-21-workspace-run-scheduling`（P1）：同工作区多 run 排队、人工等待释放执行位、答复优先与跨工作区并发（`REQ-0011`）；组件更名 `CMP-run-orchestrator`；迁移 `0004`/`0005`；`SCN-0312` verified、`REQ-0011` delivered，530 pass / 1 skip、quality 0 违规；`/healthz` 与 `/openapi.yaml` 已含 `RunState.queued`、无 `run_conflict`。见 [`result.md`](../works/2026-12-21-workspace-run-scheduling/result.md)。
 - `2026-12-19-workspace-files-convergence`（P2，编排侧）：client 完成工作区文件面后，适配器 JSON 上限 2 MiB → 8 MiB（含 1 MiB 引号文本联调）、同步 `executor-http-v3` 的 `workspace-files` 能力声明，并在真实 client HTTP 面与运行中 dev client serve 完成 `API-63`–`API-68` 联调；516 pass / 1 skip、quality 0 违规。见 [`result.md`](../works/2026-12-19-workspace-files-convergence/result.md)、[`client 契约`](../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)。

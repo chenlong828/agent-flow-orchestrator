@@ -16,7 +16,7 @@ const DOMAIN_COMPONENTS = [
   "bundle",
   "client-workspace",
   "trigger",
-  "schedule-task",
+  "predefined-task",
 ] as const;
 const ALLOWED_DOMAIN_TARGETS = new Set(["core/kernel", "core/platform"]);
 /** 组合层组件的额外允许依赖：scheduler 编排实例（只读），其余仍只允许 kernel/platform。 */
@@ -24,7 +24,7 @@ const EXTRA_ALLOWED_TARGETS: Record<string, ReadonlySet<string>> = {
   scheduler: new Set(["instance"]),
   bundle: new Set(["workflow", "expert", "skill"]),
   "client-workspace": new Set(["harness", "scheduler"]),
-  "schedule-task": new Set(["trigger", "run", "workflow", "harness"]),
+  "predefined-task": new Set(["trigger", "run", "workflow", "harness"]),
 };
 
 function walk(directory: string): string[] {

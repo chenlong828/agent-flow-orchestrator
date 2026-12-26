@@ -4,8 +4,9 @@ import { closeTestDb, getTestDb } from "../helpers/test-db.ts";
 let db: Awaited<ReturnType<typeof getTestDb>>;
 
 const BUSINESS_TABLES = [
-  "scheduled_execution",
-  "scheduled_task",
+  "trigger_execution",
+  "trigger_task",
+  "predefined_task",
   "trigger_occurrence",
   "trigger_definition",
   "workspace",
@@ -41,7 +42,7 @@ afterAll(async () => {
 });
 
 describe("数据库结构", () => {
-  test("业务表恰好 26 张，另有 schema_migrations", async () => {
+  test("业务表恰好 27 张，另有 schema_migrations", async () => {
     const rows = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables
        where table_schema = 'public' and table_type = 'BASE TABLE'
@@ -61,7 +62,7 @@ describe("数据库结构", () => {
       "0003_workspace.sql",
       "0004_workspace_run_scheduling.sql",
       "0005_drop_active_run_index.sql",
-      "0006_scheduled_tasks.sql",
+      "0006_predefined_tasks.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(
@@ -170,6 +171,50 @@ describe("数据库结构", () => {
          and t.relname = 'skill_draft' and r.relname = 'skill'`,
     );
     expect(draftCascade).toEqual([{ delete_rule: "c" }]);
+  });
+
+  test("预定义任务、触发器任务绑定与触发执行表的约束落库", async () => {
+    const indexes = await db.query<{ indexname: string; indexdef: string }>(
+      `select indexname, indexdef from pg_indexes
+        where schemaname = 'public'
+          and tablename in ('predefined_task', 'trigger_task', 'trigger_execution')
+          and indexname in (
+            'predefined_task_name_lower_key',
+            'trigger_task_trigger_task_key',
+            'trigger_execution_trigger_task_occurrence_key'
+          )
+        order by indexname`,
+    );
+    expect(indexes.map((row) => row.indexname)).toEqual([
+      "predefined_task_name_lower_key",
+      "trigger_execution_trigger_task_occurrence_key",
+      "trigger_task_trigger_task_key",
+    ]);
+    expect(indexes.find((row) => row.indexname === "predefined_task_name_lower_key")?.indexdef).toContain("lower(name)");
+    expect(indexes.find((row) => row.indexname === "trigger_task_trigger_task_key")?.indexdef).toContain("(trigger_id, predefined_task_id)");
+    expect(indexes.find((row) => row.indexname === "trigger_execution_trigger_task_occurrence_key")?.indexdef).toContain("(trigger_task_id, trigger_occurrence_id)");
+
+    const foreignKeys = await db.query<{ name: string; delete_rule: string }>(
+      `select c.conname as name, c.confdeltype as delete_rule
+         from pg_constraint c
+         join pg_class t on t.oid = c.conrelid
+        where c.contype = 'f'
+          and c.conname in (
+            'trigger_task_trigger_id_fkey',
+            'trigger_task_predefined_task_id_fkey',
+            'predefined_task_workflow_id_fkey',
+            'predefined_task_harness_id_fkey',
+            'trigger_execution_trigger_task_id_fkey'
+          )
+        order by c.conname`,
+    );
+    expect(foreignKeys).toEqual([
+      { name: "predefined_task_harness_id_fkey", delete_rule: "r" },
+      { name: "predefined_task_workflow_id_fkey", delete_rule: "r" },
+      { name: "trigger_execution_trigger_task_id_fkey", delete_rule: "c" },
+      { name: "trigger_task_predefined_task_id_fkey", delete_rule: "r" },
+      { name: "trigger_task_trigger_id_fkey", delete_rule: "r" },
+    ]);
   });
 
   test("task 携带结果信号与续跑 session（v3 加法）", async () => {

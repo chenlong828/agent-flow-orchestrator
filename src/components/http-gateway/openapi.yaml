@@ -5,14 +5,14 @@ info:
   version: 0.6.7
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
-    工作流定义、工作流整体包、运行编排、计划任务、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
+    工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
 
     本文件是 `CMP-http-gateway` 的运行时 OpenAPI 资产，由 `spec.md` 派生，供外部 HTTP 客户端与接口调试工具对照使用。
     本仓库只提供 HTTP API，不提供产品 UI、CLI 或库；Swagger UI 是开发者文档，不是产品 UI。
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（90 个），不含 `/healthz`；本文件共 91 个 operation、66 个 path。
+    - `x-api-count` 统计产品业务端点（93 个），不含 `/healthz`；本文件共 94 个 operation、68 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 90
+  x-api-count: 93
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -49,8 +49,10 @@ tags:
   description: 客户端工作区登记与该 client 可访问目录的只读浏览、新建一级目录。
 - name: Trigger
   description: 定时触发器的周期、启停与删除。
-- name: ScheduledTask
-  description: 计划任务、手动执行与自动触发执行记录。
+- name: PredefinedTask
+  description: 可跨触发器复用的预定义任务定义。
+- name: TriggerTask
+  description: 触发器内绑定的预定义任务、启停、手动执行与自动执行记录。
 paths:
   "/healthz":
     get:
@@ -3134,7 +3136,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '409':
@@ -3191,7 +3193,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -3211,7 +3213,7 @@ paths:
       operationId: deleteTrigger
       x-api-id: API-76
       x-component-method: trigger.delete
-      description: 删除触发器并级联删除其触发事实；仍被计划任务引用时返回 409 referenced。必须带 If-Match。
+      description: 删除触发器并级联删除其触发事实；仍存在触发器任务绑定时返回 409 referenced。必须带 If-Match。
       parameters:
       - "$ref": "#/components/parameters/IfMatch"
       responses:
@@ -3254,7 +3256,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -3267,48 +3269,107 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/scheduled-tasks":
+  "/api/v1/triggers/{id}/tasks":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - TriggerTask
+      summary: API-82 查询触发器绑定的预定义任务
+      operationId: listTriggerTasks
+      x-api-id: API-82
+      x-component-method: predefinedTask.listTriggerTasks
+      description: 返回该触发器绑定的预定义任务列表，含绑定启停状态与修订号；预定义任务的名称与内容通过预定义任务接口读取。
+      parameters:
+      - "$ref": "#/components/parameters/Limit"
+      - "$ref": "#/components/parameters/Offset"
+      responses:
+        '200':
+          description: 触发器任务绑定分页列表。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TriggerTaskList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+    post:
+      tags:
+      - TriggerTask
+      summary: API-83 在触发器中绑定预定义任务
+      operationId: createTriggerTask
+      x-api-id: API-83
+      x-component-method: predefinedTask.createTriggerTask
+      description: 把一个已存在的预定义任务绑定到此触发器；绑定项只保存引用与启停状态，不接受字段覆盖。同一触发器内同一预定义任务只能绑定一次，重复绑定返回 400 validation_error。创建响应只返回绑定 id 与 revision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TriggerTaskCreate"
+      responses:
+        '201':
+          description: 已创建的任务绑定；详情通过触发器任务列表读取。
+          headers:
+            Location:
+              description: 新触发器任务绑定资源地址。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ResourceMutationResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/predefined-tasks":
     parameters:
     - "$ref": "#/components/parameters/Actor"
     - "$ref": "#/components/parameters/RequestId"
     get:
       tags:
-      - ScheduledTask
-      summary: API-78 查询计划任务列表
-      operationId: listScheduledTasks
+      - PredefinedTask
+      summary: API-78 查询预定义任务列表
+      operationId: listPredefinedTasks
       x-api-id: API-78
-      x-component-method: scheduleTask.list
-      description: 返回计划任务分页摘要；可按触发器、工作流与启停过滤，按更新时间倒序，不含完整 intent 模板。
+      x-component-method: predefinedTask.listPredefinedTasks
+      description: 返回预定义任务分页摘要，不含完整 intent 模板；可按工作流与 Harness 过滤，按更新时间倒序。
       parameters:
-      - name: triggerId
-        in: query
-        required: false
-        description: 只返回绑定到该触发器的计划任务。
-        schema:
-          type: string
-          format: uuid
       - name: workflowId
         in: query
         required: false
-        description: 只返回指向该工作流的计划任务。
+        description: 只返回指向该工作流的预定义任务。
         schema:
           type: string
           format: uuid
-      - name: enabled
+      - name: harnessId
         in: query
         required: false
-        description: 只返回启用或停用的计划任务。
+        description: 只返回指向该 Harness 的预定义任务。
         schema:
-          type: boolean
+          type: string
+          format: uuid
       - "$ref": "#/components/parameters/Limit"
       - "$ref": "#/components/parameters/Offset"
       responses:
         '200':
-          description: 计划任务分页列表。
+          description: 预定义任务分页列表。
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduledTaskList"
+                "$ref": "#/components/schemas/PredefinedTaskList"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '500':
@@ -3317,30 +3378,30 @@ paths:
           "$ref": "#/components/responses/ServiceUnavailable"
     post:
       tags:
-      - ScheduledTask
-      summary: API-77 创建计划任务
-      operationId: createScheduledTask
+      - PredefinedTask
+      summary: API-77 创建预定义任务
+      operationId: createPredefinedTask
       x-api-id: API-77
-      x-component-method: scheduleTask.create
-      description: 创建计划任务并绑定一个触发器、一个已存在的工作流和一个已存在的 Harness；校验工作区绝对路径与 intent 模板，名称大小写不敏感唯一。创建响应只返回 id 与 revision。
+      x-component-method: predefinedTask.createPredefinedTask
+      description: 创建可复用任务定义，包含已存在的工作流、Harness、工作区绝对路径与 intent 模板；不绑定任何触发器，名称大小写不敏感唯一。创建响应只返回 id 与 revision。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              "$ref": "#/components/schemas/ScheduledTaskCreate"
+              "$ref": "#/components/schemas/PredefinedTaskCreate"
       responses:
         '201':
-          description: 已创建的计划任务；详情通过 GET 获取。
+          description: 已创建的预定义任务；详情通过 GET 获取。
           headers:
             Location:
-              description: 新计划任务资源地址。
+              description: 新预定义任务资源地址。
               schema:
                 type: string
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -3351,26 +3412,26 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/scheduled-tasks/{id}":
+  "/api/v1/predefined-tasks/{id}":
     parameters:
     - "$ref": "#/components/parameters/Id"
     - "$ref": "#/components/parameters/Actor"
     - "$ref": "#/components/parameters/RequestId"
     get:
       tags:
-      - ScheduledTask
-      summary: API-79 查询计划任务详情
-      operationId: getScheduledTask
+      - PredefinedTask
+      summary: API-79 查询预定义任务详情
+      operationId: getPredefinedTask
       x-api-id: API-79
-      x-component-method: scheduleTask.get
-      description: 返回计划任务的绑定、执行目标、启停、修订号与完整 intent 模板。
+      x-component-method: predefinedTask.getPredefinedTask
+      description: 返回预定义任务的工作流、Harness、工作区路径、修订号与完整 intent 模板；不包含触发器绑定关系。
       responses:
         '200':
-          description: 计划任务详情。
+          description: 预定义任务详情。
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduledTaskView"
+                "$ref": "#/components/schemas/PredefinedTaskView"
         '404':
           "$ref": "#/components/responses/NotFound"
         '500':
@@ -3379,12 +3440,12 @@ paths:
           "$ref": "#/components/responses/ServiceUnavailable"
     patch:
       tags:
-      - ScheduledTask
-      summary: API-80 更新计划任务
-      operationId: updateScheduledTask
+      - PredefinedTask
+      summary: API-80 更新预定义任务
+      operationId: updatePredefinedTask
       x-api-id: API-80
-      x-component-method: scheduleTask.update
-      description: 部分更新名称、触发器、工作流、Harness、工作区路径或 intent 模板；必须带 If-Match，变更只影响之后处理的触发事实。
+      x-component-method: predefinedTask.updatePredefinedTask
+      description: 部分更新名称、工作流、Harness、工作区路径或 intent 模板；必须带 If-Match。修改定义会影响仍绑定该任务的触发器后续自动执行；触发器绑定不保存字段覆盖。
       parameters:
       - "$ref": "#/components/parameters/IfMatch"
       requestBody:
@@ -3392,14 +3453,14 @@ paths:
         content:
           application/json:
             schema:
-              "$ref": "#/components/schemas/ScheduledTaskUpdate"
+              "$ref": "#/components/schemas/PredefinedTaskUpdate"
       responses:
         '200':
           description: 更新成功；返回新的 revision。
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -3414,12 +3475,12 @@ paths:
           "$ref": "#/components/responses/ServiceUnavailable"
     delete:
       tags:
-      - ScheduledTask
-      summary: API-82 删除计划任务
-      operationId: deleteScheduledTask
-      x-api-id: API-82
-      x-component-method: scheduleTask.delete
-      description: 删除计划任务及其自动触发执行记录；不取消已经启动的运行，不删除工作流或 Harness。必须带 If-Match。
+      - PredefinedTask
+      summary: API-81 删除预定义任务
+      operationId: deletePredefinedTask
+      x-api-id: API-81
+      x-component-method: predefinedTask.deletePredefinedTask
+      description: 删除预定义任务；只要仍被任何触发器任务绑定引用就返回 409 referenced。必须带 If-Match；不取消已启动运行，不删除工作流或 Harness。
       parameters:
       - "$ref": "#/components/parameters/IfMatch"
       responses:
@@ -3435,19 +3496,47 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/scheduled-tasks/{id}/enabled":
+  "/api/v1/trigger-tasks/{id}":
+    parameters:
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    delete:
+      tags:
+      - TriggerTask
+      summary: API-85 解绑触发器中的预定义任务
+      operationId: deleteTriggerTask
+      x-api-id: API-85
+      x-component-method: predefinedTask.deleteTriggerTask
+      description: 删除任务绑定及其自动触发执行记录；不删除预定义任务、触发器或已启动运行。必须带 If-Match。
+      parameters:
+      - "$ref": "#/components/parameters/IfMatch"
+      responses:
+        '204':
+          description: 删除成功，无响应体。
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '428':
+          "$ref": "#/components/responses/PreconditionRequired"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/trigger-tasks/{id}/enabled":
     parameters:
     - "$ref": "#/components/parameters/Id"
     - "$ref": "#/components/parameters/Actor"
     - "$ref": "#/components/parameters/RequestId"
     patch:
       tags:
-      - ScheduledTask
-      summary: API-81 启用或停用计划任务
-      operationId: setScheduledTaskEnabled
-      x-api-id: API-81
-      x-component-method: scheduleTask.setEnabled
-      description: 启停只影响之后处理的触发事实，不取消已启动运行；必须带 If-Match。
+      - TriggerTask
+      summary: API-84 启用或停用触发器任务绑定
+      operationId: setTriggerTaskEnabled
+      x-api-id: API-84
+      x-component-method: predefinedTask.setTriggerTaskEnabled
+      description: 启停绑定只影响之后处理的触发事实，不取消已启动运行、不改变预定义任务本身；必须带 If-Match。
       parameters:
       - "$ref": "#/components/parameters/IfMatch"
       requestBody:
@@ -3462,7 +3551,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduleMutationResult"
+                "$ref": "#/components/schemas/ResourceMutationResult"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -3475,25 +3564,25 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/scheduled-tasks/{id}/execute":
+  "/api/v1/trigger-tasks/{id}/execute":
     parameters:
     - "$ref": "#/components/parameters/Id"
     - "$ref": "#/components/parameters/Actor"
     - "$ref": "#/components/parameters/RequestId"
     post:
       tags:
-      - ScheduledTask
-      summary: API-83 手动执行计划任务
-      operationId: executeScheduledTask
-      x-api-id: API-83
-      x-component-method: scheduleTask.execute
-      description: 立即启动一次运行；可选 macroTime 只用于日期时间宏，不延迟执行。不写计划任务侧执行记录，也不受计划任务或触发器启停影响；启动失败沿用运行启动的错误。
+      - TriggerTask
+      summary: API-86 手动执行触发器任务绑定
+      operationId: executeTriggerTask
+      x-api-id: API-86
+      x-component-method: predefinedTask.executeTriggerTask
+      description: 立即启动一次运行；可选 macroTime 只用于日期时间宏，不延迟执行。不写触发执行记录，也不受绑定或触发器启停影响；启动失败沿用运行启动的错误。
       requestBody:
         required: false
         content:
           application/json:
             schema:
-              "$ref": "#/components/schemas/ScheduledTaskExecuteRequest"
+              "$ref": "#/components/schemas/TriggerTaskExecuteRequest"
       responses:
         '201':
           description: 运行已创建。
@@ -3518,19 +3607,19 @@ paths:
           "$ref": "#/components/responses/InternalError"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
-  "/api/v1/scheduled-tasks/{id}/executions":
+  "/api/v1/trigger-tasks/{id}/executions":
     parameters:
     - "$ref": "#/components/parameters/Id"
     - "$ref": "#/components/parameters/Actor"
     - "$ref": "#/components/parameters/RequestId"
     get:
       tags:
-      - ScheduledTask
-      summary: API-84 查询计划任务触发执行记录
-      operationId: listScheduledTaskExecutions
-      x-api-id: API-84
-      x-component-method: scheduleTask.listExecutions
-      description: 返回该计划任务自动触发产生的执行记录，按预定触发时间倒序分页；只含 runId，不复制运行状态或结果，结果通过运行详情读取。手动执行不产生记录。
+      - TriggerTask
+      summary: API-87 查询触发器任务绑定的自动执行记录
+      operationId: listTriggerExecutions
+      x-api-id: API-87
+      x-component-method: predefinedTask.listTriggerExecutions
+      description: 返回该触发器任务绑定自动触发产生的执行记录，按预定触发时间倒序分页；只含 runId，不复制运行状态或结果，结果通过运行详情读取。手动执行不产生记录。
       parameters:
       - "$ref": "#/components/parameters/Limit"
       - "$ref": "#/components/parameters/Offset"
@@ -3540,7 +3629,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/ScheduledExecutionList"
+                "$ref": "#/components/schemas/TriggerExecutionList"
         '400':
           "$ref": "#/components/responses/BadRequest"
         '404':
@@ -4847,7 +4936,8 @@ components:
           - expert
           - workflow
           - run
-          - scheduled_task
+          - predefined_task
+          - trigger
           description: 引用方类型
         id:
           type: string
@@ -4856,7 +4946,7 @@ components:
         name:
           type: string
           description: 引用方名称
-      description: 引用页条目；type 为 tool/expert/workflow/run/scheduled_task。
+      description: 引用页条目；type 为 tool/expert/workflow/run/predefined_task/trigger。
     ReferencePage:
       type: object
       required:
@@ -6242,7 +6332,7 @@ components:
       type: string
       enum:
       - timer
-      description: 触发器类型；本期只有定时器。
+      description: 触发器类型；本期只有 timer，type/config 是后续触发器类型的扩展点。
     TimerRecurrenceOnce:
       type: object
       required:
@@ -6418,7 +6508,7 @@ components:
           "$ref": "#/components/schemas/TimerConfig"
           description: 新的定时配置；下一次触发按当前时间重算
       description: 部分更新定时触发器；不接收 type 与 enabled，启停走独立端点。
-    ScheduleMutationResult:
+    ResourceMutationResult:
       type: object
       required:
       - id
@@ -6432,7 +6522,7 @@ components:
           type: integer
           minimum: 1
           description: 写入后的修订号
-      description: 触发器或计划任务写入结果；详情通过 GET 获取。
+      description: 触发器、预定义任务或触发器任务绑定写入结果；详情通过 GET 获取。
     TriggerView:
       type: object
       required:
@@ -6509,11 +6599,10 @@ components:
           minimum: 0
           description: 偏移量
       description: 定时触发器分页列表。
-    ScheduledTaskCreate:
+    PredefinedTaskCreate:
       type: object
       required:
       - name
-      - triggerId
       - workflowId
       - harnessId
       - workspacePath
@@ -6523,11 +6612,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
-          description: 计划任务名称，大小写不敏感唯一
-        triggerId:
-          type: string
-          format: uuid
-          description: 绑定的触发器 ID；任务只绑定一个触发器
+          description: 预定义任务名称，大小写不敏感唯一
         workflowId:
           type: string
           format: uuid
@@ -6545,12 +6630,8 @@ components:
           type: string
           maxLength: 262144
           description: intent 模板，支持 {{date}}、{{time}}、{{datetime}}、{{workspacePath}} 四个宏
-        enabled:
-          type: boolean
-          default: true
-          description: 是否启用；省略时默认 true
-      description: 创建计划任务请求。
-    ScheduledTaskUpdate:
+      description: 创建可复用预定义任务请求；不包含触发器绑定。
+    PredefinedTaskUpdate:
       type: object
       minProperties: 1
       properties:
@@ -6558,11 +6639,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
-          description: 新名称
-        triggerId:
-          type: string
-          format: uuid
-          description: 新的触发器绑定
+          description: 新的预定义任务名称
         workflowId:
           type: string
           format: uuid
@@ -6580,17 +6657,15 @@ components:
           type: string
           maxLength: 262144
           description: 新的 intent 模板
-      description: 部分更新计划任务；不接收 enabled，启停走独立端点。
-    ScheduledTaskSummary:
+      description: 部分更新预定义任务；不接收触发器绑定或启用状态。
+    PredefinedTaskSummary:
       type: object
       required:
       - id
       - name
-      - triggerId
       - workflowId
       - harnessId
       - workspacePath
-      - enabled
       - revision
       - createdAt
       - updatedAt
@@ -6598,16 +6673,12 @@ components:
         id:
           type: string
           format: uuid
-          description: 计划任务 ID（UUIDv7）
+          description: 预定义任务 ID（UUIDv7）
         name:
           type: string
           minLength: 1
           maxLength: 80
-          description: 计划任务名称
-        triggerId:
-          type: string
-          format: uuid
-          description: 绑定的触发器 ID
+          description: 预定义任务名称
         workflowId:
           type: string
           format: uuid
@@ -6621,9 +6692,6 @@ components:
           minLength: 1
           maxLength: 1024
           description: 绝对工作区路径
-        enabled:
-          type: boolean
-          description: 是否启用
         revision:
           type: integer
           minimum: 1
@@ -6636,10 +6704,10 @@ components:
           type: string
           format: date-time
           description: 最近写入时间
-      description: 计划任务摘要；列表项不包含 intent 模板。
-    ScheduledTaskView:
+      description: 预定义任务摘要；列表项不包含 intent 模板，也不包含触发器绑定关系。
+    PredefinedTaskView:
       allOf:
-      - "$ref": "#/components/schemas/ScheduledTaskSummary"
+      - "$ref": "#/components/schemas/PredefinedTaskSummary"
       - type: object
         required:
         - intentTemplate
@@ -6648,8 +6716,8 @@ components:
             type: string
             maxLength: 262144
             description: intent 模板原文，包含未渲染的宏
-      description: 计划任务详情。
-    ScheduledTaskList:
+      description: 预定义任务详情；不包含触发器绑定关系。
+    PredefinedTaskList:
       type: object
       required:
       - items
@@ -6660,8 +6728,8 @@ components:
         items:
           type: array
           items:
-            "$ref": "#/components/schemas/ScheduledTaskSummary"
-          description: 当前页计划任务摘要
+            "$ref": "#/components/schemas/PredefinedTaskSummary"
+          description: 当前页预定义任务摘要
         total:
           type: integer
           minimum: 0
@@ -6675,24 +6743,104 @@ components:
           type: integer
           minimum: 0
           description: 偏移量
-      description: 计划任务分页列表。
-    ScheduledTaskExecuteRequest:
+      description: 预定义任务分页列表。
+    TriggerTaskCreate:
+      type: object
+      required:
+      - predefinedTaskId
+      properties:
+        predefinedTaskId:
+          type: string
+          format: uuid
+          description: 要绑定到此触发器的预定义任务 ID
+        enabled:
+          type: boolean
+          default: true
+          description: 绑定是否启用；省略时默认 true
+      description: 在触发器中创建任务绑定请求；绑定不保存字段覆盖。
+    TriggerTaskView:
+      type: object
+      required:
+      - id
+      - triggerId
+      - predefinedTaskId
+      - enabled
+      - revision
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 触发器任务绑定 ID（UUIDv7）
+        triggerId:
+          type: string
+          format: uuid
+          description: 所属触发器 ID
+        predefinedTaskId:
+          type: string
+          format: uuid
+          description: 绑定的预定义任务 ID
+        enabled:
+          type: boolean
+          description: 该绑定是否启用
+        revision:
+          type: integer
+          minimum: 1
+          description: 绑定修订号
+        createdAt:
+          type: string
+          format: date-time
+          description: 绑定创建时间
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最近写入时间
+      description: 触发器中的一个预定义任务绑定；只保存引用、启停状态与修订信息。
+    TriggerTaskList:
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TriggerTaskView"
+          description: 当前页触发器任务绑定
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: 每页数量
+        offset:
+          type: integer
+          minimum: 0
+          description: 偏移量
+      description: 触发器任务绑定分页列表。
+    TriggerTaskExecuteRequest:
       type: object
       properties:
         macroTime:
           type: string
           format: date-time
           description: 仅用于日期时间宏的 RFC 3339 时间；不延迟执行，省略时取当前时间
-      description: 手动执行计划任务请求；请求体可省略。
-    ScheduledExecutionState:
+      description: 手动执行触发器任务绑定请求；请求体可省略。
+    TriggerExecutionState:
       type: string
       enum:
       - pending
       - starting
       - started
       - failed
-      description: 计划任务触发执行记录的启动状态；started 只表示运行已创建，不表示运行完成。
-    ScheduledExecutionError:
+      description: 触发执行记录的启动状态；started 只表示运行已创建，不表示运行完成。
+    TriggerExecutionError:
       type: object
       required:
       - code
@@ -6705,12 +6853,13 @@ components:
           type: string
           description: 错误说明
       description: 触发执行启动失败的错误摘要。
-    ScheduledExecutionView:
+    TriggerExecutionView:
       type: object
       required:
       - id
-      - taskId
+      - triggerTaskId
       - triggerId
+      - predefinedTaskId
       - scheduledFor
       - state
       - attempts
@@ -6723,20 +6872,24 @@ components:
           type: string
           format: uuid
           description: 触发执行记录 ID
-        taskId:
+        triggerTaskId:
           type: string
           format: uuid
-          description: 计划任务 ID
+          description: 产生该次执行的触发器任务绑定 ID
         triggerId:
           type: string
           format: uuid
-          description: 产生该次触发的触发器 ID
+          description: 产生该次执行的触发器 ID
+        predefinedTaskId:
+          type: string
+          format: uuid
+          description: 被执行的预定义任务 ID
         scheduledFor:
           type: string
           format: date-time
           description: 预定触发时间；宏按它渲染
         state:
-          "$ref": "#/components/schemas/ScheduledExecutionState"
+          "$ref": "#/components/schemas/TriggerExecutionState"
           description: 启动状态
         attempts:
           type: integer
@@ -6750,7 +6903,7 @@ components:
           description: 运行 ID；未启动或启动失败为 null
         error:
           allOf:
-          - "$ref": "#/components/schemas/ScheduledExecutionError"
+          - "$ref": "#/components/schemas/TriggerExecutionError"
           nullable: true
           description: 启动失败错误；成功或未启动为 null
         createdAt:
@@ -6762,8 +6915,8 @@ components:
           format: date-time
           nullable: true
           description: 运行创建成功时间；未成功为 null
-      description: 计划任务自动触发的启动记录；结果通过 runId 读取运行详情。
-    ScheduledExecutionList:
+      description: 触发器任务绑定的自动触发执行记录；结果通过 runId 读取运行详情。
+    TriggerExecutionList:
       type: object
       required:
       - items
@@ -6774,7 +6927,7 @@ components:
         items:
           type: array
           items:
-            "$ref": "#/components/schemas/ScheduledExecutionView"
+            "$ref": "#/components/schemas/TriggerExecutionView"
           description: 当前页触发执行记录
         total:
           type: integer
@@ -6789,7 +6942,7 @@ components:
           type: integer
           minimum: 0
           description: 偏移量
-      description: 计划任务触发执行记录分页列表。
+      description: 触发执行记录分页列表。
   responses:
     BadRequest:
       description: 请求形状/字段/枚举/范围错误，或请求体引用的目标不存在。多字段图校验的 `error.details.issues` 为 `{code,path,message}`，并保留 `fieldErrors` 兼容；路径使用数组下标。

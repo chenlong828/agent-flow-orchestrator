@@ -29,9 +29,9 @@ import { createClientWorkspaceService } from "./components/client-workspace/inde
 import { createScheduler } from "./components/scheduler/index.ts";
 import { createRunReferenceReader, createRunService } from "./components/run/index.ts";
 import {
-  createScheduledTaskReferenceReader,
-  createScheduledTaskService,
-} from "./components/schedule-task/index.ts";
+  createPredefinedTaskReferenceReader,
+  createPredefinedTaskService,
+} from "./components/predefined-task/index.ts";
 import { createTriggerService } from "./components/trigger/index.ts";
 import { createObservabilityClient } from "./components/observability-client/index.ts";
 import { createExecutorBackend } from "./executor-backend.ts";
@@ -124,16 +124,16 @@ const runService = createRunService({
   maxInputBytes: config.runMaxInputBytes,
 });
 await runService.resumePending();
-const scheduleReferences = createScheduledTaskReferenceReader({ db });
+const predefinedTaskReferences = createPredefinedTaskReferenceReader({ db });
 const triggerService = createTriggerService({
   db,
   clock: systemClock,
   ids: uuidv7Ids,
-  references: scheduleReferences,
+  references: predefinedTaskReferences,
   actor: config.actor,
   onError: (error) => console.error("[trigger] 定时处理失败", error),
 });
-const scheduleTaskService = createScheduledTaskService({
+const predefinedTaskService = createPredefinedTaskService({
   db,
   clock: systemClock,
   ids: uuidv7Ids,
@@ -142,7 +142,7 @@ const scheduleTaskService = createScheduledTaskService({
   run: runService,
   workflowRead,
   harnessRead,
-  onError: (error) => console.error("[schedule-task] 定时处理失败", error),
+  onError: (error) => console.error("[predefined-task] 定时处理失败", error),
 });
 const executorAuthenticator = createHarnessAuthenticator({ db });
 
@@ -163,7 +163,7 @@ const catalog = createCatalog({
   workflowRead,
 });
 
-// 定义侧引用由 catalog 提供；活跃 run 的历史引用由 CMP-run-orchestrator 提供，二者合成删除前的 guard。
+// 定义侧引用由 catalog 提供；活跃 run 与预定义任务引用由组合根合成删除前的 guard。
 const runReferences = createRunReferenceReader({ db });
 const guard: ReferenceGuard = {
   async check(owner, id) {
@@ -171,7 +171,7 @@ const guard: ReferenceGuard = {
     if (owner === "workflow" || owner === "harness" || owner === "expert") {
       const references = [...definitionReferences, ...(await runReferences.active(owner, id))];
       if (owner === "workflow" || owner === "harness") {
-        references.push(...(await scheduleReferences.active(owner, id)));
+        references.push(...(await predefinedTaskReferences.active(owner, id)));
       }
       return references;
     }
@@ -259,7 +259,7 @@ const app = createHttpApp({
   runService,
   clientWorkspaceService,
   triggerService,
-  scheduleTaskService,
+  predefinedTaskService,
   harnessService,
   toolService,
   skillDraftService,
@@ -272,7 +272,7 @@ const app = createHttpApp({
 });
 
 await triggerService.start();
-await scheduleTaskService.start();
+await predefinedTaskService.start();
 
 const server = Bun.serve({
   hostname: config.host,
@@ -286,7 +286,7 @@ console.log(`API 文档：http://${config.host}:${server.port}/docs`);
 async function shutdown(): Promise<void> {
   server.stop();
   triggerService.stop();
-  scheduleTaskService.stop();
+  predefinedTaskService.stop();
   await db.close();
   process.exit(0);
 }
