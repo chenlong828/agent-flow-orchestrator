@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: active
-updated: 2026-12-11
+updated: 2026-12-26
 procedure: 2026-12-11-mcp-platform-service
 level: P1
 ---
@@ -17,10 +17,11 @@ level: P1
 
 当前事实：
 
-- 本仓库只提供 REST API `/api/v1` 与 `/healthz`，15 个组件、67 个产品业务端点、7 个执行面端点；服务无登录/鉴权，只监听本机。见 [`architecture.md`](../../design/architecture.md) 与 [`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)。
+- 本仓库只提供 REST API `/api/v1` 与 `/healthz`，18 个组件、93 个产品业务端点、7 个执行面端点；服务无登录/鉴权，只监听本机。见 [`architecture.md`](../../design/architecture.md) 与 [`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)。
 - UI 是独立项目 `../agent-flow-ui`；同源 BFF 只透明转发 `/api/v1/*` 与 `/healthz`，不做 DTO 映射、鉴权、TLS 或业务逻辑。见 [`CMP-bff`](../../../../agent-flow-ui/docs/design/components/bff/spec.md)。
 - 已有一个 **任务级** MCP：client 在节点执行时挂载 stdio `signal` server，承载 `review_verdict` / `confirmation_request` 信号。它由 client 实现、按任务启停，不是平台能力入口。见 [`2026-11-18-review-verdict-mcp`](../2026-11-18-review-verdict-mcp/proposal.md)。
 - 本工序要讨论的是 **平台级 MCP**：外部 AI 代理（如 DSH）通过 MCP 发现并操作 AgentFlow 的工作流、专家、技能、执行节点与运行。两者必须区分，避免命名和信任边界混淆。
+- **2026-12-26 复核**：其他模块已更新——`CMP-client-workspace`（工作区登记）、运行队列 `queued`、`CMP-trigger` / `CMP-predefined-task`（定时触发与预定义任务）、`CMP-run-orchestrator` 更名；详见 [`reassessment.md`](reassessment.md)。
 
 ## 2 本工序范围
 
@@ -40,10 +41,11 @@ level: P1
 
 1. `proposal.md` 说清现状、MCP 协议基线、四种落点对比与否决理由。
 2. 给出推荐落点与 `CMP-mcp-gateway` 的职责、依赖、数据所有权、不负责项。
-3. 给出 v1 工具面（数量、名称、输入/输出、权限、错误与长任务语义），并明确不照搬 67 个 REST 端点。
+3. 给出 v1 工具面（数量、名称、输入/输出、权限、错误与长任务语义），并明确不照搬 93 个 REST 端点。
 4. 给出 UI 层需要与不需要的改造，明确本仓库不改 UI。
 5. 给出鉴权、幂等、限流、审计、工作区路径与人工确认的安全边界。
 6. 给出分期、验证计划、风险与待拍板项；P1 人工确认后再进入实现。
+7. `reassessment.md` 说明 2026-12-26 其他模块更新后的差异与 MCP 任务调整。
 
 ## 5 任务表
 
@@ -55,12 +57,19 @@ level: P1
 | `T-MCP-04` | review | global | 设计自审与四档裁决（见 `review.md`） | 完成（2026-12-11，自审） |
 | `T-MCP-05` | review | global | P1 人工确认：内部受控前提、协议版本、v1 工具范围、`D-01`～`D-05` 默认口径 | 待确认 |
 | `T-MCP-06` | design | global | 确认后建 REQ/SCN，拆实现工序（组件、迁移、测试） | 未开始 |
+| `T-MCP-07` | design | global | **2026-12-26 重新审视其他模块更新**（工作区/队列/触发器/改名/迁移） | 完成（2026-12-26） |
+| `T-MCP-08` | design | global | **修订提案：队列、工作区发现、组件名、数字、迁移编号、幂等口径** | 完成（2026-12-26） |
+| `T-MCP-09` | review | global | **裁决 D-12：`run_start` 幂等键是否保留** | 待确认 |
+| `T-MCP-10` | design | global | **Phase 2 `agentflow-schedule` server 设计（触发器/预定义任务）** | 未开始 |
+| `T-MCP-11` | change | run-orchestrator | 实现 MCP 工具与 `queued`/工作区语义对接 | 未开始（确认后） |
+| `T-MCP-12` | verify | global | MCP 一致性、DSH 端到端、队列/工作区回归 | 未开始（确认后） |
 
 ## 6 装载清单
 
 - 本工序提案：[`proposal.md`](proposal.md)
 - 设计评审：[`review.md`](review.md)
-- 现状：[`architecture.md`](../../design/architecture.md)、[`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)、[`run/spec.md`](../../design/components/run/spec.md)、[`scheduler/spec.md`](../../design/components/scheduler/spec.md)、[`instance/spec.md`](../../design/components/instance/spec.md)、[`executor-http-v3.md`](../../design/contracts/executor-http-v3.md)
+- 2026-12-26 复核：[`reassessment.md`](reassessment.md)
+- 现状：[`architecture.md`](../../design/architecture.md)、[`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)、[`run-orchestrator/spec.md`](../../design/components/run-orchestrator/spec.md)、[`scheduler/spec.md`](../../design/components/scheduler/spec.md)、[`instance/spec.md`](../../design/components/instance/spec.md)、[`client-workspace/spec.md`](../../design/components/client-workspace/spec.md)、[`trigger/spec.md`](../../design/components/trigger/spec.md)、[`predefined-task/spec.md`](../../design/components/predefined-task/spec.md)、[`executor-http-v3.md`](../../design/contracts/executor-http-v3.md)
 - UI 边界：[`agent-flow-ui` 架构](../../../../agent-flow-ui/docs/design/architecture.md)、[`CMP-bff`](../../../../agent-flow-ui/docs/design/components/bff/spec.md)
 - 既有 MCP：[`review-verdict-mcp` 提案](../2026-11-18-review-verdict-mcp/proposal.md)、[`ui-integration-proposal.md`](../2026-11-18-review-verdict-mcp/ui-integration-proposal.md)
 - 入口代码：[`main.ts`](../../../src/main.ts)、[`http-gateway/app.ts`](../../../src/components/http-gateway/app.ts)、[`run/commands.ts`](../../../src/components/run/commands.ts)、[`run/types.ts`](../../../src/components/run/types.ts)
@@ -92,3 +101,14 @@ level: P1
 | 传输 | Streamable HTTP、stdio、两者 | HTTP 为主；stdio 只做代理桥 |
 | 依赖 | 官方 SDK v2、手写最小实现 | 先 spike 验证 SDK v2；不通过再手写 |
 | 工作区 allowlist | 非空才启动 / 允许空 | 非空才启动 |
+
+2026-12-26 复核（待 P1 确认）：
+
+| 项 | 修订口径 |
+|---|---|
+| 工作区发现 | 使用 `CMP-client-workspace.list` 的已登记工作区；`harness_list` 返回 `workspaces[]`；`run_start` 优先 `workspaceId` |
+| 运行队列 | 增加 `queued`；移除 `run_conflict`；`run_decide`/`run_resume` 可能返回 `queued`；`run_list` 支持 `clientId`/`workspacePath`/`sort=queue` |
+| 触发器/预定义任务 | v1 不纳入；Phase 2 另建 `agentflow-schedule` server（先只读+手动执行） |
+| 迁移 | MCP 新迁移改为 `0007_mcp_gateway.sql` |
+| `run_start` 幂等 | 当前 `run.start` 无幂等键（`R-008`）；MCP v1 默认不新增，`D-12` 待裁决 |
+| 组件/数字 | 18 个组件、93 个端点、27 张表；`CMP-run-orchestrator` |

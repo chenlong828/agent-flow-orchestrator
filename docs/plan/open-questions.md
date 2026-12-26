@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-11
+updated: 2026-12-26
 ---
 
 # 开放问题
@@ -56,4 +56,4 @@ updated: 2026-12-11
 | OQ-41 | **已丢 `runId` 的历史 attempt 是否兜底反查**：`findSession` 按 `runId` 过滤查不到。 | 已关闭（2026-12-11）：历史 attempt 已过 7 天保留期；不做 `taskId` 兜底反查，将来丢 `runId` 按缺陷修。 |
 | OQ-42 | **历史未终态 run 的 `run_node.session_id` 为空**：回退重跑会按 `session_missing` 失败。 | 已关闭（2026-12-11）：两库已重建，无历史未终态行；保留 `session_missing` 显式失败，不回填不迁移。 |
 | OQ-43 | **回退续跑 session 与 task-space 不一致**：续跑保留旧 session，task-space 文件可能已变化。 | 已关闭（2026-12-11，用户裁决）：重入时 task-space 会被其它流程追加内容，属预期；继续续跑上一轮 session，不加提示、不登记风险。 |
-| OQ-44 | **MCP 对外形态**：把 AgentFlow 能力开放为 MCP 服务时，MCP server 归编排层、UI 层还是独立 sidecar？协议版本、鉴权、多租户与工具范围如何定？ | 调研中（工序 `2026-12-11-mcp-platform-service`）：2026-12-11 已定落点为编排层 `CMP-mcp-gateway`；按团队内部受控环境接受 v1 无鉴权仅 localhost；工具范围为只读+运行+工作流/专家/Skill 写入+`run_decide`（契约级人工门禁+审计）；评审结论「通过（内部受控环境）」，待 P1 确认 `D-01`～`D-05`。 |
+| OQ-44 | **MCP 对外形态**：把 AgentFlow 能力开放为 MCP 服务时，MCP server 归编排层、UI 层还是独立 sidecar？协议版本、鉴权、多租户与工具范围如何定？ | 调研中（工序 `2026-12-11-mcp-platform-service`）：2026-12-11 已定落点为编排层 `CMP-mcp-gateway`；按团队内部受控环境接受 v1 无鉴权仅 localhost；工具范围为只读+运行+工作流/专家/Skill 写入+`run_decide`（契约级人工门禁+审计）；评审结论「通过（内部受控环境）」。2026-12-26 复核其他模块更新（工作区、运行队列、触发器/预定义任务、组件更名）后已修订提案，待 P1 确认 `D-01`～`D-05`、`D-12`（run_start 幂等键）与工作区/调度 server 口径。见 [`reassessment.md`](../works/2026-12-11-mcp-platform-service/reassessment.md)。 |

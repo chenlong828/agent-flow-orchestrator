@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: active
-updated: 2026-12-11
+updated: 2026-12-26
 procedure: 2026-12-11-mcp-platform-service
 level: P1
 ---
@@ -12,6 +12,7 @@ level: P1
 > 状态：**P1 调研/设计，未冻结**。本文不写实现代码，不改 REST/UI/契约；确认后再建 REQ/SCN 与实现工序。
 > 结论先说：**MCP server 放在编排层，新增 `CMP-mcp-gateway`，与 `CMP-http-gateway` 并列；UI 不承载 MCP，只做展示、人工确认和可选的连接/审计管理。**
 > 评审：见 [`review.md`](review.md)。**通过（内部受控环境）**；无鉴权为已接受项，不作为 v1 阻塞；`run_decide` 用契约级人工门禁 + 审计。`D-01`～`D-05` 冻结后进入实现。
+> **2026-12-26 复核**：其他模块已更新（工作区、运行队列、触发器/预定义任务）；见 [`reassessment.md`](reassessment.md)。原提案的数字/运行状态/工作区发现/idempotency 口径按该文修订。
 > v1 建议：本地可信模式、MCP `2026-07-28`、Streamable HTTP `/mcp`、13 个工具（只读 + 启动/观察/取消/续跑 + 工作流/专家/Skill 写入 + `run_decide` 人工门禁）；鉴权按用户 2026-12-11 选择为「暂不做鉴权、仅 localhost」，以 `Origin`/`Host` 校验、只绑 `127.0.0.1`、workspace allowlist 作为补偿；OAuth、Tasks/Events/Skills 扩展后置。
 
 ## 0. 决策速览
@@ -23,7 +24,7 @@ level: P1
 | 协议版本 | 先只做 `2026-07-28` | 无会话、按请求携带版本/能力，适合无状态部署；旧版兼容另立适配 |
 | 传输 | Streamable HTTP `/mcp` | 一个 POST 端点；stdio 只做代理桥，避免第二个实现 |
 | 鉴权 | v1 无鉴权、仅 localhost（用户选择，内部受控已接受） | 单租户、仅本机；`Origin`/`Host` 与 workspace allowlist 是卫生措施；OAuth 2.1 是远程化前置 |
-| 工具面 | 13 个：只读 + 运行 + 工作流/专家/Skill 写入 + `run_decide`（用户 2026-12-11 选择） | 不照搬 67 个端点；控制上下文、提高选择准确率 |
+| 工具面 | 13 个：只读 + 运行 + 工作流/专家/Skill 写入 + `run_decide`（用户 2026-12-11 选择） | 不照搬 93 个端点；控制上下文、提高选择准确率 |
 | 长任务 | `run_start` 立即返回 `runId`，`run_get` 轮询 | MCP 无会话；`runId` 是显式 handle；避免长连接超时 |
 | 人工确认 | v1 开放 `run_decide`，但加 scope、仅限本 token 发起的 run、强制 comment、审计；UI 仍可决定 | 人工门禁靠客户端宿主 + 契约 + 审计，服务端无法证明「真人」 |
 | 数据 | 复用 `workflow_run.created_by`；新增 MCP 技术表 | 不复制业务数据；幂等/审计是网关自己的技术数据 |
@@ -38,10 +39,10 @@ level: P1
 
 ### 1.1 编排层
 
-- 一个 Bun 进程、一个 PostgreSQL、15 个组件；对外只有 REST `/api/v1` + `/healthz`，Swagger UI 仅作开发者文档。见 [`architecture.md`](../../design/architecture.md)。
-- 67 个产品业务端点 + 7 个执行面端点；运行编排已有 `run_start` / `run_get` / `run_list` / `run_cancel` / `run_decide` / `run_resume` 等能力。见 [`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)。
+- 一个 Bun 进程、一个 PostgreSQL、18 个组件；对外只有 REST `/api/v1` + `/healthz`，Swagger UI 仅作开发者文档。见 [`architecture.md`](../../design/architecture.md)。
+- 93 个产品业务端点 + 7 个执行面端点；运行编排已有 `run_start` / `run_get` / `run_list` / `run_cancel` / `run_decide` / `run_resume` 等能力。见 [`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)。
 - 服务无登录/鉴权，仅监听本机；`X-Actor` 只作显示用，权威 actor 来自配置或 token。见 [`http-gateway/spec.md`](../../design/components/http-gateway/spec.md) §3.1。
-- 运行是持久化长任务：`workflow_run` 状态为 `created/running/waiting_confirm/waiting_resume/done`；`waiting_confirm` 可能等待人工很久。见 [`run/spec.md`](../../design/components/run/spec.md) §4.1。
+- 运行是持久化长任务：`workflow_run` 状态为 `created/queued/running/waiting_confirm/waiting_resume/done`；同工作区多 run 排队，`run_conflict` 已移除；`waiting_confirm` 可能等待人工很久。见 [`run-orchestrator/spec.md`](../../design/components/run-orchestrator/spec.md) §4.1。
 - `workflow_run.created_by` 已存在；`run_start`、`run_cancel`、`run_decide`、`run_resume` 都接受 actor。见 [`run/commands.ts`](../../../src/components/run/commands.ts)。
 
 ### 1.2 UI 层
@@ -70,7 +71,7 @@ level: P1
 - 外部 agent 只负责「调度/决策/观测」；真正跑工作流节点的是 AgentFlow 的 client/harness。两者通过编排层解耦，外部 agent 不需要知道 client 的存在。
 - 节点内模型若要调用平台工具，属于第二个消费者，需要按 task/run 限制的 token 与 scope，不在 v1。
 
-### 1.4 「开放功能」不等于「把 67 个端点包成 67 个工具」
+### 1.4 「开放功能」不等于「把 93 个端点包成 93 个工具」
 
 MCP 工具是给模型选择与调用的动作，不是 API 目录。直接 1:1 包装会导致：
 
@@ -164,15 +165,15 @@ Sidecar 调 REST 可以在不改编排层的情况下快速验证：工具粒度
 main.ts（组合根）
 ├── CMP-http-gateway         REST /api/v1、/healthz、/docs
 ├── CMP-mcp-gateway   ←新增  MCP /mcp、/.well-known/oauth-protected-resource（远程阶段）
-│   ├── workflow / expert / skill / harness / run / instance（公开读写契约）
+│   ├── workflow / expert / skill / harness / run-orchestrator / client-workspace（公开读写契约）
 │   ├── catalog（跨资产读组合）
 │   └── platform / kernel
-├── CMP-run / CMP-scheduler / CMP-instance ...
+├── CMP-run-orchestrator / CMP-scheduler / CMP-instance / CMP-client-workspace ...
 └── CMP-catalog / CMP-bundle ...
 ```
 
 - 新组件 `CMP-mcp-gateway`，L2 整合层，类型是「协议入口适配器」，与 `CMP-http-gateway` 同层、并列，不互相依赖。
-- 它只做：MCP 协议编解码、工具/资源注册、鉴权与 scope、参数校验、领域调用编排、MCP 视图映射、错误映射、幂等/审计/限流。
+- 它只做：MCP 协议编解码、工具/资源注册、访问策略/scope、参数校验、领域调用编排、MCP 视图映射、错误映射、审计/限流（幂等按 D-12）。
 - 它不拥有业务数据；不直接读写 `workflow`/`run`/`task` 表；不直接调用 `CMP-scheduler` 的写方法；不实现工作流/运行规则。
 - `main.ts` 只增加组合与路由分派：`/mcp` 交给 MCP gateway，其余交给 HTTP gateway。
 
@@ -183,10 +184,10 @@ main.ts（组合根）
 | 状态 | planned |
 | 单元/层 | 组件 / L2 整合 |
 | 业务价值 | 让外部 AI 代理以标准 MCP 协议发现并操作 AgentFlow；没有它，平台只有人机 UI 与 REST 两个入口 |
-| 负责 | MCP 协议、工具/资源定义、访问策略/scope（无鉴权时退化为全局开关）、调用领域契约、MCP DTO、错误映射、幂等/审计/限流 |
+| 负责 | MCP 协议、工具/资源定义、访问策略/scope（无鉴权时退化为全局开关）、调用领域契约、MCP DTO、错误映射、审计/限流（幂等按 D-12） |
 | 不负责 | 工作流/运行规则、任务派发、数据所有权、UI 渲染、OAuth 授权服务器实现、跨租户隔离 |
-| 拥有的数据 | `mcp_idempotency`、`mcp_audit`（v1 必需）；`mcp_token`（仅加鉴权时）；无业务数据 |
-| 依赖 | `workflow`、`expert`、`skill`、`harness`、`run`、`instance` 的公开读写契约；`catalog`；`platform`；`kernel` |
+| 拥有的数据 | `mcp_audit`（v1 必需）；`mcp_idempotency`（D-12 待决）；`mcp_token`（仅加鉴权时）；无业务数据 |
+| 依赖 | `workflow`、`expert`、`skill`、`harness`、`run-orchestrator`、`client-workspace` 的公开读写契约；`catalog`；`platform`；`kernel` |
 | 禁止依赖 | `http-gateway`（不得回环 HTTP）、任何 `store`、`scheduler` 写方法、`main` |
 | 公开契约 | MCP `/mcp`（JSON-RPC）、`/.well-known/oauth-protected-resource`（远程阶段）、MCP 工具/资源 schema |
 | 冷热 | 热入口；工具调用同步、短耗时；run 本身是异步长任务，不占 MCP 连接 |
@@ -216,12 +217,12 @@ main.ts（组合根）
 ### 5.1 设计原则
 
 1. **任务导向，不按端点切**：一个工具完成一个 agent 可理解的动作，内部可组合多个领域调用。
-2. **少而好**：v1 共 13 个；工具定义总预算目标 < 8K token；不把 67 个端点逐一包装。
+2. **少而好**：v1 共 13 个；工具定义总预算目标 < 8K token；不把 93 个端点逐一包装。
 3. **读优先，但用户已选择写入**：v1 含工作流/专家/Skill 写入；所有写工具必须带 `expectedRevision`、显式 actor、审计，且不提供删除/启停/管理面。
 4. **返回语义化**：ID + 名称 + 状态 + 下一步动作；不返回裸 UUID 列表。
 5. **大内容走资源/链接**：工具结果默认 ≤ 64 KiB；日志、图、包走资源或 HTTP 链接。
 6. **错误可行动**：`isError` 带稳定 `code`、`message`、`details`、`nextAction`。
-7. **幂等显式**：启动运行必须带 `idempotencyKey`；重试复用同一个键。
+7. **幂等按现状**：`run.start` 当前无幂等键（`R-008` 已接受）；MCP v1 不默认新增；重试前先 `run_list` 查重。是否加 MCP 网关幂等表见 `D-12`。
 8. **人工门禁显式**：`run_decide` 单独 scope、仅限本 actor 发起的 run、强制 comment、审计；服务端不能证明「真人」，按内部受控环境接受，见 [`review.md`](review.md) §3。
 
 ### 5.2 v1 工具（13 个，按用户 2026-12-11 选择）
@@ -234,10 +235,10 @@ main.ts（组合根）
 | `workflow_save` | 创建工作流或更新元数据/图 | `workflowId?`、`expectedRevision?`、`name?`、`kind?`、`description?`、`graph?` 或 `dsl?` | `id`、`revision`、`warnings` | `agentflow.workflow.write` |
 | `expert_save` | 创建/更新专家与技能装配 | `expertId?`、`expectedRevision?`、`name`、`color`、`role`、`duty?`、`persona?`、`skillIds` | `id`、`revision` | `agentflow.asset.write` |
 | `skill_save` | 创建/更新 Skill 的 `SKILL.md` 与文本附件 | `skillId?`、`expectedRevision?`、`name`、`slug`、`categoryCode`、`description`、`skillMd`、`files?` | `id`、`revision` | `agentflow.asset.write` |
-| `harness_list` | 列出执行节点与已知工作区 | 无 | Harness、在线状态、`clientId`、可复用 `workspacePath` | `agentflow.read` |
-| `run_start` | 异步启动运行 | `workflowId`、`harnessId`、`workspacePath`、`intentMarkdown`、`idempotencyKey` | `runId`、state、`links.ui`、`pollAfterMs` | `agentflow.run.start` |
+| `harness_list` | 列出执行节点与已登记工作区 | 无 | Harness、在线状态、`clientId`、`workspaces[]`（`workspaceId`/`name`/`path`） | `agentflow.read` |
+| `run_start` | 异步启动运行 | `workflowId`、`harnessId`、`workspaceId`（或 `workspacePath`）、`intentMarkdown` | `runId`、state（通常 `queued`/`running`）、`links.ui`、`pollAfterMs` | `agentflow.run.start` |
 | `run_get` | 读运行状态/节点/确认点 | `runId` | 状态、节点摘要、`pendingConfirmation`、`nextAction`、`links.ui` | `agentflow.read` |
-| `run_list` | 列出运行 | `workflowId?`、`states?`、`limit`、`cursor?` | 运行摘要 + `nextCursor` | `agentflow.read` |
+| `run_list` | 列出运行 | `workflowId?`、`states?`、`clientId?`、`workspacePath?`、`sort?`、`limit`、`cursor?` | 运行摘要（含 `intentPreview`）+ `nextCursor` | `agentflow.read` |
 | `run_cancel` | 取消运行（幂等） | `runId` | 最终/当前状态 | `agentflow.run.control` |
 | `run_resume` | 超时节点续跑 | `runId`、`nodeId` | 更新后的运行摘要 | `agentflow.run.control` |
 | `run_decide` | 人工确认（`pass`/`reject`） | `runId`、`nodeId`、`decision`、`comment`（必填） | 更新后的运行摘要 | `agentflow.run.decide` |
@@ -252,7 +253,9 @@ main.ts（组合根）
 
 - 管理面：绑定执行节点、写 `clientToken`、Harness/工具/Key/工作区管理。
 - 资产删除、启停、复制、整体包导入导出；Skill 二进制附件与草稿文件管理。
-- 任意文件读取（`API-48`/`API-49`）、归档下载（`API-47`/`API-53`）作为工具；只通过资源/HTTP 链接暴露受控内容。
+- 任意文件读取（`API-48`/`API-49`、`API-66`–`API-70`）、归档下载（`API-47`/`API-53`）作为工具；只通过资源/HTTP 链接暴露受控内容。
+- 触发器/预定义任务/绑定/执行记录（`API-71`–`API-87`）不在 v1；Phase 2 另建 `agentflow-schedule` server（先只读+手动执行，写入后置）。
+- 节点提示词历史（`API-62`）不在 v1；Phase 2 作为资源再评估。
 - `autoConfirm=true`；如确需，必须单独 scope 且默认拒绝。
 - Prompts、MCP Apps、Tasks/Events/Skills 扩展；Phase 3 再评估。
 
@@ -264,18 +267,17 @@ main.ts（组合根）
 {
   "workflowId": "uuid",
   "harnessId": "uuid",
-  "workspacePath": "/absolute/path",
+  "workspaceId": "registered-workspace-id",
   "intentMarkdown": "用户诉求原文",
-  "idempotencyKey": "uuid-v4",
   "inputIds": ["optional-staged-image-id"]
 }
 ```
 
-- `workspacePath` 优先使用 `harness_list` 返回的已有实例路径；若传新路径，必须落在 `MCP_ALLOWED_WORKSPACE_ROOTS` 内。**v1 要求该配置非空；为空时 `run_start` 直接失败**，不再按「本地可信」放行任意路径（见评审 B-03）。
+- `workspaceId` 优先：来自 `harness_list` 返回的已登记 `client-workspace`；解析出的 client 必须与 `harnessId` 一致。`workspacePath` 仅作兼容 fallback，且必须通过 `MCP_ALLOWED_WORKSPACE_ROOTS`（v1 非空才允许 fallback）。不再从 `instance` 反查路径。
 - `inputIds` v1 可选，受现有 0–8 张图片与暂存规则限制；通过 MCP 上传图片不在 v1（HTTP multipart 不适合工具参数）。
-- 返回 `{runId, state, links:{ui}, pollAfterMs}`；不等待运行结束。
-- 同一 `idempotencyKey` + 相同请求 → 返回原 `runId`；同键不同请求 → `idempotency_conflict`。
-- `run_conflict`（同实例已有活跃 run）→ `isError`，带 `existingRunId` 与 `nextAction: "call run_get"`。
+- 返回 `{runId, state, links:{ui}, pollAfterMs}`；不等待运行结束。`state` 通常是 `queued` 或 `running`。
+- **无幂等键（当前 `run.start` 口径，`R-008`）**：重试可能新建第二个 run；工具描述提示先 `run_list` 查重。是否加 MCP 网关幂等表见 `D-12`。
+- 同工作区已有 run 时不再 `run_conflict`：新 run 进入 `queued`，`run_get` 返回 `nextAction: "wait"`；不返回队列位置或预计等待时间。
 
 #### `run_get`
 
@@ -305,15 +307,15 @@ main.ts（组合根）
 ```
 
 - `pendingConfirmation` 只来自执行中 `confirmation_request`；`confirm` 节点的等待用 `node.state=waiting_confirm` 与 `node.message` 表达，不强行塞进同一结构。
-- `nextAction` 闭集：`wait` / `human_confirm` / `resume` / `cancel` / `done` / `failed`。
+- `nextAction` 闭集：`wait` / `human_confirm` / `resume` / `cancel` / `done` / `failed`。`state=queued` 时 `nextAction=wait`，不返回队列位置/预计等待时间。
 - `waiting_confirm` 时提示把 `pendingConfirmation` 与 `links.ui` 交给人工；若调用方具备 `agentflow.run.decide` scope，可调用 `run_decide`，但工具描述要求先取得人工明确批准。
-- `waiting_resume` 时提示 `run_resume`；`running` 时提示按 `pollAfterMs` 再查；`done` 返回 `finalMessage` 摘要（截断）。
+- `queued` 时只提示 `nextAction=wait`；`waiting_resume` 时提示 `run_resume`（返回后可能进入 `queued`）；`running` 时提示按 `pollAfterMs` 再查；`done` 返回 `finalMessage` 摘要（截断）。
 - 不返回完整 `graph`、`workspacePath`、`taskSpacePath`；需要图时用 `workflow_get` 或资源。
 
 #### `harness_list`
 
-- 返回 `id`、`name`、`kind`、`enabled`、`health`（`online/offline/overloaded/unknown`）、`clientId`、`instances[]`（`instanceId`、`workspacePath`、`state`）。
-- `instances` 来自 `CMP-instance.listDispatchable(clientId)`，解决「agent 不知道有哪些可用工作区」的问题；不新增表、不读客户端本地状态。
+- 返回 `id`、`name`、`enabled`、`health`（`online/offline/overloaded/unknown`）、`clientId`、`workspaces[]`（`workspaceId`、`name`、`path`）。
+- `workspaces` 来自 `CMP-client-workspace.list(clientId)`（已登记工作区，含 `workspaceId`/`name`/`path`）；不再从 `instance` 反推，不读 UI localStorage。
 - 永不返回 `clientToken`。
 
 #### `workflow_get` / `workflow_list` / `workflow_validate`
@@ -345,6 +347,7 @@ main.ts（组合根）
 
 - 仅 `waiting_confirm` 接受；`decision` 为 `pass`/`reject`，`comment` 必填（记录人工意见/理由）。
 - 只允许 **本 actor 发起的 run**：`run.created_by` 必须等于 token actor（无鉴权时等于 `MCP_ACTOR`）；否则 `isError forbidden`。这防止代理审批别人的运行。
+- `run_decide` 成功后节点/运行可能进入 `queued`（等待工作区执行位），不保证立即派发；返回 `nextAction=wait`。
 - 工具描述必须写清：**调用前必须取得人类明确批准；服务端只能记录，不能证明是人类操作**。
 - 服务端记录 actor、decision、comment、requestId；`mcp_audit` 必填。UI 侧展示「MCP 代理决策」来源（见 §7）。
 - 不提供 `autoConfirm`；不提供批量决策；不提供绕过 `waiting_confirm` 的直接状态写入。
@@ -357,6 +360,7 @@ main.ts（组合根）
 | `agentflow://workflows/{id}/dsl` | JSON/YAML DSL | 适合 agent 读取后修改 |
 | `agentflow://runs/{id}` | 运行详情摘要 | 与 `run_get` 同源 |
 | `agentflow://runs/{id}/nodes/{nodeId}/session-log` | 会话日志文本（截断） | 只返回文本摘要，不返回 gzip 二进制；大小上限 |
+| `agentflow://runs/{id}/nodes/{nodeId}/prompts` | 节点历次提示词（API-62） | Phase 2 再评估；先不默认开放 |
 | `agentflow://skills/{id}/document` | `SKILL.md` 原文 | Skill 文档已有 16 KiB 上限 |
 | `agentflow://schemas/workflow-dsl` | 工作流 DSL schema | 供 agent 生成合法图 |
 
@@ -410,14 +414,14 @@ main.ts（组合根）
 | scope 不足 | HTTP 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."` |
 | 限流 | HTTP 429 或 tool result `isError` `rate_limited` + `retryAfterMs` |
 
-- 领域错误码沿用现有 `validation_error` / `not_found` / `invalid_state` / `run_conflict` / `revision_conflict` / `referenced` 等，不另造一套。
+- 领域错误码沿用现有 `validation_error` / `not_found` / `invalid_state` / `revision_conflict` / `referenced` 等；`run_conflict` 已在当前版本移除。
 - `message` 可保留中文；`code` 稳定英文；`details` 不放 SQL/堆栈/凭据。
 - 每个错误尽量带 `nextAction`，把模型从「猜」引导到「重读状态/换工作区/等待人工」。
 
 ### 6.3 幂等
 
-- `run_start` 必须带 `idempotencyKey`（UUID）。`mcp_idempotency` 以 `(token_id, tool, key)` 唯一；保存 `request_hash`、`run_id`、`created_at`、`expires_at`（默认 24h）。
-- 同键同请求 → 返回原 `runId`；同键不同请求 → `idempotency_conflict`；失败未创建 run 不写键。
+- **当前产品口径：`run.start` 无幂等键**（`R-008` 已接受；2026-12-26 复核确认）。MCP v1 默认不强制 `idempotencyKey`，不建 `mcp_idempotency`；工具描述提示重试前 `run_list` 查重。
+- 若要关闭 MCP 调用重试的重复启动窗口，可在 MCP 网关加 `mcp_idempotency`（不改 `run.start`）；这是待决 `D-12`，不默认纳入 v1。
 - `run_cancel`、`run_decide` 沿用现有幂等语义；`run_resume` 重复调用返回当前详情。
 - `workflow_validate` 只读；`workflow_save`（v1）用 `expectedRevision` 做乐观并发，不用幂等键。
 
@@ -520,26 +524,26 @@ main.ts（组合根）
 
 | 数据 | 所有者 | 建议 | 说明 |
 |---|---|---|---|
-| `workflow_run.created_by` | `CMP-run` | 复用 | `run_start` 传 `actor = token actor`；无需新列 |
-| `RunSummary.createdBy` | `CMP-run` | 可选加法 | 暴露给 UI；需要读模型加字段（P2） |
-| `workflow_run.origin` | `CMP-run` | 可选 | 若 UI 要按来源筛选再加；默认 `ui`/`mcp`/`api`；不靠字符串前缀 |
-| `mcp_idempotency` | `CMP-mcp-gateway` | v1 必需 | `(actor, tool, key)` 唯一；24h TTL；不存敏感参数 |
+| `workflow_run.created_by` | `CMP-run-orchestrator` | 复用 | `run_start` 传 `actor = token actor`；无需新列 |
+| `RunSummary.createdBy` | `CMP-run-orchestrator` | 可选加法 | 暴露给 UI；需要读模型加字段（P2） |
+| `workflow_run.origin` | `CMP-run-orchestrator` | 可选 | 若 UI 要按来源筛选再加；默认 `ui`/`mcp`/`api`；不靠字符串前缀 |
+| `mcp_idempotency` | `CMP-mcp-gateway` | **待决 D-12** | 仅当决定加 MCP 网关幂等时建；`(actor, tool, key)` 唯一；24h TTL |
 | `mcp_token` | `CMP-mcp-gateway` | 仅加鉴权时 | 多 token 时使用；只存 hash；单 token 用环境变量 |
 | `mcp_audit` | `CMP-mcp-gateway` | v1 必需 | 写资产/`run_decide` 的调用审计；不存完整意图/评论 |
 | `mcp_task` | `CMP-mcp-gateway` | Phase 3 | 仅 Tasks 扩展；v1 不用 |
 
-- 迁移文件建议 `0003_mcp_gateway.sql`（仅向前）；v1 至少建 `mcp_idempotency` 与 `mcp_audit`；`mcp_token` 仅在加本地 token 时建。
+- 迁移文件建议 **`0007_mcp_gateway.sql`**（当前最新 0006，仅向前）；v1 至少建 `mcp_audit`；`mcp_idempotency` 仅 D-12 决定加时建；`mcp_token` 仅在加本地 token 时建。
 - 现有业务表不改；不复制 workflow/run 数据到 MCP 表。
-- `mcp_idempotency` 清理：写入时顺手删过期行，或启动时清理；不做后台任务。
+- `mcp_idempotency` 若建，清理：写入时顺手删过期行，或启动时清理；不做后台任务。
 
 ## 9. 分期
 
 | 阶段 | 内容 | 出口 |
 |---|---|---|
 | Phase 0（spike） | 独立 sidecar 调 REST，只做 `workflow_list/get`、`harness_list`、`run_start/get/cancel`；DSH 挂载；验证工具粒度与长任务体验 | 可丢弃的 spike；不进入主线；记录工具选择/错误文案问题 |
-| Phase 1a | 编排层 `CMP-mcp-gateway`；Streamable HTTP `/mcp`；13 个工具中的只读+运行部分；幂等；conformance；UI createdBy 展示 | `D-01`～`D-05` 冻结；REST/UI 不回归 |
+| Phase 1a | 编排层 `CMP-mcp-gateway`；Streamable HTTP `/mcp`；13 个工具中的只读+运行部分；队列/工作区语义；conformance；UI createdBy 展示 | `D-01`～`D-05`、`D-12`～`D-15` 冻结；REST/UI 不回归 |
 | Phase 1b | 写资产（workflow/expert/skill）+ `run_decide` 人工门禁；审计表 | `D-01`～`D-05` 冻结；写操作 revision/审计/回滚测试通过 |
-| Phase 2 | 多 token + `mcp_token` + UI 连接管理；`origin` 列与筛选；审计页；`run_wait`/进度 | 本地多代理可用；仍单租户 |
+| Phase 2 | `agentflow-schedule`（触发器/预定义任务只读+手动执行）；多 token + `mcp_token` + UI 连接管理；`origin` 列与筛选；审计页；`run_wait`/进度 | 本地多代理可用；仍单租户；调度自动化可控 |
 | Phase 3 | OAuth 2.1 资源服务器；Tasks/Events/Skills 扩展；MCP Apps；多租户评估 | 远程化/平台化另立 P0/P1 |
 
 ## 10. 验证计划
@@ -558,7 +562,7 @@ main.ts（组合根）
 | `tools/list` | 稳定顺序、按 scope 裁剪、`ttlMs`/`cacheScope`、工具 schema 合法 |
 | `tools/call` | 成功、未知工具、参数错误、领域错误 `isError`、内部错误 JSON-RPC |
 | 长任务 | `run_start` 立即返回；`run_get` 状态推进；`run_cancel` 幂等；`run_resume` 仅 `waiting_resume` |
-| 幂等 | 同键同请求返回同一 runId；同键不同请求冲突；失败不写键 |
+| 队列/幂等 | `queued` 状态/`sort=queue`；无幂等键时记录重复启动风险；若 D-12 加键，再测同键幂等 |
 | 鉴权/边界 | v1 无鉴权：`Origin`/`Host`/非 loopback 拒绝；若加 token：无 token 401、坏 token 401、scope 不足 403 |
 | 写资产 | `workflow_save`/`expert_save`/`skill_save` 创建/更新；revision 冲突、名称冲突、slug 重复、图非法、`SKILL.md` 超限 |
 | `run_decide` | `waiting_confirm` pass/reject；非 `waiting_confirm` 拒绝；非本 actor 的 run 拒绝；comment 必填；审计落库 |
@@ -571,7 +575,7 @@ main.ts（组合根）
 - DSH 配置 `agentflow-platform`（HTTP 或 stdio 桥），列出工具；用一条真实工作流：
   1. `workflow_list` → `workflow_get`；
   2. `harness_list` 选工作区；
-  3. `run_start`（带 idempotencyKey）→ `run_get` 轮询；
+  3. `run_start`（workspaceId；无幂等键，重试前查重）→ `run_get` 轮询；
   4. 运行到 `waiting_confirm` → `run_get` 返回确认点 + UI 链接 → 人在 UI `pass/reject`；
   5. `run_get` 看到继续/完成；`run_cancel`/`run_resume` 按场景验证。
 - 写路径：`workflow_save` 创建/更新 → `workflow_get` 校验 revision；`expert_save`/`skill_save` 创建并装配；重复写触发 revision 冲突。
@@ -598,8 +602,8 @@ main.ts（组合根）
 | 当前无鉴权/单租户 | 远程化即数据暴露 | 按用户选择 v1 无鉴权仅 localhost；限制工具/路径；远程前 OAuth + 多租户另立 P0/P1 |
 | 工具面过大 | 模型选错/上下文膨胀 | 13 个工具封顶；按评估迭代；不包 67 端点 |
 | 长任务/人工确认 | 客户端超时、代理阻塞 | `run_start` 立即返回；`run_get` 轮询；确认回 UI 或 `run_decide` 人工门禁 |
-| 重复启动 | 同一工作区多个 run/重复计费 | `idempotencyKey` + 唯一约束；`run_conflict` 返回现有 runId |
-| 工作区路径 | agent 在任意目录执行 | 优先复用实例；`MCP_ALLOWED_WORKSPACE_ROOTS`；审计 |
+| 重复启动 | 同一工作区多个 run/重复计费 | 当前无幂等键（`R-008` 接受）；重试前 `run_list` 查重；D-12 决定是否加 MCP 网关幂等表 |
+| 工作区路径 | agent 在任意目录执行 | 优先使用已登记 `workspaceId`；path fallback 受 `MCP_ALLOWED_WORKSPACE_ROOTS` 限制；审计 |
 | 协议演进 | 2026-07-28 生态覆盖不足 | 先验证 DSH；旧客户端另做 legacy adapter；conformance CI |
 | SDK 依赖 | 与项目「少依赖」冲突 | spike 对比 SDK v2 vs 手写；SDK 隔离在 MCP 组件内 |
 | UI 耦合 | 跨项目交付慢 | UI 只做展示/handoff；协议不依赖 UI |
@@ -621,6 +625,7 @@ main.ts（组合根）
 | D9 | 无鉴权 + 写/决策 | 加本地 token / 去掉写+决策 / 风险接受 | **已接受：内部受控环境，无鉴权 + 写/决策**；残余风险见 review §3 |
 | D10 | 工作区 allowlist | 非空才启动 / 允许空 | **建议非空才启动**；`run_start` 遇到空配置直接失败 |
 | D11 | 审计表 | v1 建 `mcp_audit` / 只日志 | **建议 v1 建表**；写资产与 `run_decide` 必须有可查询审计 |
+| D12 | 2026-12-26 复核：`run_start` 幂等键 | 对齐现状（无键） / MCP 网关幂等表 / 加 run.start 键 | **建议对齐现状**；若加键只做 MCP 网关 `mcp_idempotency`，不改 `run.start`；见 `reassessment.md` D-12 |
 
 ## 12. 参考
 
@@ -629,5 +634,5 @@ main.ts（组合根）
 - 一致性测试：[modelcontextprotocol/conformance](https://github.com/modelcontextprotocol/conformance)。
 - TypeScript SDK v2：[modelcontextprotocol/typescript-sdk](https://github.com/modelcontextprotocol/typescript-sdk)。
 - 工具设计：[Writing effective tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents)。
-- 本仓库：[`architecture.md`](../../design/architecture.md)、[`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)、[`run/spec.md`](../../design/components/run/spec.md)、[`instance/spec.md`](../../design/components/instance/spec.md)、[`executor-http-v3.md`](../../design/contracts/executor-http-v3.md)。
+- 本仓库：[`architecture.md`](../../design/architecture.md)、[`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)、[`run-orchestrator/spec.md`](../../design/components/run-orchestrator/spec.md)、[`instance/spec.md`](../../design/components/instance/spec.md)、[`executor-http-v3.md`](../../design/contracts/executor-http-v3.md)。
 - 既有任务级 MCP：[`review-verdict-mcp`](../2026-11-18-review-verdict-mcp/proposal.md)。

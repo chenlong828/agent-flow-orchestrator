@@ -2,7 +2,7 @@
 layer: works
 module: global
 status: active
-updated: 2026-12-11
+updated: 2026-12-26
 procedure: 2026-12-11-mcp-platform-service
 level: P1
 ---
@@ -64,7 +64,7 @@ level: P1
 | ID | 发现 | 证据 | 结论 |
 |---|---|---|---|
 | `V-01` | **落点在编排层成立**，UI/BFF 不适合承载 MCP | UI 是独立项目；BFF 只透明转发、无鉴权/TLS/业务逻辑（[`CMP-bff`](../../../../agent-flow-ui/docs/design/components/bff/spec.md)）；MCP 需要领域调用与审计 | 保持 `CMP-mcp-gateway` 与 `CMP-http-gateway` 并列；UI 不做 MCP server |
-| `V-02` | **REST 不需要改**，MCP 复用领域契约即可 | `http-gateway` 已是协议适配器；运行/工作流/资产服务均有公开契约；MCP 可调用同一服务，不必回环 REST | 保持 67 个端点不变；MCP 不新增 REST 端点 |
+| `V-02` | **REST 不需要改**，MCP 复用领域契约即可 | `http-gateway` 已是协议适配器；运行/工作流/资产服务均有公开契约；MCP 可调用同一服务，不必回环 REST | 保持 93 个端点不变；MCP 不新增 REST 端点 |
 | `V-03` | **长任务模型成立**：`run_start` 立即返回 + `run_get` 轮询，不需要 MCP Tasks | MCP 2026-07-28 无会话；工具可用显式 handle；AgentFlow run 本身持久化（`workflow_run`） | v1 不用 Tasks 扩展；`runId` 即 handle；阻塞式等待后置 |
 | `V-04` | **UI 边界成立**：现有确认卡、运行详情、深链可复用 | UI 已处理 `waiting_confirm` 与 `confirmation_request`（[`ui-integration-proposal.md`](../2026-11-18-review-verdict-mcp/ui-integration-proposal.md)）；运行详情页支持 `id` 参数 | UI 只需展示来源/代理决策、返回深链；不需要新端点或新状态 |
 | `V-05` | **协议基线成立**：2026-07-28 stateless、`server/discover`、按请求 `_meta`/headers、Origin 校验 | 官方[变更记录](https://modelcontextprotocol.io/specification/2026-07-28/changelog)、[传输](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)、[工具](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) | 先做现代协议；旧版客户端另立 legacy adapter；用 conformance 套件守门 |
@@ -89,3 +89,12 @@ level: P1
 - `T-MCP-05` 只需确认「内部受控环境」这个前提与 `D-01`～`D-05` 的默认口径，不再重复讨论 token/OAuth。
 - 确认后进入 `T-MCP-06`：建 REQ/SCN、拆实现任务（组件、迁移、测试）。
 - 若以后改成公网/多租户，直接回到 `H-01`，按 OAuth + 多租户另立设计；不要在当前 v1 上打补丁。
+
+## 8 2026-12-26 复核
+
+其他模块更新后复看：[`reassessment.md`](reassessment.md)。
+
+- 架构结论不变：编排层 `CMP-mcp-gateway`、外部 agent（DSH）为消费者、13 个工具、无鉴权仅内部 localhost。
+- 受影响的已过时假设已修订：18 组件 / 93 端点 / 27 表 / 6 迁移；`CMP-run-orchestrator`；`RunState.queued`；`run_conflict` 移除；工作区改用 `CMP-client-workspace`；`run_list` 增加 `clientId`/`workspacePath`/`sort=queue`；迁移改为 `0007`。
+- 新增待决：`D-12`（`run_start` 幂等键与当前 `R-008` 的冲突）、`D-13`（已登记 workspaceId 与 path allowlist）、`D-14`（Phase 2 `agentflow-schedule` server 范围）、`D-15`（迁移编号确认）。
+- 复核结论：**仍通过（内部受控环境）**；原 `D-01`～`D-08` 继续有效，`D-12` 待决不影响已确认的架构与 v1 工具面。
