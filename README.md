@@ -1,136 +1,150 @@
-# AgentFlow · 编排服务（agent-flow-orchaster）
+# AgentFlow 编排服务（agent-flow-orchaster）
 
-AgentFlow 研发智能体工作流编排服务的编排侧工程：目标是把「工作流定义 → 专家 / Skill / 工具装配 → 运行实例 → 效能数据」这条链路落成可运行、可验证的服务。
+AgentFlow 的编排侧服务：管理智能体能力资产（Harness、工具、Skill、专家），编排工作流定义，并驱动一次工作流运行从启动、节点推进、人工确认到归档的完整过程；同时负责任务调度、客户端工作区访问与定时执行。
 
-- 对外形态：只提供 HTTP API（`/api/v1` + `/healthz`），不提供 CLI、SDK/库或产品 UI；Swagger UI 仅作为开发者文档。
-- UI 是独立项目（不在本仓库内）：[`../agent-flow-ui`](../agent-flow-ui)；跨项目只按 REST 契约交互，本仓库不包含、不启动、不修改 UI。
-- 文档树：[`docs/`](docs/README.md)（五态分离，导航与阅读顺序见该页）
-- 协作与门禁：[`AGENTS.md`](AGENTS.md)
-- 技能：`.agents/skills/`（af-dev-skill v0.1，随仓库安装）
+本项目只提供 HTTP API（`/api/v1` 与 `/healthz`），不提供 CLI、SDK 或产品界面。产品界面与执行端分别是独立项目 `agent-flow-ui` 和 `agent-flow-client`：二者只通过 REST 契约与本服务协作。Swagger UI 是开发者文档，不是产品界面。
 
-## 当前状态
+## 能力概览
 
-控制面 **B1 资产注册中心**（Harness、工具、Skill、专家）与 **B3 工作流定义**已实现并通过验证：
+### 能力资产
 
-- Bun 1.4.4 + PostgreSQL 18.4；模块化单体，18 个组件。
-- 27 张表（含 `skill_category` 字典表）；6 个迁移（`0001_baseline.sql` 至 `0006_predefined_tasks.sql`，基线于 2026-12-03 折叠 0001–0016）。
-- 93 个业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17）+ `/healthz`，契约见 [`http-gateway/spec.md`](docs/design/components/http-gateway/spec.md)；运行时 `/openapi.yaml` 与 Swagger UI `/docs` 由 HTTP 组件直接提供。
-- 客户端工作区：按 client 登记工作区（`workspace` 表），通过 `API-63`–`API-68` 列出/登记/解除工作区，并浏览/读取/新建 client 目录；目录操作要求 client 声明 `workspace-files` 能力。client 已按 [`client-workspace-files-v1`](../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md) 实现，并完成运行中 dev client serve 的真实联调（2026-12-19），UI 入口待接入。见 [`编排侧结果`](docs/works/2026-12-17-client-workspace-management/result.md)、[`收敛与联调结果`](docs/works/2026-12-19-workspace-files-convergence/result.md)。
-- 文件图片原始字节预览：`API-69` / `API-70` 按已确认契约实现，前置条件为 client 声明 `file-preview-images` 能力（`O-12` / `W-04`）；client 施工提案见 [`client-proposal.md`](docs/works/2026-12-23-image-preview/client-proposal.md)，待 client 完成后补真实图片联调与 UI 接入交接。
-- 预定义任务与触发器：`CMP-trigger` 维护定时触发器与持久触发事实，`CMP-predefined-task` 维护可复用的预定义任务、触发器内任务绑定、宏渲染与触发执行记录；预定义任务可绑定到多个触发器，绑定项只保存引用与启停；按固定 Harness + 工作区启动存量工作流，固定 `autoConfirm=false`，支持手动兜底执行。见 [`result.md`](docs/works/2026-12-23-scheduled-tasks/result.md)、[`设计`](docs/works/2026-12-23-scheduled-tasks/design.md)、[`UI 交接`](docs/works/2026-12-23-scheduled-tasks/ui-handoff.md)。
-- Skill 包形态：内容是一个 zip（根 `SKILL.md`，可选 `scripts/`、`references/`），数据库只存 brief 与包指针；创建/更新走草稿保存，15 个 Skill 端点，`GET /skills/{id}/document` 输出全文。见 [`result.md`](docs/history/works/2026-10-28-skill-package/result.md)。
-- 工作流整体导出/导入：`GET /workflows/{id}/bundle`、`POST /workflows/import-bundle`，按工作流打包图、专家与 Skill 原包；见 [`workflow-bundle/result.md`](docs/works/2026-12-08-workflow-bundle/result.md)。
-- 开发者 API 文档：`/docs`（Swagger UI）与 `/openapi.yaml`，Swagger UI 资源已 vendor 到仓库，可离线使用。
-- 演示种子：15 Skill / 13 专家 / 3 条流程（`TRUN-DEV-01`、`TRUN-DEV-02`、`WORKSPACE-01`），专家技能装配边 52 条；技能内容在 `scripts/seed-skills/`。不预置 Harness 与工具，Harness 由 client 首次 poll 自注册。
-- 实现结果与验证记录：[`result.md`](docs/history/works/2026-10-24-db-backend-infra/result.md)。
+- **Harness**：执行节点目录。登记节点名称、类型、地址、并发上限与标签，并绑定执行端 `clientId` 与凭据；在线状态由调度器观测结果派生。
+- **工具**：登记工具、参数与所属 Harness。
+- **Skill**：以 zip 包交付（包内 `SKILL.md`，可选 `scripts/`、`references/`）。支持分类、标签、启停与检索；用草稿保存新包（上传或改名附件 → 保存发布），提供 `SKILL.md` 原文与整包下载。
+- **专家**：角色定位、职责范围、人设与有序 Skill 装配。
+- **读模型**：跨资产的列表、详情与引用投影统一由 `catalog` 提供；删除前检查引用。
 
-B2 的 Key 管理、看板与 ACP 执行模型未实现；客户端工作区已实现编排侧与 client 侧并完成真实联调（2026-12-19），UI 入口待接入；预定义任务与触发器绑定已实现编排侧能力，UI 入口由独立项目接入。后续运行形态按实际需求另立工序，见 [`docs/plan/roadmap.md`](docs/plan/roadmap.md)。早期开放问题已关闭；当前只有 6 项 hold，见 [`docs/plan/open-questions.md`](docs/plan/open-questions.md)。
+### 工作流定义
 
-## 运行
+- 工作流 CRUD、复制、图保存与校验；图包含阶段、节点、边、布局与视口。
+- 7 种节点类型：可运行的 `start`、`agent`、`review`、`confirm`、`end`；`split`、`fanout` 已定义形状与校验，本期不可运行。
+- DSL（JSON / YAML）导入导出；整体包（工作流、专家与 Skill 原包）导出与导入，导入时全部新建，不修改已有资产。
 
-项目内 Bun 不在全局 PATH 时，先加入当前 shell：
+### 运行编排
 
-```bash
-export PATH="$PWD/.local/bun:$PATH"
+- **启动**：指定工作流、Harness、client 工作区绝对路径、启动诉求与可选图片初始资料（PNG/JPEG/WebP/GIF，最多 8 张）；启动时冻结图快照与名称。
+- **节点推进**：节点串行执行；`review` 判定失败或 `confirm` 驳回时沿回退边重跑祖先节点，`confirm` 等待外部决策，`timeout` 可续跑，运行可取消。
+- **排队**：同一 client 工作区同一时刻只有一个 `running` 运行，其余排队；人工等待与超时续跑释放执行位，已答复的运行优先恢复；不同工作区可并行。
+- **观测**：运行详情与列表、节点提示词记录、会话日志下载、运行文件/工作区文件读取、session 事件与 SSE；列表支持分页、按工作流/状态/客户端/工作区过滤、隐藏运行与按队列顺序排序。
+- **归档**：终态运行下发归档指令，执行端上传 task-space 归档与日志副本。
+
+### 执行调度
+
+- 执行端通过 `/api/v1/executor/*` 轮询任务、回传结果、上传会话日志与归档、获取 Skill 包与图片初始资料。
+- 至少一次投递语义：只有未回报的任务会重派；执行端上报的失败、超时与技能包摘要不匹配直接结算。结果到达前必须先上传会话日志。
+- 任务状态、尝试次数、节点容量、技能集摘要与节点可用性共同约束派发；执行面的协议版本与鉴权在入口校验。
+
+### 客户端工作区与文件访问
+
+- 按 client 登记工作区（名称 + 绝对路径），可列出与解除登记；可浏览目录、读取文本、创建一级目录、读取图片原始字节。
+- 文件访问要求 client 声明 `workspace-files` 能力，图片预览另需 `file-preview-images` 能力；能力缺失或 client 不在线时返回明确错误。
+
+### 定时任务
+
+- **定时触发器**：一次性、每天、每周、每两周、每月五种周期，按触发时区计算下一次触发时间，到期产生持久触发事实。
+- **预定义任务**：可跨触发器复用的运行定义（工作流、Harness、工作区路径、intent 模板与宏）。
+- **触发器任务绑定**：触发器内绑定多个预定义任务，可启停与手动执行；自动触发写入执行记录，并以 `autoConfirm=false` 启动运行，结果按 `runId` 查看。
+
+## 架构速览
+
+一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体：18 个组件、27 张表、6 个迁移。对外有 93 个产品业务端点（`/api/v1`）、7 个执行面端点（`/api/v1/executor/*`）与 `/healthz`。
+
+```text
+agent-flow-ui ──── /api/v1 ────┐
+                               ▼
+                       CMP-http-gateway ── /docs、/openapi.yaml
+                               │
+  资产与定义   harness · tool · skill · expert · workflow · bundle
+  运行与调度   run-orchestrator · scheduler · instance
+  集成与定时   client-workspace · observability-client · trigger · predefined-task
+  读模型       catalog
+                               │
+                kernel · config · platform ── PostgreSQL + 文件存储
+                               ▲
+agent-flow-client ── /api/v1/executor/* ──┘
+                     轮询任务、回传结果、上传日志与归档
 ```
 
-启动本地 PostgreSQL、执行迁移与种子：
+组件之间只通过公开契约交互，数据只有一个写入口。完整边界、依赖规则与数据所有权见[系统架构](docs/design/architecture.md)。
+
+## 快速开始
+
+需要 Bun 与 PostgreSQL。仓库内的开发脚本默认使用 `.local/bun` 的 Bun 与 `.local/pg` 的 PostgreSQL 可执行文件；使用其他 PostgreSQL 时，设置 `DATABASE_URL` 后跳过 `db:start`（默认连接 `postgres://postgres@127.0.0.1:54329/agentflow`）。
 
 ```bash
+export PATH="$PWD/.local/bun:$PATH"              # Bun 未加入 PATH 时
+bun install
+cp config/local.example.toml config/local.toml   # 可选：示例端口 3100
 bun run db:start
 bun run db:migrate
-bun run db:seed
+bun run db:seed                                  # 可选：写入演示数据
+bun run dev
 ```
 
-启动 API（默认 `127.0.0.1:3100`；`dev` 监听文件改动自动重启，`start` 不监听）：
+未复制示例配置时默认监听 `127.0.0.1:3000`，复制后为 `3100`；`config/local.toml` 可继续覆盖端口。另开终端检查：
 
 ```bash
-bun run dev
-curl http://127.0.0.1:3100/healthz
+curl --noproxy 127.0.0.1 http://127.0.0.1:3100/healthz
 ```
 
-本机端口被占用时，复制示例配置并修改端口：
+- `bun run dev` 监听文件改动并自动重启；`bun run start` 不监听。
+- `bun run db:seed` 写入 19 个 Skill、22 个专家、7 条工作流与 86 条专家技能装配。
+- 启动后，Swagger UI 在 `http://127.0.0.1:<port>/docs`，OpenAPI 在 `http://127.0.0.1:<port>/openapi.yaml`；`Try it out` 会真实读写本地数据。
 
-```bash
-cp config/local.example.toml config/local.toml
-# 示例已写入 [server] port = 3100
-bun run dev
-curl http://127.0.0.1:3100/healthz
-```
+### 与 UI、执行端联合开发
 
-`config/local.toml` 已被 gitignore；也可以临时用 `PORT=3100 bun run dev` 覆盖。
-
-## 常驻启动（自动拉起）
-
-dev 环境（orchaster + client + UI）用仓库根目录的统一入口：
+相邻的 `agent-flow-client`、`agent-flow-ui` 与 `af` 管理的本地环境都就绪后，可用仓库根目录的统一入口启动三个项目：
 
 ```bash
 ./dev-env.sh start
 ./dev-env.sh status
 ./dev-env.sh health
-./dev-env.sh logs ui --follow
-./dev-env.sh logs watch --follow
+./dev-env.sh logs orchaster --follow
 ./dev-env.sh stop
 ```
 
-`start` 会先确保共享 PG（调用 local 的 `af start pg`），再按 orchaster `3101` → UI `3001` → client `17891` 启动；UI 由脚本内置 supervisor 托管。`start`/`restart` 同时拉起三仓源码、契约与配置的监听器：orchaster/client 走各自的 `reload`，UI 由 supervisor 重启；监听日志在 `.local/dev-env/watch.log`，`DEV_WATCH=0` 可关闭，`./dev-env.sh watch|unwatch` 可单独控制。`stop` 默认不停共享 PG。健康检查统一绕过本机代理（curl 加 `--noproxy`，子进程注入 `NO_PROXY`），shell 里带 `ALL_PROXY` 也能正常启动。
+端口约定为 orchaster `3101`、UI `3001`、client 观测面 `17891`。`start`/`restart` 同时开启三仓的变更监听，`DEV_WATCH=0` 可关闭。只托管本仓库时使用 `./scripts/start-dev.sh`。
 
-只托管 orchaster 时仍可用：
+## 安全边界
 
-```bash
-./scripts/start-dev.sh start
-./scripts/start-dev.sh status
-./scripts/start-dev.sh logs --follow
-./scripts/start-dev.sh reload
-./scripts/start-dev.sh stop
-```
+本项目当前面向本机或受控网络使用：产品 API 没有登录鉴权，默认只监听 `127.0.0.1`；执行面鉴权默认处于开发期旁路模式（`EXECUTOR_AUTH=off`，允许 `X-Client-Id` 自注册）。对外暴露前需要开启执行面鉴权，并为产品 API 补上鉴权设计。
 
-默认健康检查 `http://127.0.0.1:3101`。换端口测试时用 `START_DEV_URL` 或显式 `--url`：
+## 验证
 
 ```bash
-PORT=3102 START_DEV_URL=http://127.0.0.1:3102 ./scripts/start-dev.sh start
-```
-
-运行文件：`.local/run/orchestrator.pid`、`.local/logs/orchestrator.out`、`.local/logs/supervise.out`。
-
-## API 文档
-
-启动服务后打开：
-
-- Swagger UI：`http://127.0.0.1:<port>/docs`（默认 3100；由 `config/local.toml` 或 `PORT` 决定）
-- OpenAPI 文件：`http://127.0.0.1:<port>/openapi.yaml`
-
-这是开发者 API 文档，不是产品 UI；不改变本仓库只提供 HTTP API 的边界。`Try it out` 会真实调用本地 API，更新/删除/装配操作会修改数据库数据。
-
-验证：
-
-```bash
-bun run check                  # 交付前：typecheck + 全量测试 + 文档检查
+bun run check                  # typecheck + 全量测试 + 文档检查
+bun run typecheck              # 只跑类型检查
 bun test --max-concurrency=1   # 只跑全量测试
-bun run typecheck              # 只跑 tsc --noEmit
+bun run docs:check             # 检查场景索引与其引用
+bun run quality:report         # 代码健康报告
+bun run quality:gate           # 按规则阈值卡门禁
 ```
 
-配置优先级：代码默认值 < `config/default.toml` < `config/local.toml` < `process.env`（Bun 会自动把 `.env` 加载到 `process.env`）。`DATABASE_URL` 只从 `.env`/环境读取，不写入 TOML。`HOST`、`PORT`、`DEV_ACTOR`、`LOG_LEVEL` 与 `CONFIG_FILE` 见 [`config/spec.md`](docs/design/components/config/spec.md)。数据库连接默认 `postgres://postgres@127.0.0.1:54329/agentflow`。服务无登录/鉴权，只监听本机。
+## 文档
 
-## 目录
+- [文档导航](docs/README.md)：文档树、阅读顺序与维护约定
+- [系统架构](docs/design/architecture.md)：系统形态、组件地图、依赖规则与数据所有权
+- [HTTP 契约](docs/design/components/http-gateway/spec.md) · [执行面契约](docs/design/contracts/executor-http-v3.md)
+- [业务场景索引](docs/design/scenarios/_index.md)（28 个场景）
+- [路线图](docs/plan/roadmap.md) · [开放问题](docs/plan/open-questions.md)
+- [协作约定](AGENTS.md)
 
-```
+## 目录结构
+
+```text
 .
-├── AGENTS.md                 ← agent 协作规则、技能加载与门禁
-├── .agents/skills/           ← 五个开发流程技能（项目级安装）
-├── package.json              ← 运行、测试、迁移、种子脚本
-├── tsconfig.json
-├── config/                   ← default.toml、local.example.toml；local.toml 不入库
-├── db/migrations/            ← 0001_baseline.sql、0002_run_hidden.sql、0003_workspace.sql；上线后只追加迁移
 ├── src/
-│   ├── main.ts               ← 组合根与 Bun.serve
-│   ├── core/kernel/          ← 错误、分页、ReferenceGuard、时钟/ID 端口
-│   ├── core/config/          ← TOML + 环境变量合并与校验
-│   ├── core/platform/        ← DB/事务、迁移、健康检查
-│   └── components/           ← harness / tool / skill / expert / workflow / instance / scheduler / run / client-workspace / catalog / http-gateway
-├── scripts/                  ← PostgreSQL 启停、迁移、种子
-├── tests/                    ← 组件、HTTP 契约、旅程、架构、种子测试
-└── docs/                     ← 五态文档树
+│   ├── main.ts                组合根与 HTTP 服务启动
+│   ├── core/                  kernel（共享契约与端口）、config（启动配置）、platform（数据库、迁移、文件存储）
+│   └── components/            15 个业务组件，另有 core 下 3 个基础组件（共 18 个组件）
+├── db/migrations/             6 个迁移；0001 为基线，其后只追加
+├── config/                    default.toml 与 local.example.toml；local.toml 不入库
+├── scripts/                   迁移、种子、场景索引、质量报告与本地启停
+├── tests/                     组件、HTTP 契约、场景旅程与架构护栏测试
+├── docs/                      按五态组织的文档树
+├── dev-env.sh                 编排服务、UI 与执行端的本地统一入口
+├── AGENTS.md                  项目协作约定与门禁
+└── README.md
 ```
 
-`.local/` 保存 Bun / PostgreSQL 二进制与数据，已被 gitignore，不入库。
+`.local/` 保存 Bun、PostgreSQL 与运行数据，已被 gitignore，不入库；`config/local.toml` 与 `.env` 同样不入库。
