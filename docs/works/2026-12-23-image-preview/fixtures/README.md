@@ -21,7 +21,7 @@ procedure: 2026-12-23-image-preview
 | `not-image.png` | 扩展名伪装：ASCII 文本，应为 `415 unsupported_file` |
 | `vector.svg` | SVG 反例，首期不支持 |
 | `document.pdf` | PDF 反例，首期不支持 |
-| `archive.zip` | ZIP 反例，首期不支持 |
+| `archive.zip` | ZIP 反例，首期不支持；GitLab 不允许 `.zip` 后缀文件入库，已从仓库移除，按需本地生成（见下） |
 | `exact.png` | 恰好 8 MiB；本地生成、不入库，应通过 |
 | `oversize.png` | 8 MiB + 1 字节；本地生成、不入库，应返回 `413 payload_too_large` |
 
@@ -39,7 +39,13 @@ make("oversize.png", 8388609);
 '
 ```
 
-`oversize.png` 与 `exact.png` 已在本目录 `.gitignore` 中排除；它们只用于本地与联调验证，不随仓库提交。`oversize.png` 在保留 PNG 头与完整 PNG 数据后追加零字节，因此既验证魔数仍为 PNG，也验证体积上限。
+`oversize.png`、`exact.png` 与 `archive.zip` 已在本目录 `.gitignore` 中排除；它们只用于本地与联调验证，不随仓库提交。`oversize.png` 在保留 PNG 头与完整 PNG 数据后追加零字节，因此既验证魔数仍为 PNG，也验证体积上限。
+
+`archive.zip` 被 GitLab 的 pre-receive 钩子拦截（不允许 `.zip` 后缀文件入库），已从仓库历史移除。需要跑探针时在本目录执行：
+
+```bash
+printf 'not an image\n' > not-an-image.txt && zip archive.zip not-an-image.txt && rm not-an-image.txt
+```
 
 ## 预期
 

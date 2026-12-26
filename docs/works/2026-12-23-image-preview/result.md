@@ -28,7 +28,7 @@ client 侧已实现 `O-12` / `W-04`、共享图片规则与 `file-preview-images
 | OpenAPI / 契约 | 76 个产品业务端点、77 个 operation、58 个 path；`executor-http-v3` §11.10 增加 `C-21`/`K-03`/`K-04`；`http-gateway`、`run-orchestrator`、`client-workspace`、`observability-client`、`kernel` 规格同步 |
 | 场景/需求 | 新增 `SCN-0313`；`SCN-0310` 增加 `API-70` 断言；`REQ-0012` accepted；`SCN-0305` 欠账保留 |
 | 文档/材料 | `client-proposal.md`、`design.md`、`ui-handoff.md`、`fixtures/` 与跨仓探针 `probe/cross-repo-image-raw.ts` |
-| 代码提交 | `2d7bd81` 功能与提案；`418d5d3` 跨仓探针；`a5859f0`/`9ed256a` 验证记录；`4fa52fb` Content-Length/AVIF 修复 |
+| 代码提交 | `7450a27` 功能与提案；`ff8a48c` 跨仓探针；`1ebf1a8`/`4a76ac6` 验证记录；`d68572c` Content-Length/AVIF 修复 |
 
 ## 3 验证结果
 

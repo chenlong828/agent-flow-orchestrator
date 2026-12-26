@@ -9,7 +9,7 @@ level: P1
 
 # UI 交接：定时触发器与计划任务
 
-> 面向 `agent-flow-ui` 的“计划任务 / 触发器”管理入口。后端 `API-71`–`API-84` 已实现并通过 `SCN-0314`/`SCN-0315` 验证（`REQ-0013`，提交 `20a36b4`）；本仓库不改 UI 与 BFF。
+> 面向 `agent-flow-ui` 的“计划任务 / 触发器”管理入口。后端 `API-71`–`API-84` 已实现并通过 `SCN-0314`/`SCN-0315` 验证（`REQ-0013`，提交 `499061c`）；本仓库不改 UI 与 BFF。
 >
 > 契约权威：[`CMP-http-gateway`](../../design/components/http-gateway/spec.md) §4.1.3、§5.11；领域规则见 [`CMP-trigger`](../../design/components/trigger/spec.md)、[`CMP-schedule-task`](../../design/components/schedule-task/spec.md)。运行时 [`openapi.yaml`](../../../src/components/http-gateway/openapi.yaml) 可直接生成客户端类型。
 >
