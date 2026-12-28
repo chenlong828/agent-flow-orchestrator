@@ -41,6 +41,11 @@ export type PromptInput = {
   intentMarkdown?: string;
   inputs?: PromptInitialInput[];
   confirmation?: PromptConfirmation;
+  /**
+   * 是否输出 `[专家]` 块：新 session 才需要重新装配专家上下文。
+   * 缺省沿用旧行为（未回退进入且非人工确认续跑才输出）；派发层显式按 `resumeSessionId === undefined` 传入。
+   */
+  includeExpertBlock?: boolean;
 };
 
 const ENTRY_REASON_LIMIT = 300;
@@ -106,9 +111,11 @@ function truncate(text: string): string {
  * 节点 prompt：一段固定的任务头 + 绑定专家的身份描述。
  * 不写工作流名、节点名、目录规范或输出格式——那些要么在 DSH 的运行上下文里，要么由技能（若有）或专家职责承载。
  * 续跑已有 session 的重新进入（驳回回退 / 人工确认续跑）不再重复专家块：专家上下文已在 session 内。
+ * 回退重入开启重置上下文时以新 session 派发，派发层显式传 `includeExpertBlock: true` 重新装配专家块。
  */
 export function composeNodePrompt(input: PromptInput): string {
-  const resumed = input.entry !== undefined || input.confirmation !== undefined;
+  const includeExpertBlock =
+    input.includeExpertBlock ?? (input.entry === undefined && input.confirmation === undefined);
   const lines = [
     "[agent-flow工作流任务]",
     `本次任务执行相关记录的 task-space：${input.taskSpacePath}`,
@@ -141,7 +148,7 @@ export function composeNodePrompt(input: PromptInput): string {
   }
   if (input.entry !== undefined) lines.push(...entryBlock(input.entry));
   if (input.confirmation !== undefined) lines.push(...confirmationBlock(input.confirmation));
-  if (!resumed) {
+  if (includeExpertBlock) {
     lines.push("");
     lines.push(...expertBlock(input.expert));
   }

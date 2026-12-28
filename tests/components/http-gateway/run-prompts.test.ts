@@ -48,6 +48,24 @@ function graphReview(expertId: string): WorkflowGraph {
   };
 }
 
+function graphReviewReset(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId, resetContextOnReentry: true },
+      { id: "n3", type: "review", name: "审核", stageId: "s1", expertId },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
 function graphConfirm(expertId: string): WorkflowGraph {
   return {
     stages: [{ id: "s1", name: "设计" }],
@@ -284,6 +302,81 @@ describe("SCN-0309 启动诉求与节点历次提示词", () => {
       firstRunPrompts.body.items.map((item: { taskId: string }) => item.taskId),
     );
     expect(firstRunTaskIds.has(secondRunPrompts.body.items[0].taskId)).toBe(false);
+  });
+
+  test("TC-RUN-056 回退重入重置与继续的提示词历史可观察差异：新 visit 含 [本次进入]+[专家] vs 不含专家块", async () => {
+    const resetFixture = await createRunFixture(ctx, graphReviewReset);
+    const resetStarted = await startRun(ctx, resetFixture, {
+      workspacePath: "/work/prompts-reset",
+      intentMarkdown: "重置诉求",
+    });
+    const resetRunId = resetStarted.body.runId as string;
+    await completeTask(resetFixture);
+    await completeTask(resetFixture);
+    const review = await nextTask(ctx, resetFixture.token);
+    if (review === null) throw new Error("没有可领取的任务");
+    expect(review.nodeId).toBe("n3");
+    const reviewLog = await uploadSessionLog(ctx, resetFixture.token, review.taskId, review.attempt);
+    expect(reviewLog.status).toBe(200);
+    const failed = await reportTask(ctx, resetFixture.token, review, "succeeded", "需要修改", {
+      sessionId: "session-review",
+      signals: reviewSignal("fail", "方案不完整"),
+    });
+    expect(failed.status).toBe(200);
+
+    const resetReplay = await nextTask(ctx, resetFixture.token);
+    if (resetReplay === null) throw new Error("没有可领取的任务");
+    expect(resetReplay.nodeId).toBe("n2");
+    expect(resetReplay.resumeSessionId).toBeUndefined();
+    expect(resetReplay.prompt).toContain("[本次进入]");
+    expect(resetReplay.prompt).toContain("驳回理由：方案不完整\n\n[专家]\n名称：");
+    const resetPrompts = await prompts(resetRunId, "n2");
+    expect(resetPrompts.status).toBe(200);
+    expect(resetPrompts.body.items.map((item: { visit: number }) => item.visit)).toEqual([1, 2]);
+    expect(resetPrompts.body.items[0].prompt).not.toContain("[本次进入]");
+    expect(resetPrompts.body.items[0].prompt).toContain("[专家]");
+    expect(resetPrompts.body.items[1].prompt).toBe(resetReplay.prompt);
+    expect(resetPrompts.body.items[1].prompt).toContain("[本次进入]");
+    expect(resetPrompts.body.items[1].prompt).toContain("[专家]");
+
+    const continueFixture = await createRunFixture(ctx, graphReview);
+    const continueStarted = await startRun(ctx, continueFixture, {
+      workspacePath: "/work/prompts-continue",
+      intentMarkdown: "继续诉求",
+    });
+    const continueRunId = continueStarted.body.runId as string;
+    await completeTask(continueFixture);
+    await completeTask(continueFixture);
+    const continueReview = await nextTask(ctx, continueFixture.token);
+    if (continueReview === null) throw new Error("没有可领取的任务");
+    const continueLog = await uploadSessionLog(
+      ctx,
+      continueFixture.token,
+      continueReview.taskId,
+      continueReview.attempt,
+    );
+    expect(continueLog.status).toBe(200);
+    const continueFailed = await reportTask(
+      ctx,
+      continueFixture.token,
+      continueReview,
+      "succeeded",
+      "需要修改",
+      { sessionId: "session-review", signals: reviewSignal("fail", "方案不完整") },
+    );
+    expect(continueFailed.status).toBe(200);
+    const continueReplay = await nextTask(ctx, continueFixture.token);
+    if (continueReplay === null) throw new Error("没有可领取的任务");
+    expect(continueReplay.nodeId).toBe("n2");
+    expect(typeof continueReplay.resumeSessionId).toBe("string");
+    expect(continueReplay.prompt).toContain("[本次进入]");
+    expect(continueReplay.prompt).not.toContain("[专家]");
+    const continuePrompts = await prompts(continueRunId, "n2");
+    expect(continuePrompts.status).toBe(200);
+    expect(continuePrompts.body.items.map((item: { visit: number }) => item.visit)).toEqual([1, 2]);
+    expect(continuePrompts.body.items[1].prompt).toBe(continueReplay.prompt);
+    expect(continuePrompts.body.items[1].prompt).not.toContain("[专家]");
+    expect(resetPrompts.body.items[1].prompt).not.toBe(continuePrompts.body.items[1].prompt);
   });
 
   test("TC-RUN-045 同工作区时间重叠的两个运行提示词互不串数据", async () => {

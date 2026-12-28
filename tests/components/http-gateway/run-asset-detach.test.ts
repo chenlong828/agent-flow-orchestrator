@@ -16,9 +16,30 @@ function graphLinear(expertId: string): WorkflowGraph {
   return {
     stages: [{ id: "s1", name: "设计" }],
     nodes: [
-      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
-      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId },
-      { id: "n3", type: "end", name: "结束", stageId: "s1", expertId },
+      {
+        id: "n1",
+        type: "start",
+        name: "开始",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
+      {
+        id: "n2",
+        type: "agent",
+        name: "实现",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
+      {
+        id: "n3",
+        type: "end",
+        name: "结束",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
     ],
     edges: [
       { id: "e1", from: "n1", to: "n2", kind: "seq" },

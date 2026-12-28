@@ -34,6 +34,13 @@ function graphLinear(expertId: string): WorkflowGraph {
   };
 }
 
+function graphWithReset(expertId: string): WorkflowGraph {
+  const graph = graphLinear(expertId);
+  graph.nodes[0] = { ...graph.nodes[0]!, resetContextOnReentry: true };
+  graph.nodes[1] = { ...graph.nodes[1]!, resetContextOnReentry: false };
+  return graph;
+}
+
 function graphWithSplit(expertId: string): WorkflowGraph {
   return {
     stages: [{ id: "s1", name: "设计" }],
@@ -140,6 +147,22 @@ describe("SCN-0301 运行启动与节点推进", () => {
     expect(task.taskSpacePath).toBe(detail.body.taskSpacePath);
     expect(task.prompt).toContain("把需求实现成代码");
     expect(task.prompt).toContain(detail.body.taskSpacePath);
+  });
+
+  test("启动冻结快照保留节点 resetContextOnReentry，运行详情读回一致", async () => {
+    const fixture = await createRunFixture(ctx, graphWithReset);
+    const started = await startRun(ctx, fixture, {
+      workspacePath: "/work/run-reset-snapshot",
+      intentMarkdown: "快照保留节点字段",
+    });
+    expect(started.status).toBe(201);
+    const detail = await getRun(ctx, started.body.runId as string);
+    expect(detail.status).toBe(200);
+    expect(
+      detail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false, false]);
   });
 
   test("TC-RUN-002 首节点成功结算后自动派发 seq 后继，run 保持 running", async () => {

@@ -69,6 +69,7 @@ export function analyzeTopology(graph: WorkflowGraph): ValidationIssue[] {
   checkCycle(index, issues);
   checkRollbacks(index, issues);
   checkFanout(index, issues);
+  checkResetContextOnReentry(index, issues);
   return issues;
 }
 
@@ -210,6 +211,18 @@ function checkFanoutNode(
   const source = incoming.length === 1 ? index.nodes.get(incoming[0]?.from ?? "") : undefined;
   if (source?.type !== "split") {
     addIssue(issues, "fanout_requires_split", index.nodePath(node.id), "fanout 的唯一前驱必须是 split");
+  }
+}
+
+function checkResetContextOnReentry(index: TopologyIndex, issues: ValidationIssue[]): void {
+  for (const node of index.graph.nodes) {
+    if (node.type !== "confirm" || node.resetContextOnReentry !== true) continue;
+    addIssue(
+      issues,
+      "reset_context_not_applicable",
+      `${index.nodePath(node.id)}.resetContextOnReentry`,
+      "confirm 节点不支持重入重置上下文",
+    );
   }
 }
 

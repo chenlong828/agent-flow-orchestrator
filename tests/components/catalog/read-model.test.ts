@@ -282,6 +282,22 @@ describe("catalog 只读组合", () => {
     expect(narrowed).toEqual({ items: [], total: 0, limit: 50, offset: 0 });
   });
 
+  test("工作流列表/详情经读模型透传节点 resetContextOnReentry", async () => {
+    const expert = await createExpert();
+    const graph = graphForExpert(expert.id);
+    graph.nodes[0] = { ...graph.nodes[0]!, resetContextOnReentry: true };
+    const created = await ctx.workflowService.create({
+      name: "目录流程",
+      type: "研发",
+      graph,
+    });
+
+    const detail = await ctx.catalog.getWorkflow(created.id);
+    expect(detail.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([true, false]);
+    const page = await ctx.catalog.listWorkflows({ page: normalizePageQuery() });
+    expect(page.items[0]).toMatchObject({ id: created.id, name: "目录流程" });
+  });
+
   test("引用投影对三类资产返回同源摘要，无引用返回空数组", async () => {
     const harness = await createHarness();
     const tool = await createTool(harness.id);

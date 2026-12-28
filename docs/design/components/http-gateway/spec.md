@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -672,7 +672,7 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 **`WorkflowGraph`**：`{stages: Stage[], nodes: WorkflowNode[], edges: WorkflowEdge[], viewport?: object}`；节点/阶段/边 ID 是工作流内稳定字符串，不是 UUID。`viewport` / `layout` 是前端画布对象，后端只要求 JSON 对象并原样存取，不解释 `x/y/width/height/zoom`；详细结构由 `dsl.schema.json` 定义。
 
 - `Stage`：`{id,name,description?,layout?:object}`。
-- `WorkflowNode`：`{id,type,name,stageId:string|null,expertId:string|null,layout?:object}`；`type` 为 `start|end|agent|review|confirm|fanout|fanin`。
+- `WorkflowNode`：`{id,type,name,stageId:string|null,expertId:string|null,resetContextOnReentry?:boolean,layout?:object}`；`type` 为 `start|end|agent|review|confirm|fanout|fanin`。`resetContextOnReentry` 缺省 `false`（回退重入时继续上一轮 session，不重置）；`true` 表示回退重入时以新 session 重新开始；`confirm` 节点不得为 `true`（`reset_context_not_applicable`），非布尔值按 `graph_shape` 拒绝。
 - `WorkflowEdge`：`{id,from,to,kind}`；`kind` 为 `seq|rollback`。
 - DSL 顶层 `layout.viewport` 与 `WorkflowGraph.viewport` 双向映射；只用于展示，不参与执行语义。
 

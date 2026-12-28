@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-10-30
+updated: 2026-12-27
 flow: FLOW-WF-PORTFOLIO-001
 scenario: SCN-0101
 domain: 工作流编排
@@ -74,7 +74,7 @@ externalRefs:
 
 1. 列表、检索、详情：按类型、名称过滤；详情返回当前定义、节点数和阶段数；不返回工作流版本、发布状态；B4 前不提供 `lastRun`。
 2. 新建：名称、类型必填，描述可省略；必须同时提交合法图，初始 `revision=1`；空图或图校验失败 400。
-3. 复制：以现有工作流生成新工作流；校验源图后复制，节点/阶段/边 ID 保留；原工作流不变；默认名为 `{源名称} 副本`。
+3. 复制：以现有工作流生成新工作流；校验源图后复制，节点/阶段/边 ID 与节点 `resetContextOnReentry` 字段保留；原工作流不变；默认名为 `{源名称} 副本`。
 4. 改名、改类型、改描述：按 `revision`/`If-Match` 更新元数据；类型可改。
 5. 删除：被未终态 run 引用时返回 `409 referenced`；只有终态 run 引用时允许删除，历史 run 读自己的 `workflowRefId`/`workflowName`/`graph` 快照。
 6. 结束：返回工作流记录或删除结果。
@@ -105,7 +105,7 @@ externalRefs:
 | 角色 | 测试 ID | 断言 |
 |---|---|---|
 | R1 | `TC-WFP-001` | 列表按名称/类型过滤；详情返回当前图、节点/阶段计数，不返回版本/发布字段 |
-| R2 | `TC-WFP-002` | 复制有效图，节点/阶段/边 ID 保留；源工作流 revision 不变 |
+| R2 | `TC-WFP-002` | 复制有效图，节点/阶段/边 ID 与节点 `resetContextOnReentry` 字段保留；源工作流 revision 不变 |
 | R3 | `TC-WFP-003` | 改名/改类型按 revision 生效；删除后详情 404 |
 | N1 | `TC-WFP-004` | 大小写不敏感重名 409；缺 `If-Match` 428 |
 
@@ -115,4 +115,5 @@ externalRefs:
 
 - 不覆盖图编辑、DSL 交换、版本/发布和运行；图编辑与校验在 `SCN-0102`，交换在 `SCN-0103`。
 - 删除保护只在 B4 有实例后生效；B3 只验证无引用删除。
-- 复制范围已定：只复制图，节点 ID 保留；名称冲突自动后缀，最多 99 次。
+- 复制范围已定：只复制图，节点 ID 与节点字段保留（含 `resetContextOnReentry`）；名称冲突自动后缀，最多 99 次。
+- 节点字段的校验、缺省归一化与旧数据兼容在 `SCN-0102` 覆盖；整体包与 DSL 往返分别在 `SCN-0104`/`SCN-0103` 覆盖。

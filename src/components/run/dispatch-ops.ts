@@ -61,7 +61,11 @@ async function composeDispatchPrompt(
   run: RunRow,
   node: WorkflowNode,
   expert: PromptExpert & { skillIds: readonly string[] },
-  extras: { entry?: PromptEntry; confirmation?: PromptConfirmation },
+  extras: {
+    entry?: PromptEntry;
+    confirmation?: PromptConfirmation;
+    includeExpertBlock: boolean;
+  },
 ): Promise<string> {
   const { deps, store } = core;
   const initialInputs = await store.listBoundInputs(deps.db, run.id);
@@ -71,6 +75,7 @@ async function composeDispatchPrompt(
     expert,
     taskSpacePath: run.task_space_path,
     hasSkills: expert.skillIds.length > 0,
+    includeExpertBlock: extras.includeExpertBlock,
     ...(initialInputs.length === 0
       ? {}
       : {
@@ -100,16 +105,25 @@ async function dispatchNode(
   }
   const expert = await deps.expertRead.get(node.expertId);
   const entry = await resolveEntry(store, deps.db, graphFor(run), run, row);
+  // 回退重入节点若配置重置上下文：不读取/不携带上一轮 session，以新 session 派发，也不触发 session_missing。
+  // 人工确认续跑（options.confirmation）与超时续跑（options.resumeSessionId）不受该字段影响。
+  const resetReentry =
+    entry !== undefined &&
+    options.confirmation === undefined &&
+    options.resumeSessionId === undefined &&
+    node.resetContextOnReentry === true;
   // 回退重跑续跑该节点上一轮的 session；不存在属于不变量破坏，直接让 run 失败。
-  const resumeSessionId =
-    options.resumeSessionId ?? (await resolveReentrySession(store, deps.db, run, row)) ?? undefined;
-  if (entry !== undefined && resumeSessionId === undefined) {
+  const resumeSessionId = resetReentry
+    ? undefined
+    : options.resumeSessionId ?? (await resolveReentrySession(store, deps.db, run, row)) ?? undefined;
+  if (!resetReentry && entry !== undefined && resumeSessionId === undefined) {
     await failMissingSession(core, run, node, row);
     return;
   }
   const prompt = await composeDispatchPrompt(core, run, node, expert, {
     ...(entry === undefined ? {} : { entry }),
     ...(options.confirmation === undefined ? {} : { confirmation: options.confirmation }),
+    includeExpertBlock: resumeSessionId === undefined,
   });
   const resultSignal = signalForNode(node.type);
   const confirmationSignal = confirmationForNode(node.type);

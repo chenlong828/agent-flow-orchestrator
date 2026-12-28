@@ -65,7 +65,7 @@ updated: 2026-12-23
 - `hidden` 布尔，默认 `false`；只允许对 `done` 运行置 `true`，取消隐藏不限制状态。它不参与 run 状态判定、节点推进、实例占用、归档与结果结算，只影响列表默认过滤；隐藏运行仍可按 `runId` 读取详情。
 - 列表缺省只返回 `hidden=false` 的运行；`hidden=true` 只返回已隐藏，`hidden=all` 返回两者。可见性过滤与 `workflowId`、多个 `state`、`limit/offset` 在同一 SQL 查询内叠加，`total` 为过滤后的总数。
 - 结果前置：`P-02` 到达时该 `taskId+attempt` 必须有通过校验的 `run_artifact(kind=session_log)`，否则不接受。
-- `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。
+- `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑默认取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。例外：回退重入节点快照中 `resetContextOnReentry === true` 时不读取/不携带上一轮 `resumeSessionId`，以新 session 派发且不因上一轮缺 session 失败（见 §4.4、§4.5）；确认点续跑与超时续跑不受该字段影响。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
 - 列表预览 `intentPreview` 是 `intent_markdown` 的只读派生，不落库、不是第二真相；生成规则见 §4.11。
 - **同一 `instance_id` 同一时刻最多一个 `running` run**（部分唯一索引兜底）；可以有多个 `queued` / `waiting_confirm` / `waiting_resume` run。`running` 表示该 run 已取得工作区执行位并把当前节点任务交给调度器，不等于 client 已经开跑。
@@ -462,8 +462,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
   - `review`：`评审节点仅在「必须澄清已 accepted 需求/契约口径，且该口径直接决定 verdict」时调用 mcp__agentflow__confirm；不得把评审判断本身交给人，不得用 confirm 代替 review_verdict；一次一个问题；回答后仍须自行提交 verdict。`
 - 专家块空字段整行省略；`职责范围` 单独起行后原样输出 Markdown，不再拆成「职责 / 验证顺序 / 注意事项」三行。技能清单与使用顺序不进 prompt（清单由 DSH 技能目录注入，顺序只作人工查看）；prompt 只用节点专家的 `skillIds` 是否为空决定要不要输出「跟随Skill执行」，不列技能名。
 - `[本次进入]` 块只在回退重跑时出现：`run_node.enter_reason` 只存指针 `{kind, from, fromVisit}`，理由正文按指针回查被驳回行的 `verdict`，不复制第二份；head 写明「本节点第 <visit> 次进入」；confirm 驳回渲染成「人工在「<节点>」节点驳回」+「驳回意见」。
-- **专家块只在首次进入输出**。回退重跑（`entry` 存在）与人工确认续跑（`confirmation` 存在）复用该节点上一轮 session，专家上下文已在 session 内；prompt 只保留任务头与本次增量块，不再拼专家块。Skill 集仍按节点专家的 `skillIds` 随任务下发。
-- 回退重跑取同节点 `visit-1` 行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空属于不变量破坏 → 当前节点 `failed(session_missing)`、run 失败，不新建 session 降级。
+- **专家块在本次派发为新 session 时输出**。首次进入输出；回退重跑（`entry` 存在）且节点 `resetContextOnReentry` 未开启（缺省/`false`）复用上一轮 session、与人工确认续跑（`confirmation` 存在）一样不拼专家块；开启重置的回退重入使用新 session，重新装配 `[专家]` 块并保留任务头、输出要求、确认通道、初始资料与 `[本次进入]`（专家块仍位于增量块之后、前有空行，与首次进入一致）。Skill 集仍按节点专家的 `skillIds` 随任务下发。`composeNodePrompt` 增加可选 `includeExpertBlock?: boolean` 显式控制专家块，缺省沿用 `entry === undefined && confirmation === undefined`；派发层按是否新 session 显式传入。
+- 回退重跑默认（缺省/`false`）取同节点 `visit-1` 行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空属于不变量破坏 → 当前节点 `failed(session_missing)`、run 失败，不新建 session 降级。回退重入节点 `resetContextOnReentry === true` 时不读取上一轮 `session_id`、不传 `resumeSessionId`、不触发 `session_missing`，由执行面新建 session；结果回传的新 session 标识写入本轮（新 `visit`）`run_node.session_id`，旧 `visit` 行不变。节点字段取自启动时冻结的 `graph_snapshot`，仅覆盖回退重入，确认点续跑与超时续跑不变。
 
 - 不注入上游节点的消息正文；跨节点上下文靠 task-space 文件。
 - `confirm` 不组装 prompt、不入队。
@@ -475,7 +475,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 1. `review` 结果结算只取 `TaskResult.signals` 中最后一个合法的 `review_verdict` 信号（`verdict` 必须是 `pass`/`fail`）；没有合法信号 → `run_node(failed, verdict_invalid)`、`run.failed`。`message` 只作叙述，不参与判定。
 2. `pass` → `succeeded` → 推进 seq。
 3. `fail` → `rejected`：在冻结图中找该节点唯一 `rollback` 出边；无 → `run.failed(missing_rollback_edge)`。目标必须是当前节点的祖先（按 seq 入边回溯），否则 `run.failed(invalid_rollback_target)`。
-4. 回退：`current_node_id = 目标节点`，目标节点下次执行时 `visit = 该节点历史最大 visit + 1`；目标到 `review` 之间的节点依次重跑，各自 `visit+1`，新行写入同一个 `enter_reason` 指针（指向被驳回行），派发时渲染成 prompt 的 `[本次进入]` 块。每个重跑节点取自己 `visit-1` 行的 `session_id` 作为 `resumeSessionId` 续跑；review 节点自身重入时同样续跑自己的上一轮 session。上一轮 `session_id` 缺失 → 当前节点 `failed(session_missing)`、run 失败，不新建 session。
+4. 回退：`current_node_id = 目标节点`，目标节点下次执行时 `visit = 该节点历史最大 visit + 1`；目标到 `review` 之间的节点依次重跑，各自 `visit+1`，新行写入同一个 `enter_reason` 指针（指向被驳回行），派发时渲染成 prompt 的 `[本次进入]` 块。每个重跑节点默认取自己 `visit-1` 行的 `session_id` 作为 `resumeSessionId` 续跑；review 节点自身重入时同样续跑自己的上一轮 session。节点快照 `resetContextOnReentry === true` 时该节点改为以新 session 进入（不传 `resumeSessionId`、不读取上一轮 session、重新拼专家块，见 §4.4），不影响回退目标、路径、`visit` 与 `enter_reason` 指针。上一轮 `session_id` 缺失仅在节点未开启重置时导致当前节点 `failed(session_missing)`、run 失败；开启重置时不因上一轮缺 session 失败。回退路径上各重入节点按自身配置独立生效、互不传递。
 5. 轮次上限：任一节点本次 `visit > run.max_node_visits`（默认 5）→ `run.failed(visit_limit_exceeded)`，不再入队。
 6. `confirm` 决策：`pass` → `succeeded` → 推进；`reject` → `rejected` → 按第 3–5 条回退。
 7. `review` 派发时 `TaskRequest.resultSignal.kind = "review_verdict"`，并额外下发 `TaskRequest.confirmation`（`kind=confirmation_request`、`required=false`）；schema 见 §4.9。
@@ -490,7 +490,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 结果 `cancelled` | `failed(cancelled)` | `cancelled`（若由 cancel 触发） | 不再推进 |
 | review_verdict 缺失/非法 | `failed(verdict_invalid)` | `failed` | 停在此节点 |
 | 回边缺失/目标非法 | `failed` | `failed` | 保存校验应已拦截，运行期兜底 |
-| 回退重跑缺少上一轮 session | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
+| 回退重跑缺少上一轮 session（节点未开启重置） | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
+| 回退重跑开启 `resetContextOnReentry` | 新 session 派发 | — | 不读取上一轮 session，不触发 `session_missing`；正常新建 session |
 | 推进异常（结果已结算） | 保持已结算状态 | `failed(advance_failed)` | 不回滚结果；`P-02` 仍返回 `accepted=true`，client 不重报 |
 | 轮次用尽 | `failed(visit_limit_exceeded)` | `failed` | 停在此节点 |
 | 取消 | 当前节点 `failed(cancelled)` | `cancelled` | 节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，不取消同工作区其他 run；随后触发工作区选择 |
@@ -583,7 +584,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 推进 | 首节点成功→当前 run 继续并派发后继；`end` 成功→`done(succeeded)`；无出边→`failed` |
 | 队列与人工等待 | 同工作区一个 `running` + 多个 `queued`；`waiting_confirm` / `waiting_resume` 释放执行位；已答复按答复时间优先、当前 run 继续、无答复 FIFO；选中节点不中途让出；取消排队 run 不影响运行中的 run |
 | 等待与边界 | 同工作区没有就绪 run 时等待；不同工作区独立选择 |
-| 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；回退重跑续跑各自上一轮 session，prompt 只带 `[本次进入]` 不带专家块；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
+| 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；回退重跑默认续跑各自上一轮 session，prompt 只带 `[本次进入]` 不带专家块；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
+| 重入上下文重置 | 回退重入节点 `resetContextOnReentry=true` 时任务不带 `resumeSessionId`、prompt 含 `[专家]` 与 `[本次进入]`、不因上一轮缺 session 失败；默认继续行为不变；回退路径混合配置逐节点生效；`review` 自身重入、`start` 作为回退目标正确；确认点续跑与超时续跑即使字段为 true 仍沿用原 session/原 prompt |
 | 轮次 | `visit > max_node_visits` → `failed(visit_limit_exceeded)`，不再入队 |
 | 确认 | `waiting_confirm` 无任务；pass 推进、reject 回退；`auto_confirm` 不等待；非 `waiting_confirm` 决策 409；review 确认 → `waiting_confirm`，pass/reject 续跑同一 session、prompt 不含专家块，之后仍由评审提交 verdict |
 | 日志 | 缺日志报结果 409 且不结算；补传后接受；同内容重复 200 `unchanged`、异内容后到覆盖 200 `replaced`；超限 413 |

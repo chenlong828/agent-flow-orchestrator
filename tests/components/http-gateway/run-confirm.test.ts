@@ -48,6 +48,24 @@ function graphConfirmRollback(expertId: string): WorkflowGraph {
   };
 }
 
+function graphConfirmRollbackReset(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId, resetContextOnReentry: true },
+      { id: "n3", type: "confirm", name: "确认", stageId: "s1", expertId: null },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
 function graphReviewRollbackThroughConfirm(expertId: string): WorkflowGraph {
   return {
     stages: [{ id: "s1", name: "设计" }],
@@ -256,6 +274,74 @@ describe("SCN-0303 人工确认与运行控制", () => {
     const done = await getRun(ctx, runId);
     expect(done.body.state).toBe("done");
     expect(done.body.outcome).toBe("succeeded");
+  });
+
+  test("TC-RUN-055 confirm 驳回回退路径：开启重置的节点新 session + 专家块，confirm 不派发且不得配置 true", async () => {
+    const fixture = await createRunFixture(ctx, graphConfirmRollbackReset);
+    const started = await startRun(ctx, fixture, { workspacePath: "/work/confirm-reject-reset" });
+    const runId = started.body.runId as string;
+    await completeNextTask(ctx, fixture.token, "n1 完成");
+    await completeNextTask(ctx, fixture.token, "n2 完成");
+    let detail = await getRun(ctx, runId);
+    expect(detail.body.state).toBe("waiting_confirm");
+    expect(
+      detail.body.nodes.find((node: any) => node.nodeId === "n3" && node.visit === 1).taskId,
+    ).toBeNull();
+    expect(await nextTask(ctx, fixture.token)).toBeNull();
+
+    const rejected = await decide(runId, "n3", "reject", "返工");
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.state).toBe("running");
+    expect(
+      rejected.body.nodes.find((node: any) => node.nodeId === "n3" && node.visit === 1),
+    ).toMatchObject({ state: "rejected", taskId: null });
+
+    const retryTask = (await nextTask(ctx, fixture.token))!;
+    expect(retryTask.nodeId).toBe("n2");
+    expect(retryTask.resumeSessionId).toBeUndefined();
+    expect(retryTask.prompt).toContain(
+      "[本次进入] 人工在「确认」节点驳回，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(retryTask.prompt).toContain("驳回意见：返工\n\n[专家]\n名称：");
+    expect(retryTask.prompt).not.toContain("[人工确认]");
+
+    await uploadSessionLog(ctx, fixture.token, retryTask.taskId, retryTask.attempt);
+    const rerun = await reportTask(ctx, fixture.token, retryTask, "succeeded", "返工完成", {
+      sessionId: "session-n2-v2",
+    });
+    expect(rerun.status).toBe(200);
+    detail = await getRun(ctx, runId);
+    expect(detail.body.state).toBe("waiting_confirm");
+    expect(detail.body.currentNodeId).toBe("n3");
+    const secondConfirm = detail.body.nodes.find(
+      (node: any) => node.nodeId === "n3" && node.visit === 2,
+    );
+    expect(secondConfirm.state).toBe("waiting_confirm");
+    expect(secondConfirm.taskId).toBeNull();
+    expect(secondConfirm.enterReason).toMatchObject({ kind: "confirm_reject", fromVisit: 1 });
+    expect(await nextTask(ctx, fixture.token)).toBeNull();
+
+    // confirm 节点不允许配置 resetContextOnReentry=true（定义校验拒绝）。
+    const badGraph = graphConfirmRollbackReset(fixture.expertId);
+    badGraph.nodes[2] = { ...badGraph.nodes[2]!, resetContextOnReentry: true };
+    const bad = await call(ctx.app, "POST", "/api/v1/workflows", {
+      body: {
+        name: `非法确认重置-${Date.now()}`,
+        type: "研发",
+        description: "",
+        graph: badGraph,
+      },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.issues).toEqual(
+      expect.arrayContaining([
+        {
+          code: "reset_context_not_applicable",
+          path: "graph.nodes[2].resetContextOnReentry",
+          message: "confirm 节点不支持重入重置上下文",
+        },
+      ]),
+    );
   });
 
   test("TC-RUN-012 取消下发 cancelInstances 电平、重复取消幂等，非 waiting_confirm 决策 409", async () => {

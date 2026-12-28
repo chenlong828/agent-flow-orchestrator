@@ -8,9 +8,31 @@ function graphFor(expertId: string) {
   return {
     stages: [{ id: "s1", name: "设计", layout: { x: 10, y: 20 } }],
     nodes: [
-      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId, layout: { x: 10, y: 20 } },
-      { id: "n2", type: "confirm", name: "确认", stageId: "s1", expertId: null },
-      { id: "n3", type: "end", name: "结束", stageId: "s1", expertId },
+      {
+        id: "n1",
+        type: "start",
+        name: "开始",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: true,
+        layout: { x: 10, y: 20 },
+      },
+      {
+        id: "n2",
+        type: "confirm",
+        name: "确认",
+        stageId: "s1",
+        expertId: null,
+        resetContextOnReentry: false,
+      },
+      {
+        id: "n3",
+        type: "end",
+        name: "结束",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
     ],
     edges: [
       { id: "e1", from: "n1", to: "n2", kind: "seq" },
@@ -86,6 +108,11 @@ describe("SCN-0101 工作流组合管理", () => {
       "n2",
       "n3",
     ]);
+    expect(
+      copiedDetail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false, false]);
     expect(sourceDetail.body.revision).toBe(1);
   });
 
@@ -139,6 +166,11 @@ describe("SCN-0102 工作流编辑与校验", () => {
 
     const detail = await call(ctx.app, "GET", `/api/v1/workflows/${created.id}`);
     expect(detail.body.graph).toEqual(graph);
+    expect(
+      detail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false, false]);
     expect(detail.body.graph.stages[0].layout).toEqual({ x: 10, y: 20 });
     expect(detail.body.graph.nodes[0].layout).toEqual({ x: 10, y: 20 });
     expect(detail.body.graph.viewport).toEqual({ x: 120, y: 80, zoom: 0.75, extra: true });
@@ -170,6 +202,44 @@ describe("SCN-0102 工作流编辑与校验", () => {
     });
     expect(badViewport.status).toBe(400);
     expect(badViewport.body.error.code).toBe("validation_error");
+
+    const badReset = graphFor(expert.id);
+    (badReset.nodes[0] as unknown as Record<string, unknown>).resetContextOnReentry = "true";
+    const badResetResponse = await call(
+      ctx.app,
+      "PUT",
+      `/api/v1/workflows/${created.id}/definition`,
+      { body: { graph: badReset }, headers: withRevision(1) },
+    );
+    expect(badResetResponse.status).toBe(400);
+    expect(badResetResponse.body.error.details.issues).toEqual(
+      expect.arrayContaining([
+        {
+          code: "graph_shape",
+          path: "graph.nodes[0].resetContextOnReentry",
+          message: "必须是布尔值",
+        },
+      ]),
+    );
+
+    const confirmTrue = graphFor(expert.id);
+    confirmTrue.nodes[1] = { ...confirmTrue.nodes[1]!, resetContextOnReentry: true };
+    const confirmTrueResponse = await call(
+      ctx.app,
+      "PUT",
+      `/api/v1/workflows/${created.id}/definition`,
+      { body: { graph: confirmTrue }, headers: withRevision(1) },
+    );
+    expect(confirmTrueResponse.status).toBe(400);
+    expect(confirmTrueResponse.body.error.details.issues).toEqual(
+      expect.arrayContaining([
+        {
+          code: "reset_context_not_applicable",
+          path: "graph.nodes[1].resetContextOnReentry",
+          message: "confirm 节点不支持重入重置上下文",
+        },
+      ]),
+    );
 
     const detail = await call(ctx.app, "GET", `/api/v1/workflows/${created.id}`);
     expect(detail.body.revision).toBe(1);
@@ -249,6 +319,11 @@ describe("SCN-0103 工作流定义交换", () => {
     expect(exported.body.stages).toHaveLength(1);
     expect(exported.body.nodes).toHaveLength(3);
     expect(exported.body.edges).toHaveLength(2);
+    expect(
+      exported.body.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false, false]);
     expect(exported.body.id).toBeUndefined();
     expect(exported.body.revision).toBeUndefined();
     expect(exported.body.createdAt).toBeUndefined();
@@ -296,6 +371,11 @@ describe("SCN-0103 工作流定义交换", () => {
 
     const detail = await call(ctx.app, "GET", `/api/v1/workflows/${imported.body.workflow.id}`);
     expect(detail.body.graph.nodes.find((node: { id: string }) => node.id === "n1").expertId).toBeNull();
+    expect(
+      detail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([false, false]);
 
     const list = await call(ctx.app, "GET", "/api/v1/workflows?q=外部");
     expect(list.body.total).toBe(1);

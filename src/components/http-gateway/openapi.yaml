@@ -5041,6 +5041,10 @@ components:
           format: uuid
           nullable: true
           description: 绑定专家 ID；按节点矩阵必填或禁止。
+        resetContextOnReentry:
+          type: boolean
+          default: false
+          description: 回退重入时是否重置本节点执行上下文；缺省 false 表示继续上一轮 session，true 表示以新 session 重新开始；confirm 节点不得为 true。
         layout:
           type: object
           additionalProperties: true

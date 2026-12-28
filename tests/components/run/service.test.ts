@@ -63,6 +63,113 @@ function graphConfirm(expertId: string): WorkflowGraph {
   };
 }
 
+function graphLinearWithReset(expertId: string, resetOnN2: boolean): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      {
+        id: "n2",
+        type: "agent",
+        name: "实现",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: resetOnN2,
+      },
+      { id: "n3", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+    ],
+  };
+}
+
+function graphReviewReset(
+  expertId: string,
+  options: { target?: boolean; review?: boolean } = {},
+): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      {
+        id: "n2",
+        type: "agent",
+        name: "实现",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: options.target ?? false,
+      },
+      {
+        id: "n3",
+        type: "review",
+        name: "审核",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: options.review ?? false,
+      },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
+function graphReviewRollbackStart(expertId: string, startReset: boolean): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      {
+        id: "n1",
+        type: "start",
+        name: "开始",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: startReset,
+      },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId },
+      { id: "n3", type: "review", name: "审核", stageId: "s1", expertId },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n1", kind: "rollback" },
+    ],
+  };
+}
+
+function graphConfirmReset(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      {
+        id: "n2",
+        type: "agent",
+        name: "实现",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: true,
+      },
+      { id: "n3", type: "confirm", name: "确认", stageId: "s1", expertId: null },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
 type FakeSchedulerOptions = {
   clientId?: string;
   capabilities?: string[];
@@ -569,6 +676,371 @@ describe("CMP-run-orchestrator 判定与回退", () => {
     expect(detail.state).toBe("done");
     expect(detail.outcome).toBe("failed");
     expect(detail.nodes.find((n) => n.nodeId === "n3")?.state).toBe("failed");
+  });
+});
+
+describe("CMP-run-orchestrator 回退重入上下文重置", () => {
+  async function failReview(
+    h: Awaited<ReturnType<typeof makeHarness>>,
+    runId: string,
+    options: {
+      n1Session?: string | null;
+      n2Session?: string | null;
+      reviewSession?: string;
+      reason?: string;
+    } = {},
+  ) {
+    const n1Task = await dispatchedTaskId(h.runService, runId);
+    await attachLog(h.runService, n1Task);
+    await report(
+      h.runService,
+      h.clientId,
+      n1Task,
+      "succeeded",
+      "step-0",
+      options.n1Session === null ? undefined : options.n1Session ?? "session-n1-v1",
+    );
+    const n2Task = await dispatchedTaskId(h.runService, runId);
+    const firstN2 = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    await attachLog(h.runService, n2Task);
+    await report(
+      h.runService,
+      h.clientId,
+      n2Task,
+      "succeeded",
+      "step-1",
+      options.n2Session === null ? undefined : options.n2Session ?? "session-n2-v1",
+    );
+    const reviewTask = await dispatchedTaskId(h.runService, runId);
+    const firstReview = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    await attachLog(h.runService, reviewTask);
+    const reason = options.reason ?? "再改";
+    await report(
+      h.runService,
+      h.clientId,
+      reviewTask,
+      "succeeded",
+      `审核意见：${reason}`,
+      options.reviewSession ?? "session-review-v1",
+      [{
+        seq: 1,
+        at: "2026-11-18T00:00:00.000Z",
+        kind: "review_verdict",
+        data: { verdict: "fail", reason },
+      }],
+    );
+    return { n1Task, n2Task, firstN2, reviewTask, firstReview };
+  }
+
+  test("开启重置的回退重入：新 session + 专家块 + 本次进入，旧 visit 行不变；review 未开启仍续跑", async () => {
+    const skill = await ctx.skillService.create({
+      name: `重入技能-${Math.random().toString(16).slice(2, 8)}`,
+      categoryCode: "coding",
+      description: "用于验证重置重入的 Skill 集下发",
+    });
+    const h = await makeHarness(
+      (expertId) => graphReviewReset(expertId, { target: true, review: false }),
+      "/work/reentry-reset",
+      {},
+      [skill.id],
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-reset",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    const { firstN2 } = await failReview(h, run.runId);
+
+    const detail = await h.runService.get(run.runId);
+    expect(detail.state).toBe("running");
+    expect(detail.outcome).toBeNull();
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n2");
+    expect(retry.resumeSessionId).toBeUndefined();
+    expect(retry.skillIds).toEqual([skill.id]);
+    expect(retry.skillIds).toEqual(firstN2.skillIds);
+    expect(retry.prompt).toContain("[agent-flow工作流任务]");
+    expect(retry.prompt).toContain("[确认通道]");
+    expect(retry.prompt).toContain("[输出要求] 无特别要求，跟随Skill执行。");
+    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(retry.prompt).toContain("驳回理由：再改\n\n[专家]\n名称：");
+    expect(retry.prompt).not.toContain("[人工确认]");
+
+    const retryTaskId = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, retryTaskId);
+    await report(h.runService, h.clientId, retryTaskId, "succeeded", "step-2", "session-n2-v2");
+    const rows = await ctx.db.query<{ visit: number; session_id: string | null }>(
+      "select visit, session_id from run_node where run_id = $1 and node_id = $2 order by visit",
+      [run.runId, "n2"],
+    );
+    expect(rows).toEqual([
+      { visit: 1, session_id: "session-n2-v1" },
+      { visit: 2, session_id: "session-n2-v2" },
+    ]);
+
+    // 混合配置：回退路径上的 review 未开启重置，仍续跑自己的上一轮 session，且不拼专家块。
+    const reviewRetry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(reviewRetry.nodeId).toBe("n3");
+    expect(reviewRetry.resumeSessionId).toBe("session-review-v1");
+    expect(reviewRetry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(reviewRetry.prompt).not.toContain("[专家]");
+    expect(reviewRetry.resultSignal?.kind).toBe("review_verdict");
+  });
+
+  test("开启重置的回退重入上一轮缺 session：不触发 session_missing，正常新建派发", async () => {
+    const h = await makeHarness(
+      (expertId) => graphReviewReset(expertId, { target: true }),
+      "/work/reentry-reset-missing",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-reset-missing",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    await failReview(h, run.runId, { n2Session: null });
+
+    const detail = await h.runService.get(run.runId);
+    expect(detail.state).toBe("running");
+    expect(detail.outcome).toBeNull();
+    expect(detail.error).toBeNull();
+    const retried = detail.nodes.find((n) => n.nodeId === "n2" && n.visit === 2);
+    expect(retried?.state).toBe("dispatched");
+    expect(retried?.error).toBeNull();
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n2");
+    expect(retry.resumeSessionId).toBeUndefined();
+    expect(retry.prompt).toContain("[专家]");
+    expect(retry.prompt).toContain("[本次进入]");
+
+    const retryTaskId = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, retryTaskId);
+    await report(h.runService, h.clientId, retryTaskId, "succeeded", "step-2", "session-n2-new");
+    const rows = await ctx.db.query<{ visit: number; session_id: string | null }>(
+      "select visit, session_id from run_node where run_id = $1 and node_id = $2 order by visit",
+      [run.runId, "n2"],
+    );
+    expect(rows).toEqual([
+      { visit: 1, session_id: null },
+      { visit: 2, session_id: "session-n2-new" },
+    ]);
+  });
+
+  test("回退路径混合配置：目标继续续跑上一轮 session，review 开启重置以新 session 重新装配", async () => {
+    const h = await makeHarness(
+      (expertId) => graphReviewReset(expertId, { target: false, review: true }),
+      "/work/reentry-mixed",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-mixed",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    await failReview(h, run.runId);
+
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n2");
+    expect(retry.resumeSessionId).toBe("session-n2-v1");
+    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(retry.prompt).not.toContain("[专家]");
+
+    const retryTaskId = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, retryTaskId);
+    await report(h.runService, h.clientId, retryTaskId, "succeeded", "step-2", "session-n2-v2");
+    const reviewRetry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(reviewRetry.nodeId).toBe("n3");
+    expect(reviewRetry.resumeSessionId).toBeUndefined();
+    expect(reviewRetry.prompt).toContain(
+      "[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(reviewRetry.prompt).toContain("驳回理由：再改\n\n[专家]\n名称：");
+    expect(reviewRetry.resultSignal?.kind).toBe("review_verdict");
+  });
+
+  test("start 作为回退目标：开启重置时保留启动诉求原文与专家块，上一轮缺 session 也不失败", async () => {
+    const h = await makeHarness(
+      (expertId) => graphReviewRollbackStart(expertId, true),
+      "/work/reentry-start-reset",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-start-reset",
+      intentMarkdown: "实现登录接口",
+      actor: null,
+    });
+    await failReview(h, run.runId, { n1Session: null });
+
+    const detail = await h.runService.get(run.runId);
+    expect(detail.state).toBe("running");
+    expect(detail.error).toBeNull();
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n1");
+    expect(retry.resumeSessionId).toBeUndefined();
+    expect(retry.prompt).toContain("把下面的诉求原文写入 <task-space>/intent.md，再开始执行。");
+    expect(retry.prompt).toContain("[启动诉求原文]");
+    expect(retry.prompt).toContain("实现登录接口");
+    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(retry.prompt).toContain("驳回理由：再改\n\n[专家]\n名称：");
+    expect(retry.prompt).not.toContain("[确认通道]");
+  });
+
+  test("start 作为回退目标：未开启重置时续跑上一轮 session 且不带专家块，仍保留启动诉求原文", async () => {
+    const h = await makeHarness(
+      (expertId) => graphReviewRollbackStart(expertId, false),
+      "/work/reentry-start-continue",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-start-continue",
+      intentMarkdown: "实现登录接口",
+      actor: null,
+    });
+    await failReview(h, run.runId);
+
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n1");
+    expect(retry.resumeSessionId).toBe("session-n1-v1");
+    expect(retry.prompt).toContain("[启动诉求原文]");
+    expect(retry.prompt).toContain("实现登录接口");
+    expect(retry.prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(retry.prompt).not.toContain("[专家]");
+  });
+
+  test("confirm 驳回回退路径：开启重置的目标以新 session + 专家块派发，confirm 仍不派发", async () => {
+    const h = await makeHarness(graphConfirmReset, "/work/reentry-confirm-reset");
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/reentry-confirm-reset",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    const n1Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n1Task);
+    await report(h.runService, h.clientId, n1Task, "succeeded", "step-0", "session-n1-v1");
+    const n2Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n2Task);
+    await report(h.runService, h.clientId, n2Task, "succeeded", "step-1", "session-n2-v1");
+    const waiting = await h.runService.get(run.runId);
+    expect(waiting.state).toBe("waiting_confirm");
+    expect(waiting.nodes.find((n) => n.nodeId === "n3" && n.visit === 1)?.taskId).toBeNull();
+    expect(h.scheduler.enqueued).toHaveLength(2);
+
+    const rejected = await h.runService.decide({
+      runId: run.runId,
+      nodeId: "n3",
+      decision: "reject",
+      comment: "返工",
+      actor: "tester",
+    });
+    expect(rejected.state).toBe("running");
+    const retry = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(retry.nodeId).toBe("n2");
+    expect(retry.resumeSessionId).toBeUndefined();
+    expect(retry.prompt).toContain(
+      "[本次进入] 人工在「确认」节点驳回，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(retry.prompt).toContain("驳回意见：返工\n\n[专家]\n名称：");
+    expect(retry.prompt).not.toContain("[人工确认]");
+    const confirmTasks = await ctx.db.query<{ visit: number; task_id: string | null }>(
+      "select visit, task_id from run_node where run_id = $1 and node_id = $2 order by visit",
+      [run.runId, "n3"],
+    );
+    expect(confirmTasks.every((row) => row.task_id === null)).toBe(true);
+
+    const retryTaskId = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, retryTaskId);
+    await report(h.runService, h.clientId, retryTaskId, "succeeded", "step-2", "session-n2-v2");
+    const again = await h.runService.get(run.runId);
+    expect(again.state).toBe("waiting_confirm");
+    expect(again.currentNodeId).toBe("n3");
+    const secondConfirm = again.nodes.find((n) => n.nodeId === "n3" && n.visit === 2);
+    expect(secondConfirm?.state).toBe("waiting_confirm");
+    expect(secondConfirm?.taskId).toBeNull();
+    expect(h.scheduler.enqueued).toHaveLength(3);
+  });
+
+  test("确认点续跑不受节点重置字段影响：仍续跑当前 session、含人工确认块且不拼专家块", async () => {
+    const h = await makeHarness(
+      (expertId) => graphLinearWithReset(expertId, true),
+      "/work/confirm-reset-true",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/confirm-reset-true",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    const n1Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n1Task);
+    await report(h.runService, h.clientId, n1Task, "succeeded", "step-0", "session-n1-v1");
+    const n2Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n2Task);
+    await report(
+      h.runService,
+      h.clientId,
+      n2Task,
+      "succeeded",
+      "需要人确认",
+      "session-confirm-reset",
+      [{
+        seq: 1,
+        at: "2026-11-18T00:00:00.000Z",
+        kind: "confirmation_request",
+        data: { question: "是否允许修改契约？" },
+      }],
+    );
+    expect((await h.runService.get(run.runId)).state).toBe("waiting_confirm");
+
+    const decided = await h.runService.decide({
+      runId: run.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: "允许",
+      actor: null,
+    });
+    expect(decided.state).toBe("running");
+    const continuation = h.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(continuation.nodeId).toBe("n2");
+    expect(continuation.resumeSessionId).toBe("session-confirm-reset");
+    expect(continuation.prompt).toContain("[人工确认]");
+    expect(continuation.prompt).toContain("人工决定：通过");
+    expect(continuation.prompt).not.toContain("[专家]");
+    expect(continuation.prompt).not.toContain("名称：");
+  });
+
+  test("超时续跑不受节点重置字段影响：同一 task 与同一 session 重开", async () => {
+    const h = await makeHarness(
+      (expertId) => graphLinearWithReset(expertId, true),
+      "/work/timeout-reset-true",
+    );
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/timeout-reset-true",
+      intentMarkdown: "x",
+      actor: null,
+    });
+    const n1Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n1Task);
+    await report(h.runService, h.clientId, n1Task, "succeeded", "step-0", "session-n1-v1");
+    const n2Task = await dispatchedTaskId(h.runService, run.runId);
+    await attachLog(h.runService, n2Task);
+    await report(h.runService, h.clientId, n2Task, "timeout", "超时", "session-timeout-reset");
+    expect((await h.runService.get(run.runId)).state).toBe("waiting_resume");
+
+    const resumed = await h.runService.resumeNode({ runId: run.runId, nodeId: "n2", actor: null });
+    expect(resumed.state).toBe("running");
+    expect(h.scheduler.resumed).toEqual([{ taskId: n2Task, sessionId: "session-timeout-reset" }]);
+    expect(h.scheduler.enqueued).toHaveLength(2);
   });
 });
 

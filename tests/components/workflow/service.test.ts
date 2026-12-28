@@ -150,6 +150,107 @@ describe("工作流定义写入", () => {
     expect((await ctx.workflowRead.get(id)).graph.viewport).toBeUndefined();
   });
 
+  test("resetContextOnReentry：缺省/显式布尔保存回读一致，旧图缺字段可读且保存归一化 false", async () => {
+    const expert = await makeExpert();
+    const graph = graphFor(expert.id);
+    graph.nodes[0] = { ...graph.nodes[0]!, resetContextOnReentry: true };
+    graph.nodes[1] = { ...graph.nodes[1]!, resetContextOnReentry: false };
+    const created = await ctx.workflowService.create({
+      name: "重入重置流程",
+      type: "研发",
+      graph,
+    });
+    const detail = await ctx.workflowRead.get(created.id);
+    expect(detail.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+
+    const toggled = graphFor(expert.id);
+    toggled.nodes[0] = { ...toggled.nodes[0]!, resetContextOnReentry: false };
+    toggled.nodes[1] = { ...toggled.nodes[1]!, resetContextOnReentry: true };
+    await ctx.workflowService.saveDefinition(created.id, 1, { graph: toggled });
+    const saved = await ctx.workflowRead.get(created.id);
+    expect(saved.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
+
+    const legacyGraph = graphFor(expert.id);
+    await ctx.db.query(
+      "update workflow_definition set graph = $1::text::jsonb where workflow_id = $2",
+      [JSON.stringify(legacyGraph), created.id],
+    );
+    const legacy = await ctx.workflowRead.get(created.id);
+    expect(legacy.graph.nodes.every((node) => !("resetContextOnReentry" in node))).toBe(true);
+    const raw = await ctx.db.one<{ graph_text: string }>(
+      "select graph::text as graph_text from workflow_definition where workflow_id = $1",
+      [created.id],
+    );
+    expect(raw?.graph_text).not.toContain("resetContextOnReentry");
+
+    await ctx.workflowService.saveDefinition(created.id, 2, { graph: legacy.graph });
+    const normalized = await ctx.workflowRead.get(created.id);
+    expect(normalized.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  test("resetContextOnReentry 非法值与 confirm true 阻断创建/保存/校验", async () => {
+    const expert = await makeExpert();
+    const badShape = graphFor(expert.id);
+    (badShape.nodes[0] as unknown as Record<string, unknown>).resetContextOnReentry = "true";
+    const shapeIssue = {
+      code: "graph_shape",
+      path: "graph.nodes[0].resetContextOnReentry",
+      message: "必须是布尔值",
+    };
+    await expect(
+      ctx.workflowService.create({ name: "非法布尔", type: "研发", graph: badShape }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([shapeIssue]) },
+    });
+    expect((await ctx.workflowService.validate(badShape)).errors).toContainEqual(shapeIssue);
+
+    const confirmTrue = graphFor(expert.id);
+    confirmTrue.nodes[2] = { ...confirmTrue.nodes[2]!, resetContextOnReentry: true };
+    const confirmIssue = {
+      code: "reset_context_not_applicable",
+      path: "graph.nodes[2].resetContextOnReentry",
+      message: "confirm 节点不支持重入重置上下文",
+    };
+    await expect(
+      ctx.workflowService.create({ name: "确认重置", type: "研发", graph: confirmTrue }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([confirmIssue]) },
+    });
+    expect((await ctx.workflowService.validate(confirmTrue)).errors).toContainEqual(confirmIssue);
+
+    const { id } = await createWithGraph("拒绝确认重置", "研发");
+    await expect(
+      ctx.workflowService.saveDefinition(id, 1, { graph: confirmTrue }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([confirmIssue]) },
+    });
+    expect((await ctx.workflowRead.get(id)).revision).toBe(1);
+
+    const confirmFalse = graphFor(expert.id);
+    confirmFalse.nodes[2] = { ...confirmFalse.nodes[2]!, resetContextOnReentry: false };
+    await expect(
+      ctx.workflowService.create({ name: "确认不重置", type: "研发", graph: confirmFalse }),
+    ).resolves.toMatchObject({ revision: 1 });
+  });
+
   test("形状与拓扑问题阻断保存，不落库", async () => {
     const { id, expertId } = await createWithGraph("校验流程", "研发");
     const invalid = graphFor(expertId);
@@ -277,6 +378,91 @@ describe("复制、导入与读模型", () => {
     ).resolves.toMatchObject({ revision: 2 });
     const rebound = await ctx.workflowRead.get(imported.id);
     expect(rebound.graph.nodes.find((node) => node.id === "n2")?.expertId).toBe(expertId);
+  });
+
+  test("resetContextOnReentry：复制保留字段，DSL 导出/导入往返保留，缺字段与非法值处理", async () => {
+    const expert = await makeExpert();
+    const graph = graphFor(expert.id);
+    graph.nodes[0] = { ...graph.nodes[0]!, resetContextOnReentry: true };
+    graph.nodes[2] = { ...graph.nodes[2]!, resetContextOnReentry: false };
+    const created = await ctx.workflowService.create({
+      name: "重入字段往返",
+      type: "研发",
+      graph,
+    });
+
+    const copied = await ctx.workflowService.copy(created.id, {});
+    const copiedDetail = await ctx.workflowRead.get(copied.id);
+    expect(copiedDetail.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+
+    const dsl = await ctx.workflowService.exportDsl(created.id);
+    expect(dsl.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    const imported = await ctx.workflowService.importDsl({
+      ...dsl,
+      metadata: { name: "重入字段导入", type: "外部", description: "" },
+      nodes: dsl.nodes.map((node) =>
+        node.id === "n2" ? { ...node, resetContextOnReentry: true } : node,
+      ),
+    });
+    const importedDetail = await ctx.workflowRead.get(imported.id);
+    expect(importedDetail.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+
+    const missingFieldDsl: WorkflowDsl = {
+      ...dsl,
+      metadata: { name: "缺字段导入", type: "外部", description: "" },
+      nodes: dsl.nodes.map(({ resetContextOnReentry: _reset, ...node }) => node),
+    };
+    const importedMissing = await ctx.workflowService.importDsl(missingFieldDsl);
+    const importedMissingDetail = await ctx.workflowRead.get(importedMissing.id);
+    expect(importedMissingDetail.graph.nodes.every((node) => node.resetContextOnReentry === false)).toBe(
+      true,
+    );
+
+    const confirmTrue = graphFor(expert.id);
+    confirmTrue.nodes[2] = { ...confirmTrue.nodes[2]!, resetContextOnReentry: true };
+    const confirmIssue = {
+      code: "reset_context_not_applicable",
+      path: "graph.nodes[2].resetContextOnReentry",
+      message: "confirm 节点不支持重入重置上下文",
+    };
+    await expect(
+      ctx.workflowService.importDsl({
+        dslVersion: 1,
+        metadata: { name: "导入确认重置", type: "外部", description: "" },
+        ...confirmTrue,
+      }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([confirmIssue]) },
+    });
+
+    await ctx.db.query(
+      "update workflow_definition set graph = $1::text::jsonb where workflow_id = $2",
+      [JSON.stringify(confirmTrue), created.id],
+    );
+    await expect(ctx.workflowService.copy(created.id, {})).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([confirmIssue]) },
+    });
+    await expect(ctx.workflowService.exportDsl(created.id)).rejects.toMatchObject({
+      code: "validation_error",
+      details: { issues: expect.arrayContaining([confirmIssue]) },
+    });
   });
 
   test("导入拓扑错误 400；透明布局成功；同名 409", async () => {

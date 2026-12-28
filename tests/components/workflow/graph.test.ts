@@ -57,6 +57,45 @@ describe("工作流图形状校验", () => {
     expect(issues.map((item) => item.path)).toContain("graph.nodes[1].expertId");
   });
 
+  test("resetContextOnReentry 缺省归一化为 false，显式布尔值保留，未知节点字段仍拒绝", () => {
+    const defaults = collectGraph(validGraph());
+    expect(defaults.errors).toEqual([]);
+    expect(defaults.graph?.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+
+    const explicit = validGraph();
+    explicit.nodes[0] = { ...explicit.nodes[0]!, resetContextOnReentry: true };
+    explicit.nodes[1] = { ...explicit.nodes[1]!, resetContextOnReentry: false };
+    const parsed = parseGraph(explicit);
+    expect(parsed.nodes.map((node) => node.resetContextOnReentry)).toEqual([true, false, false]);
+
+    const unknown = validGraph();
+    (unknown.nodes[1] as unknown as Record<string, unknown>).extra = true;
+    const unknownResult = collectGraph(unknown);
+    expect(unknownResult.errors).toContainEqual({
+      code: "graph_shape",
+      path: "graph.nodes[1].extra",
+      message: "未知字段",
+    });
+  });
+
+  test("resetContextOnReentry 非布尔值（含 null）按 graph_shape 拒绝", () => {
+    for (const bad of ["true", 1, null, [], {}]) {
+      const graph = validGraph();
+      (graph.nodes[0] as unknown as Record<string, unknown>).resetContextOnReentry = bad;
+      const result = collectGraph(graph);
+      expect(result.graph).toBeNull();
+      expect(result.errors).toContainEqual({
+        code: "graph_shape",
+        path: "graph.nodes[0].resetContextOnReentry",
+        message: "必须是布尔值",
+      });
+    }
+  });
+
   test("layout/viewport 作为透明对象透传：任意字段与 zoom=0 都保留", () => {
     const viewport = { x: 120, y: 80, zoom: 0, future: { minimap: true } };
     const stageLayout = { x: 10, y: 20, collapsed: true, future: "ok" };
@@ -173,6 +212,84 @@ describe("工作流图语义校验", () => {
       ],
     };
     expect(analyzeTopology(withSplit).some((item) => item.code === "fanout_requires_split")).toBe(false);
+  });
+
+  test("confirm 节点 resetContextOnReentry 为 true 被拒绝，false/缺省放行，其余适用节点允许", () => {
+    const confirmTrue = validGraph();
+    confirmTrue.nodes[1] = { ...confirmTrue.nodes[1]!, resetContextOnReentry: true };
+    expect(analyzeTopology(confirmTrue)).toEqual([
+      {
+        code: "reset_context_not_applicable",
+        path: "graph.nodes[1].resetContextOnReentry",
+        message: "confirm 节点不支持重入重置上下文",
+      },
+    ]);
+
+    const confirmFalse = validGraph();
+    confirmFalse.nodes[1] = { ...confirmFalse.nodes[1]!, resetContextOnReentry: false };
+    expect(analyzeTopology(confirmFalse)).toEqual([]);
+
+    const allowed: WorkflowGraph = {
+      stages: [{ id: "s1", name: "设计" }],
+      nodes: [
+        {
+          id: "n1",
+          type: "start",
+          name: "开始",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+        {
+          id: "n2",
+          type: "agent",
+          name: "实现",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+        {
+          id: "n3",
+          type: "review",
+          name: "评审",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+        {
+          id: "n4",
+          type: "split",
+          name: "拆分",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+        {
+          id: "n5",
+          type: "fanout",
+          name: "展开",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+        {
+          id: "n6",
+          type: "end",
+          name: "结束",
+          stageId: "s1",
+          expertId: EXPERT,
+          resetContextOnReentry: true,
+        },
+      ],
+      edges: [
+        { id: "e1", from: "n1", to: "n2", kind: "seq" },
+        { id: "e2", from: "n2", to: "n3", kind: "seq" },
+        { id: "e3", from: "n3", to: "n4", kind: "seq" },
+        { id: "e4", from: "n4", to: "n5", kind: "seq" },
+        { id: "e5", from: "n5", to: "n6", kind: "seq" },
+      ],
+    };
+    expect(analyzeTopology(allowed)).toEqual([]);
   });
 
   test("回退目标必须是 seq 路径上的祖先", () => {

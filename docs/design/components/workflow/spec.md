@@ -3,7 +3,7 @@ layer: design
 module: workflow
 status: current
 component: CMP-workflow
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # `CMP-workflow` 组件规格
@@ -98,6 +98,7 @@ type WorkflowRead = {
 - 一个工作流一份当前定义；`revision` 从 1 开始，写操作 +1。
 - 节点/阶段/边 ID 为工作流内稳定字符串，分别唯一；边端点必须存在。
 - `graph` 含 `stages`、`nodes`、`edges` 和可选 `viewport`；图顶层、阶段/节点/边顶层未知字段拒绝。`layout` / `viewport` 是前端画布对象，后端只要求 JSON 对象并原样存取，不解释 `x/y/width/height/zoom`。
+- 节点可选字段 `resetContextOnReentry?: boolean`：控制该节点在回退重入（`review` fail / `confirm` 驳回）时是否重置本节点 session 上下文；缺省或未配置等价 `false`（继续，不重置），解析/保存/复制/DSL 往返归一化为布尔值（缺省写 `false`）。`confirm` 节点无 session，不允许 `true`（语义错误 `reset_context_not_applicable`，路径 `graph.nodes[i].resetContextOnReentry`）；`start`/`agent`/`review`/`end`/`split`/`fanout` 允许。字段非布尔（含 `null`）按 `graph_shape` 拒绝，路径 `graph.nodes[i].resetContextOnReentry`。旧图缺字段可读、按继续处理，不批量改写；字段不改变图拓扑、专家绑定或运行期其他语义（运行语义见 [`CMP-run-orchestrator`](../run-orchestrator/spec.md) §4.4/§4.5 与根 [`workflow-node-reentry-context-reset`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)）。
 - 结构、引用、拓扑与专家绑定错误阻断创建/保存/复制/导入；只有专家停用给 warning。B4 运行前仍需重新校验。
 - 专家矩阵：`start`/`end`/`agent`/`split`/`review`/`fanout` 必须绑定专家，`confirm` 禁止绑定专家。
 - 节点类型闭集：`start` / `agent` / `split` / `review` / `confirm` / `fanout` / `end`；`fanin` 已删除（2026-11-11，与 `CMP-run-orchestrator` 设计同步）。`split`/`fanout` 本期可保存、可校验，但运行启动时由 `CMP-run-orchestrator` 拒绝（`unsupported_node_type`）。
@@ -127,7 +128,7 @@ type WorkflowRead = {
 | `end` | 唯一出口，无 seq 出边，必须绑专家 | 执行：读取 task-space 产出最终结果 | 是 |
 
 - `split`/`fanout` 的保存校验按上表执行；启动 run 时 `CMP-run-orchestrator` 以 `unsupported_node_type` 拒绝，避免出现「能画不能跑」却没有明确错误的现象。
-- `confirm` 无专家、无 session；它的 `reject` 与 `review` 的 `fail` 共用同一条回退边语义。
+- `confirm` 无专家、无 session；它的 `reject` 与 `review` 的 `fail` 共用同一条回退边语义。`confirm` 不支持 `resetContextOnReentry: true`（无 session，字段仅允许缺省/`false`）；其余需执行 session 的节点（`start`/`agent`/`review`/`end` 及未来可运行的 `split`/`fanout`）支持该选项。
 
 ## 6 验证
 
@@ -140,7 +141,8 @@ bunx tsc --noEmit
 - 创建必须带图、空图拒绝、保存事务与 revision 冲突；
 - 专家引用重建、复制、导入/导出；
 - 专家引用投影：`listByExpert` 与 `listExpertIdsByWorkflows` 返回去重集合；空入参与未知工作流返回空数组；
-- DSL 导出/导入与 schema 一致，缺失专家清空后保存 400。
+- DSL 导出/导入与 schema 一致，缺失专家清空后保存 400；
+- 节点 `resetContextOnReentry`：缺省归一化为 `false`、显式布尔值保存/回读/复制/DSL 与整体包往返保留、非布尔拒绝、`confirm` 为 `true` 拒绝、旧图缺字段兼容。
 
 ## 7 预算
 

@@ -118,6 +118,11 @@
           "description": "专家 UUID 或 null；节点类型矩阵与专家存在性由服务端校验。",
           "anyOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }]
         },
+        "resetContextOnReentry": {
+          "type": "boolean",
+          "default": false,
+          "description": "回退重入时是否重置本节点执行上下文；缺省 false 表示继续上一轮 session，true 表示以新 session 重新开始；confirm 节点不允许为 true。"
+        },
         "layout": { "$ref": "#/$defs/nodeLayout" }
       }
     },

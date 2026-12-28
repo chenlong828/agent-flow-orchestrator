@@ -35,6 +35,24 @@ function graphReview(expertId: string): WorkflowGraph {
   };
 }
 
+function graphReviewReset(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId, resetContextOnReentry: true },
+      { id: "n3", type: "review", name: "审核", stageId: "s1", expertId, resetContextOnReentry: false },
+      { id: "n4", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+      { id: "e3", from: "n3", to: "n4", kind: "seq" },
+      { id: "e4", from: "n3", to: "n2", kind: "rollback" },
+    ],
+  };
+}
+
 function reviewSignal(verdict: "pass" | "fail", reason: string) {
   return [{
     seq: 1,
@@ -177,6 +195,71 @@ describe("SCN-0302 判定、回退与会话日志", () => {
       "[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。",
     );
     expect(retryTask.prompt).not.toContain("[专家]");
+  });
+
+  test("TC-RUN-054 回退重入开启重置上下文：新任务无 resumeSessionId 且含专家块，旧行不变，混合配置逐节点生效", async () => {
+    const fixture = await createRunFixture(ctx, graphReviewReset);
+    const started = await startRun(ctx, fixture, {
+      workspacePath: "/work/review-reset",
+      intentMarkdown: "x",
+    });
+    const runId = started.body.runId as string;
+    await completeNextTask(ctx, fixture.token, "step-n1");
+    const firstN2 = await completeNextTask(ctx, fixture.token, "step-n2");
+    const reviewTask = (await nextTask(ctx, fixture.token))!;
+    expect(reviewTask.nodeId).toBe("n3");
+    await uploadSessionLog(ctx, fixture.token, reviewTask.taskId, 1);
+    const failed = await reportTask(
+      ctx,
+      fixture.token,
+      reviewTask,
+      "succeeded",
+      "审核意见：需要修改",
+      { sessionId: "session-review-1", signals: reviewSignal("fail", "需要修改") },
+    );
+    expect(failed.status).toBe(200);
+
+    const retryTask = (await nextTask(ctx, fixture.token))!;
+    expect(retryTask.nodeId).toBe("n2");
+    expect(retryTask.resumeSessionId).toBeUndefined();
+    expect(retryTask.prompt).toContain(
+      "[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。",
+    );
+    expect(retryTask.prompt).toContain("驳回理由：需要修改\n\n[专家]\n名称：");
+    expect(retryTask.prompt).toContain("[确认通道]");
+    expect(retryTask.prompt).toContain("[输出要求]");
+    expect(retryTask.prompt).not.toContain("[人工确认]");
+
+    const beforeReport = await ctx.db.query<{ visit: number; session_id: string | null }>(
+      "select visit, session_id from run_node where run_id = $1 and node_id = $2 order by visit",
+      [runId, "n2"],
+    );
+    expect(beforeReport).toEqual([
+      { visit: 1, session_id: `session-${firstN2.taskId}` },
+      { visit: 2, session_id: null },
+    ]);
+
+    await uploadSessionLog(ctx, fixture.token, retryTask.taskId, retryTask.attempt);
+    const rerun = await reportTask(ctx, fixture.token, retryTask, "succeeded", "返工完成", {
+      sessionId: "session-n2-v2",
+    });
+    expect(rerun.status).toBe(200);
+    const afterReport = await ctx.db.query<{ visit: number; session_id: string | null }>(
+      "select visit, session_id from run_node where run_id = $1 and node_id = $2 order by visit",
+      [runId, "n2"],
+    );
+    expect(afterReport).toEqual([
+      { visit: 1, session_id: `session-${firstN2.taskId}` },
+      { visit: 2, session_id: "session-n2-v2" },
+    ]);
+
+    // 回退路径混合配置：review 节点未开启重置，仍续跑自己的上一轮 session 且无专家块。
+    const reviewRetry = (await nextTask(ctx, fixture.token))!;
+    expect(reviewRetry.nodeId).toBe("n3");
+    expect(reviewRetry.resumeSessionId).toBe("session-review-1");
+    expect(reviewRetry.prompt).toContain("[本次进入]");
+    expect(reviewRetry.prompt).not.toContain("[专家]");
+    expect(reviewRetry.resultSignal?.kind).toBe("review_verdict");
   });
 
   test("TC-RUN-007 回退轮次用尽后 run.failed(visit_limit_exceeded)，不再派发新任务", async () => {

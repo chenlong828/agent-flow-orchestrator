@@ -24,6 +24,8 @@ export type WorkflowNode = {
   name: string;
   stageId: string | null;
   expertId: string | null;
+  /** 回退重入时是否重置本节点执行上下文；缺省归一化为 false，旧快照可缺字段。 */
+  resetContextOnReentry?: boolean;
   layout?: Layout;
 };
 
@@ -103,6 +105,17 @@ function optionalString(
     return undefined;
   }
   return value;
+}
+
+function parseBoolean(
+  value: unknown,
+  path: string,
+  errors: ValidationIssue[],
+): boolean {
+  if (value === undefined) return false;
+  if (typeof value === "boolean") return value;
+  errors.push({ code: "graph_shape", path, message: "必须是布尔值" });
+  return false;
 }
 
 function parseObjectField(
@@ -268,7 +281,12 @@ function parseNode(
     errors.push({ code: "graph_shape", path, message: "必须是对象" });
     return null;
   }
-  unknownFields(raw, ["id", "type", "name", "stageId", "expertId", "layout"], path, errors);
+  unknownFields(
+    raw,
+    ["id", "type", "name", "stageId", "expertId", "resetContextOnReentry", "layout"],
+    path,
+    errors,
+  );
   const id = parseId(raw.id, `${path}.id`, errors);
   if (id !== null) {
     if (nodeIds.has(id)) {
@@ -280,6 +298,11 @@ function parseNode(
   const nodeType = parseNodeType(raw.type, `${path}.type`, errors);
   const stageId = parseStageId(raw.stageId, stageIds, `${path}.stageId`, errors);
   const expertId = parseExpertId(raw.expertId, `${path}.expertId`, errors);
+  const resetContextOnReentry = parseBoolean(
+    raw.resetContextOnReentry,
+    `${path}.resetContextOnReentry`,
+    errors,
+  );
   const layout = parseObjectField(raw.layout, `${path}.layout`, errors);
   if (id === null || name === null || nodeType === null) return null;
   return {
@@ -288,6 +311,7 @@ function parseNode(
     name,
     stageId,
     expertId,
+    resetContextOnReentry,
     ...(layout === undefined ? {} : { layout }),
   };
 }

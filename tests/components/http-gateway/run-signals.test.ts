@@ -29,6 +29,21 @@ function graphAgent(expertId: string): WorkflowGraph {
   };
 }
 
+function graphAgentReset(expertId: string): WorkflowGraph {
+  return {
+    stages: [{ id: "s1", name: "设计" }],
+    nodes: [
+      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
+      { id: "n2", type: "agent", name: "实现", stageId: "s1", expertId, resetContextOnReentry: true },
+      { id: "n3", type: "end", name: "结束", stageId: "s1", expertId },
+    ],
+    edges: [
+      { id: "e1", from: "n1", to: "n2", kind: "seq" },
+      { id: "e2", from: "n2", to: "n3", kind: "seq" },
+    ],
+  };
+}
+
 function graphReview(expertId: string): WorkflowGraph {
   return {
     stages: [{ id: "s1", name: "设计" }],
@@ -197,6 +212,35 @@ describe("执行面结果信号与确认点", () => {
     detail = await getRun(ctx, runId);
     expect(detail.body.nodes.find((node: any) => node.nodeId === "n2").state).toBe("succeeded");
     expect(detail.body.nodes.find((node: any) => node.nodeId === "n3").state).toBe("dispatched");
+  });
+
+  test("TC-RUN-057 节点开启重置时确认点续跑仍续跑同一 session、含人工确认块且不拼专家块", async () => {
+    const fixture = await createRunFixture(ctx, graphAgentReset);
+    const started = await startRun(ctx, fixture, {
+      workspacePath: "/work/signal-confirm-reset",
+    });
+    const runId = started.body.runId as string;
+    await completeNextTask(ctx, fixture.token, "n1");
+
+    const agentTask = (await nextTask(ctx, fixture.token))!;
+    expect(agentTask.nodeId).toBe("n2");
+    await uploadSessionLog(ctx, fixture.token, agentTask.taskId, 1);
+    const paused = await reportTask(ctx, fixture.token, agentTask, "succeeded", "需要人确认", {
+      sessionId: "session-confirm-reset",
+      signals: confirmationSignal("是否允许修改契约？", "需要你拍板"),
+    });
+    expect(paused.status).toBe(200);
+    expect((await getRun(ctx, runId)).body.state).toBe("waiting_confirm");
+
+    const passed = await decide(runId, "n2", "pass", "允许");
+    expect(passed.status).toBe(200);
+    const continuation = (await nextTask(ctx, fixture.token))!;
+    expect(continuation.nodeId).toBe("n2");
+    expect(continuation.resumeSessionId).toBe("session-confirm-reset");
+    expect(continuation.taskId).not.toBe(agentTask.taskId);
+    expect(continuation.prompt).toContain("[人工确认]");
+    expect(continuation.prompt).toContain("人工决定：通过");
+    expect(continuation.prompt).not.toContain("[专家]");
   });
 
   test("confirmation_request 的 reject 也续跑同一节点，把拒绝意见带回模型", async () => {
@@ -419,5 +463,29 @@ describe("超时节点继续跑", () => {
     detail = await getRun(ctx, runId);
     expect(detail.body.nodes.find((node: any) => node.nodeId === "n2").state).toBe("succeeded");
     expect(detail.body.nodes.find((node: any) => node.nodeId === "n3").state).toBe("dispatched");
+  });
+
+  test("TC-RUN-058 节点开启重置时超时续跑仍用同一 task 与同一 session，prompt 不变", async () => {
+    const fixture = await createRunFixture(ctx, graphAgentReset);
+    const started = await startRun(ctx, fixture, { workspacePath: "/work/timeout-reset" });
+    const runId = started.body.runId as string;
+    await completeNextTask(ctx, fixture.token, "n1");
+
+    const agentTask = (await nextTask(ctx, fixture.token))!;
+    expect(agentTask.nodeId).toBe("n2");
+    await uploadSessionLog(ctx, fixture.token, agentTask.taskId, 1);
+    const reported = await reportTask(ctx, fixture.token, agentTask, "timeout", "执行超时", {
+      sessionId: "session-timeout-reset",
+    });
+    expect(reported.status).toBe(200);
+    expect((await getRun(ctx, runId)).body.state).toBe("waiting_resume");
+
+    const resumed = await resumeNode(runId, "n2");
+    expect(resumed.status).toBe(200);
+    const continuation = (await nextTask(ctx, fixture.token))!;
+    expect(continuation.taskId).toBe(agentTask.taskId);
+    expect(continuation.attempt).toBe(2);
+    expect(continuation.resumeSessionId).toBe("session-timeout-reset");
+    expect(continuation.prompt).toBe(agentTask.prompt);
   });
 });

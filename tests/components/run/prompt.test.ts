@@ -101,4 +101,66 @@ describe("节点 prompt 组成", () => {
     expect(prompt).not.toContain("[专家]");
     expect(prompt).not.toContain("名称：执行专家");
   });
+
+  test("回退重入显式 includeExpertBlock=true 重新拼专家块，位于进入块之后且前有空行", () => {
+    const prompt = composeNodePrompt({
+      node: node("agent"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      entry: { kind: "review_fail", fromName: "审核", visit: 2, reason: "再改" },
+      includeExpertBlock: true,
+    });
+    expect(prompt).toContain("[本次进入] 节点「审核」判定 fail，本节点第 2 次进入（被回退重跑）。");
+    expect(prompt).toContain("驳回理由：再改");
+    expect(prompt).toContain("[专家]");
+    expect(prompt).toContain("名称：执行专家");
+    expect(prompt).toContain("[确认通道]");
+    expect(prompt).toContain("[输出要求]");
+    expect(prompt).not.toContain("[人工确认]");
+    const entryIndex = prompt.indexOf("[本次进入]");
+    const expertIndex = prompt.indexOf("[专家]");
+    expect(entryIndex).toBeGreaterThan(-1);
+    expect(expertIndex).toBeGreaterThan(entryIndex);
+    expect(prompt.slice(prompt.indexOf("驳回理由：再改"), expertIndex)).toBe("驳回理由：再改\n\n");
+  });
+
+  test("显式 includeExpertBlock=false 时不拼专家块（即使非回退进入）", () => {
+    const prompt = composeNodePrompt({
+      node: node("agent"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      includeExpertBlock: false,
+    });
+    expect(prompt).toContain("[agent-flow工作流任务]");
+    expect(prompt).toContain("[输出要求]");
+    expect(prompt).not.toContain("[专家]");
+    expect(prompt).not.toContain("名称：执行专家");
+  });
+
+  test("回退重入 includeExpertBlock 缺省仍沿用旧行为：不拼专家块", () => {
+    const prompt = composeNodePrompt({
+      node: node("agent"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      entry: { kind: "confirm_reject", fromName: "确认", visit: 3, reason: "返工" },
+    });
+    expect(prompt).toContain("[本次进入] 人工在「确认」节点驳回，本节点第 3 次进入（被回退重跑）。");
+    expect(prompt).not.toContain("[专家]");
+  });
+
+  test("prompt 超过 maxPromptBytes 仍抛 PayloadTooLargeError（含显式专家块）", () => {
+    expect(() =>
+      composeNodePrompt({
+        node: node("agent"),
+        expert: { ...expert, duty: "长".repeat(1024 * 1024) },
+        taskSpacePath: "/work/task-space",
+        hasSkills: false,
+        entry: { kind: "review_fail", fromName: "审核", visit: 2, reason: "再改" },
+        includeExpertBlock: true,
+      }),
+    ).toThrow();
+  });
 });

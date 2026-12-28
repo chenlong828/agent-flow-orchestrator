@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-21
+updated: 2026-12-27
 flow: FLOW-RUN-006
 scenario: SCN-0309
 domain: 工作流编排
@@ -67,7 +67,7 @@ externalRefs: []
 3. 观察者展开某节点的调试区：`GET /runs/{id}/nodes/{nodeId}/prompts`，服务端按 `task.run_id = runId` 取该 run 该节点的 task，再按 `run_node` 每轮当前 `task_id` 锚点归到 `visit`。
 4. 普通节点：每个 `visit` 一条，`prompt` 与 `task.prompt` 原文一致；start 节点含 `[启动诉求原文]`，其余节点不含。
 5. 确认点续跑：模型返回 `confirmation_request` → 节点 `waiting_confirm`；人工 `decide` 后续跑同一 session，服务端新建 task 并替换 `run_node.task_id`。查询返回**同一 `visit` 两条**：第 1 条是初始下发，第 2 条含 `[人工确认]`、问题与人的回答。
-6. 回退重跑：review 判定 fail 后目标节点以 `visit+1` 重跑；查询返回 `visit` 升序的多条，新轮次 prompt 含 `[本次进入]`。
+6. 回退重跑：review 判定 fail 后目标节点以 `visit+1` 重跑；查询返回 `visit` 升序的多条，新轮次 prompt 含 `[本次进入]`。节点 `resetContextOnReentry` 未开启时新轮次不含 `[专家]`；开启重置时新轮次同时含 `[专家]` 块（位于进入块之后、前有空行），两条 prompt 保留各自下发原文，差异可观察。
 7. 超时续跑：同一 task `attempt` 递增、`prompt` 不变，仍只有一条 item，时间戳显示当前 attempt。
 8. 同一工作区重叠的两次 run：每次查询只含本次 run 的 task，不带另一 run 的历史。
 
@@ -96,7 +96,7 @@ externalRefs: []
 | R3 | `TC-RUN-035` | review fail 后目标节点返回 `visit: [1, 2]`，第 2 条含 `[本次进入]` 且两条 prompt 不同；结束第一次 run 后同工作区再启动，第二次 run 只返回 1 条且含本次 task-space、taskId 与第一次不重叠 |
 | N1 | `TC-RUN-036` | `confirm` 与图中未派发节点 `200 items: []`；图外节点与未知 run `404`；非法 nodeId `400`；`POST .../prompts` `404`；查询前后 run/node/task 状态与 `updated_at` 不变 |
 
-补充用例：`TC-RUN-045` 同工作区时间重叠的两个运行提示词互不串数据（`REQ-0011`）。测试落点：`tests/components/http-gateway/run-prompts.test.ts`；scheduler 端口测试在 `tests/components/scheduler/service.test.ts`；`RunDetail.intentMarkdown` 的组件级断言在 `tests/components/run/service.test.ts`；OpenAPI 结构在 `tests/components/http-gateway/openapi.test.ts`。
+补充用例：`TC-RUN-045` 同工作区时间重叠的两个运行提示词互不串数据（`REQ-0011`）；`TC-RUN-056` 回退重入重置与继续的提示词历史差异——重置节点新 `visit` 的 prompt 含 `[本次进入]` 与 `[专家]`、继续节点只含 `[本次进入]` 不含 `[专家]`，且查询返回的原文与下发任务一致。测试落点：`tests/components/http-gateway/run-prompts.test.ts`；scheduler 端口测试在 `tests/components/scheduler/service.test.ts`；`RunDetail.intentMarkdown` 的组件级断言在 `tests/components/run/service.test.ts`；OpenAPI 结构在 `tests/components/http-gateway/openapi.test.ts`。
 
 ## 6 覆盖边界
 

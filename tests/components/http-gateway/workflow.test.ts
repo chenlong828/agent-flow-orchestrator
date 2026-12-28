@@ -8,9 +8,30 @@ function graphFor(expertId: string) {
   return {
     stages: [{ id: "s1", name: "设计" }],
     nodes: [
-      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
-      { id: "n2", type: "confirm", name: "确认", stageId: "s1", expertId: null },
-      { id: "n3", type: "end", name: "结束", stageId: "s1", expertId },
+      {
+        id: "n1",
+        type: "start",
+        name: "开始",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: true,
+      },
+      {
+        id: "n2",
+        type: "confirm",
+        name: "确认",
+        stageId: "s1",
+        expertId: null,
+        resetContextOnReentry: false,
+      },
+      {
+        id: "n3",
+        type: "end",
+        name: "结束",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
     ],
     edges: [
       { id: "e1", from: "n1", to: "n2", kind: "seq" },
@@ -76,6 +97,11 @@ describe("工作流 HTTP 契约", () => {
       updatedBy: "tester",
     });
     expect(detail.body.graph).toEqual(graphFor(expert.id));
+    expect(
+      detail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false, false]);
 
     const missingPrecondition = await call(ctx.app, "PUT", `/api/v1/workflows/${created.body.id}`, {
       body: { name: "改名", type: "研发", description: "" },

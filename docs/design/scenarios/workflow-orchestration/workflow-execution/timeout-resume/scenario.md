@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-21
+updated: 2026-12-27
 flow: FLOW-RUN-003
 scenario: SCN-0306
 domain: 工作流编排
@@ -88,7 +88,7 @@ externalRefs: []
 | R3 | `TC-RUN-019` | `waiting_resume` 下取消：run `cancelled`、节点 `failed`，不再推进 |
 | N1 | `TC-RUN-020` | timeout 无 `sessionId` 仍按现状 `failed`，不进入 `waiting_resume` |
 
-补充用例：`TC-RUN-043` 覆盖 `waiting_resume` 释放执行位、其他 run 先运行、节点结束后按答复优先恢复。测试落盘：`tests/components/run/service.test.ts`、`tests/components/http-gateway/run-signals.test.ts`、`tests/components/scheduler/service.test.ts`。
+补充用例：`TC-RUN-043` 覆盖 `waiting_resume` 释放执行位、其他 run 先运行、节点结束后按答复优先恢复。回归约束：节点 `resetContextOnReentry` 仅作用于回退重入，不改变超时续跑——即使节点字段为 `true`，续跑仍是同一 task 与同一 `resumeSessionId`、原 prompt 不变（回归对照 `TC-RUN-058`，不新增验收断言口径）。测试落盘：`tests/components/run/service.test.ts`、`tests/components/http-gateway/run-signals.test.ts`、`tests/components/scheduler/service.test.ts`。
 
 ## 6 覆盖边界
 

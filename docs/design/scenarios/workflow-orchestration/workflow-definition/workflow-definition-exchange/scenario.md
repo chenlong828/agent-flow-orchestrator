@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-10-30
+updated: 2026-12-27
 flow: FLOW-WF-EXCHANGE-001
 scenario: SCN-0103
 domain: 工作流编排
@@ -63,15 +63,16 @@ B3 已实现 JSON 导出、YAML 导出和 JSON 导入，入口和测试以本文
 
 流程定义：`FLOW-WF-EXCHANGE-001`。
 
-1. 导出：校验当前定义的结构/拓扑后导出；JSON 为权威格式，YAML 为无损渲染；包含元数据、阶段、节点、边和节点/阶段布局；允许未绑定专家（便于导入结果往返），拒绝缺失专家 ID；不包含工作流内部 ID、revision、时间戳或工作流版本。
+1. 导出：校验当前定义的结构/拓扑后导出；JSON 为权威格式，YAML 为无损渲染；包含元数据、阶段、节点、边、节点/阶段布局与节点 `resetContextOnReentry`（缺省归一化为 `false`）；允许未绑定专家（便于导入结果往返），拒绝缺失专家 ID；不包含工作流内部 ID、revision、时间戳或工作流版本。
 2. 外部评审或编辑：在系统外完成；YAML 注释不保证往返。
-3. 导入（v1 只接受 JSON）：校验 `dslVersion`、未知字段、结构、拓扑和阶段引用；允许空专家绑定，缺失专家清空并给警告，禁止绑定 400；总是新建工作流；节点/阶段/边 ID 原样保留，`idMap` 为恒等映射。
+3. 导入（v1 只接受 JSON）：校验 `dslVersion`、未知字段、结构、拓扑和阶段引用；节点 `resetContextOnReentry` 为可选布尔，缺省归一化为 `false`，非布尔与 `confirm` 节点为 `true` 被拒绝；允许空专家绑定，缺失专家清空并给警告，禁止绑定 400；总是新建工作流；节点/阶段/边 ID 原样保留，`idMap` 为恒等映射。
 4. 校验当前定义：走 `SCN-0102`，只保存和校验，不发布。
 5. 结束：返回导出文件或导入结果与 ID 映射。
 
 失败路径：
 
 - 未知字段或不支持的 `dslVersion`：`400`。
+- 节点 `resetContextOnReentry` 非布尔：`400 graph_shape`；`confirm` 节点为 `true`：`400 reset_context_not_applicable`。
 - 坏边、空图、单主链破坏、confirm 绑专家、fanout/fanin 不配对：`400`。
 - 专家不存在：导入允许并清空为 null + warning；导入后保存仍要求必填专家，B4 运行前严格拦截。
 - 导出遇到缺失专家 ID：`400`；未绑定专家允许导出。
@@ -91,9 +92,9 @@ DSL 字段以工作流组件规格为准；引用只记录路径和 operationId�
 
 | 角色 | 测试 ID | 断言 |
 |---|---|---|
-| R1 | `TC-WFX-001` | JSON 导出含元数据、阶段、节点、边；不含 id/revision/时间戳 |
+| R1 | `TC-WFX-001` | JSON 导出含元数据、阶段、节点、边与节点 `resetContextOnReentry`；不含 id/revision/时间戳 |
 | R2 | `TC-WFX-002` | YAML 与 JSON 结构等价，数组顺序保持 |
-| R3 | `TC-WFX-003` | 导入总是新建；idMap 恒等；缺失专家清空并 warning |
+| R3 | `TC-WFX-003` | 导入总是新建；idMap 恒等；缺失专家清空并 warning；节点字段缺省归一化为 `false` |
 | N1 | `TC-WFX-004` | 未知字段与空图均 400，且不落库 |
 
 ## 6 覆盖边界

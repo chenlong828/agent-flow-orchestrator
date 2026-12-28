@@ -3,7 +3,7 @@ layer: design
 module: bundle
 status: active
 component: CMP-bundle
-updated: 2026-12-08
+updated: 2026-12-27
 ---
 
 # `CMP-bundle` 组件规格
@@ -159,6 +159,7 @@ type BundleSkill = {
 
 - `bundleVersion` 固定 `1`；manifest 顶层与子对象未知字段拒绝。
 - 图节点只认 `expertKey`；`confirm` 节点必须 `null`；阶段/节点/边 ID、布局、viewport 原样保留。
+- 节点可选字段 `resetContextOnReentry` 随图透传（`BundleNode` 继承 `WorkflowNode`，缺省归一化为 `false`）；旧包缺字段按 `false` 导入，非布尔值或 `confirm` 节点为 `true` 被拒绝。
 - 每个图引用的 `expertKey` 必须在 `experts` 中存在；每个 `skillKeys` 元素必须在 `skills` 中存在；每个 `skills[].package` 必须存在。
 - 专家名称、Skill `name`/`slug` 在包内唯一（大小写不敏感）；导入目标库冲突时一律新建并加后缀，不修改已有资产。
 - 导出保留专家 `enabled`、persona 顺序、duty、Skill `enabled`、tags、categoryCode、name、slug；同一 Skill 被多个专家引用只导出一次。
@@ -186,8 +187,8 @@ bun test tests/components/http-gateway/workflow-bundle.test.ts
 bunx tsc --noEmit
 ```
 
-- 导出：闭包去重、顺序、启停、viewport、原包字节、缺失包/缺失专家失败。
-- 导入：空环境往返、共享 Skill、专家顺序、冲突后缀、重复导入、分类不存在、包损坏、未知字段、路径越界。
+- 导出：闭包去重、顺序、启停、viewport、节点 `resetContextOnReentry`、原包字节、缺失包/缺失专家失败。
+- 导入：空环境往返、节点 `resetContextOnReentry` 保留与旧包缺字段按 `false` 导入、共享 Skill、专家顺序、冲突后缀、重复导入、分类不存在、包损坏、未知字段、路径越界。
 - 失败：图校验失败或创建中途失败时，原错误返回，已创建资产保留（不做回滚断言）。
 - 架构：依赖白名单、无 store/Db/FileStore 导入。
 - 契约：`API-59` / `API-60` 的 3 正 1 反已由 `TC-WFB-001`～`004` 覆盖。

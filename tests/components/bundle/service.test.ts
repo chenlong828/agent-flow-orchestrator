@@ -55,18 +55,22 @@ afterAll(async () => {
   );
 });
 
+function workflowService() {
+  return createWorkflowService({
+    db,
+    clock: systemClock,
+    ids: uuidv7Ids,
+    actor: "tester",
+    expertStatus: createExpertRead({ db }),
+    guard,
+  });
+}
+
 function bundleService() {
   const expertRead = createExpertRead({ db });
   const skillRead = createSkillRead(db, store);
   return createWorkflowBundleService({
-    workflow: createWorkflowService({
-      db,
-      clock: systemClock,
-      ids: uuidv7Ids,
-      actor: "tester",
-      expertStatus: expertRead,
-      guard,
-    }),
+    workflow: workflowService(),
     experts: expertRead,
     expertService: createExpertService({
       db,
@@ -91,7 +95,10 @@ function bundleService() {
 
 function manifestOf(data: Uint8Array): {
   bundleVersion: number;
-  workflow: { name: string; graph: { nodes: Record<string, unknown>[] } };
+  workflow: {
+    name: string;
+    graph: { nodes: { resetContextOnReentry?: unknown; [key: string]: unknown }[] };
+  };
   experts: { key: string; name: string; skillKeys: string[] }[];
   skills: { key: string; name: string; slug: string; package: string }[];
 } {
@@ -191,6 +198,78 @@ describe("工作流整体包导入", () => {
       [first.created.skills[0]!.id],
     );
     expect(firstStill).toEqual(firstSkill);
+  });
+
+  test("resetContextOnReentry 整体包往返保留，旧包缺字段按 false 导入", async () => {
+    const expert = await db.one<{ id: string }>(
+      "select id from expert where enabled = true order by name limit 1",
+    );
+    if (expert === null) throw new Error("种子缺少专家");
+    const created = await workflowService().create({
+      name: "重入重置打包",
+      type: "研发",
+      description: "",
+      graph: {
+        stages: [{ id: "s1", name: "阶段" }],
+        nodes: [
+          {
+            id: "n1",
+            type: "start",
+            name: "开始",
+            stageId: "s1",
+            expertId: expert.id,
+            resetContextOnReentry: true,
+          },
+          {
+            id: "n2",
+            type: "confirm",
+            name: "确认",
+            stageId: "s1",
+            expertId: null,
+            resetContextOnReentry: false,
+          },
+          {
+            id: "n3",
+            type: "end",
+            name: "结束",
+            stageId: "s1",
+            expertId: expert.id,
+            resetContextOnReentry: false,
+          },
+        ],
+        edges: [
+          { id: "e1", from: "n1", to: "n2", kind: "seq" },
+          { id: "e2", from: "n2", to: "n3", kind: "seq" },
+        ],
+      },
+    });
+    const service = bundleService();
+    const exported = await service.exportBundle(created.id);
+    const manifest = manifestOf(exported.data);
+    expect(manifest.workflow.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+
+    await resetBusinessData();
+    const imported = await service.importBundle(exported.data);
+    const detail = await createWorkflowRead({ db }).get(imported.workflowId);
+    expect(detail.graph.nodes.map((node) => node.resetContextOnReentry)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+
+    const entries = unzipSync(exported.data);
+    const legacyManifest = manifestOf(exported.data);
+    for (const node of legacyManifest.workflow.graph.nodes) delete node.resetContextOnReentry;
+    entries["manifest.json"] = new TextEncoder().encode(JSON.stringify(legacyManifest));
+    const legacyImported = await service.importBundle(zipSync(entries));
+    const legacyDetail = await createWorkflowRead({ db }).get(legacyImported.workflowId);
+    expect(legacyDetail.graph.nodes.every((node) => node.resetContextOnReentry === false)).toBe(
+      true,
+    );
   });
 
   test("非法 manifest 返回 400 且不写入", async () => {

@@ -12,7 +12,13 @@ describe("工作流 DSL JSON Schema 资产", () => {
           required?: string[];
           properties?: Record<
             string,
-            { enum?: string[]; properties?: Record<string, { exclusiveMinimum?: number }> }
+            {
+              enum?: string[];
+              type?: string;
+              default?: unknown;
+              description?: string;
+              properties?: Record<string, { exclusiveMinimum?: number }>;
+            }
           >;
         }
       >;
@@ -34,6 +40,12 @@ describe("工作流 DSL JSON Schema 资产", () => {
       "confirm",
       "fanout",
     ]);
+    expect(schema.$defs.node?.required).not.toContain("resetContextOnReentry");
+    expect(schema.$defs.node?.properties?.resetContextOnReentry?.type).toBe("boolean");
+    expect(schema.$defs.node?.properties?.resetContextOnReentry?.default).toBe(false);
+    expect(
+      typeof schema.$defs.node?.properties?.resetContextOnReentry?.description,
+    ).toBe("string");
     expect(schema.$defs.edge?.required).toEqual(["id", "from", "to", "kind"]);
     expect(schema.$defs.edge?.properties?.kind?.enum).toEqual(["seq", "rollback"]);
     expect(schema.$defs.layout?.required).toEqual(["x", "y"]);

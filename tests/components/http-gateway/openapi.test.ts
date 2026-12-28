@@ -151,6 +151,10 @@ describe("OpenAPI 契约结构", () => {
     const node = spec.components.schemas.WorkflowNode;
     expect(node.properties.layout.type).toBe("object");
     expect(node.properties.layout.additionalProperties).toBe(true);
+    expect(node.properties.resetContextOnReentry.type).toBe("boolean");
+    expect(node.properties.resetContextOnReentry.default).toBe(false);
+    expect(typeof node.properties.resetContextOnReentry.description).toBe("string");
+    expect(node.required).not.toContain("resetContextOnReentry");
     const graph = spec.components.schemas.WorkflowGraph;
     expect(graph.properties.viewport.type).toBe("object");
     expect(graph.properties.viewport.additionalProperties).toBe(true);

@@ -40,8 +40,22 @@ function graphFor(expertId: string) {
   return {
     stages: [{ id: "s1", name: "阶段" }],
     nodes: [
-      { id: "n1", type: "start", name: "开始", stageId: "s1", expertId },
-      { id: "n2", type: "end", name: "结束", stageId: "s1", expertId },
+      {
+        id: "n1",
+        type: "start",
+        name: "开始",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: true,
+      },
+      {
+        id: "n2",
+        type: "end",
+        name: "结束",
+        stageId: "s1",
+        expertId,
+        resetContextOnReentry: false,
+      },
     ],
     edges: [{ id: "e1", from: "n1", to: "n2", kind: "seq" }],
   };
@@ -96,6 +110,9 @@ describe("SCN-0104 工作流整体迁移", () => {
     expect(manifest.workflow.graph.nodes.some((node: any) => typeof node.expertKey === "string")).toBe(
       true,
     );
+    expect(
+      manifest.workflow.graph.nodes.map((node: any) => node.resetContextOnReentry),
+    ).toEqual([true, false]);
     expect(manifest.skills).toHaveLength(1);
     expect(entries[manifest.skills[0].package]?.byteLength ?? 0).toBeGreaterThan(0);
     for (const skill of manifest.skills) {
@@ -118,6 +135,12 @@ describe("SCN-0104 工作流整体迁移", () => {
     expect(body.created.skills).toHaveLength(manifest.skills.length);
     expect(body.created.experts).toHaveLength(manifest.experts.length);
     expect(response.headers.get("location")).toBe(`/api/v1/workflows/${body.workflow.id}`);
+    const importedDetail = await call(ctx.app, "GET", `/api/v1/workflows/${body.workflow.id}`);
+    expect(
+      importedDetail.body.graph.nodes.map(
+        (node: { resetContextOnReentry: boolean }) => node.resetContextOnReentry,
+      ),
+    ).toEqual([true, false]);
   });
 
   test("TC-WFB-003 重复导入自动加后缀，已有资产不变", async () => {
