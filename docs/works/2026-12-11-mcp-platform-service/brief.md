@@ -63,12 +63,16 @@ level: P1
 | `T-MCP-10` | design | global | **Phase 2 `agentflow-schedule` server 设计（触发器/预定义任务）** | 未开始 |
 | `T-MCP-11` | change | run-orchestrator | 实现 MCP 工具与 `queued`/工作区语义对接 | 未开始（确认后） |
 | `T-MCP-12` | verify | global | MCP 一致性、DSH 端到端、队列/工作区回归 | 未开始（确认后） |
+| `T-MCP-13` | design | global | 工具拆分：协议内核 + tool pack + server profile | 完成（2026-12-26） |
+| `T-MCP-14` | change | mcp-gateway | 实现协议内核/registry/platform pack（确认后） | 未开始 |
 
 ## 6 装载清单
 
 - 本工序提案：[`proposal.md`](proposal.md)
 - 设计评审：[`review.md`](review.md)
 - 2026-12-26 复核：[`reassessment.md`](reassessment.md)
+- 编排层内置 DSH agent 评估：[`agent-embedding.md`](agent-embedding.md)
+- 工具拆分与发现：[`tool-modularization.md`](tool-modularization.md)
 - 现状：[`architecture.md`](../../design/architecture.md)、[`http-gateway/spec.md`](../../design/components/http-gateway/spec.md)、[`run-orchestrator/spec.md`](../../design/components/run-orchestrator/spec.md)、[`scheduler/spec.md`](../../design/components/scheduler/spec.md)、[`instance/spec.md`](../../design/components/instance/spec.md)、[`client-workspace/spec.md`](../../design/components/client-workspace/spec.md)、[`trigger/spec.md`](../../design/components/trigger/spec.md)、[`predefined-task/spec.md`](../../design/components/predefined-task/spec.md)、[`executor-http-v3.md`](../../design/contracts/executor-http-v3.md)
 - UI 边界：[`agent-flow-ui` 架构](../../../../agent-flow-ui/docs/design/architecture.md)、[`CMP-bff`](../../../../agent-flow-ui/docs/design/components/bff/spec.md)
 - 既有 MCP：[`review-verdict-mcp` 提案](../2026-11-18-review-verdict-mcp/proposal.md)、[`ui-integration-proposal.md`](../2026-11-18-review-verdict-mcp/ui-integration-proposal.md)
@@ -112,3 +116,4 @@ level: P1
 | 迁移 | MCP 新迁移改为 `0007_mcp_gateway.sql` |
 | `run_start` 幂等 | 当前 `run.start` 无幂等键（`R-008`）；MCP v1 默认不新增，`D-12` 待裁决 |
 | 组件/数字 | 18 个组件、93 个端点、27 张表；`CMP-run-orchestrator` |
+| 工具拆分 | 协议内核 + tool pack；v1 仅 `agentflow-platform` profile；v2 的 schedule 用独立 pack/profile |

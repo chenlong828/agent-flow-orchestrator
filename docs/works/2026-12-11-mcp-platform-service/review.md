@@ -98,3 +98,5 @@ level: P1
 - 受影响的已过时假设已修订：18 组件 / 93 端点 / 27 表 / 6 迁移；`CMP-run-orchestrator`；`RunState.queued`；`run_conflict` 移除；工作区改用 `CMP-client-workspace`；`run_list` 增加 `clientId`/`workspacePath`/`sort=queue`；迁移改为 `0007`。
 - 新增待决：`D-12`（`run_start` 幂等键与当前 `R-008` 的冲突）、`D-13`（已登记 workspaceId 与 path allowlist）、`D-14`（Phase 2 `agentflow-schedule` server 范围）、`D-15`（迁移编号确认）。
 - 复核结论：**仍通过（内部受控环境）**；原 `D-01`～`D-08` 继续有效，`D-12` 待决不影响已确认的架构与 v1 工具面。
+- 编排层内置 DSH agent 的评估单独见 [`agent-embedding.md`](agent-embedding.md)：operator 作为独立 MCP client 可考虑；执行节点走 executor-http-v3；不推荐在 orchestrator 进程内嵌 agent。
+- 工具拆分/发现见 [`tool-modularization.md`](tool-modularization.md)：`D-16` 协议内核 + tool pack，`D-17` server profile，`D-18` 优先宿主 ToolSearch；不默认服务端 Query。

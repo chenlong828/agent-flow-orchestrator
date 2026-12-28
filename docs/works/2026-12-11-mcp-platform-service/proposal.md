@@ -13,6 +13,8 @@ level: P1
 > 结论先说：**MCP server 放在编排层，新增 `CMP-mcp-gateway`，与 `CMP-http-gateway` 并列；UI 不承载 MCP，只做展示、人工确认和可选的连接/审计管理。**
 > 评审：见 [`review.md`](review.md)。**通过（内部受控环境）**；无鉴权为已接受项，不作为 v1 阻塞；`run_decide` 用契约级人工门禁 + 审计。`D-01`～`D-05` 冻结后进入实现。
 > **2026-12-26 复核**：其他模块已更新（工作区、运行队列、触发器/预定义任务）；见 [`reassessment.md`](reassessment.md)。原提案的数字/运行状态/工作区发现/idempotency 口径按该文修订。
+> **编排层内置 agent 评估**：见 [`agent-embedding.md`](agent-embedding.md)；结论是 operator 可作独立 MCP client，执行节点仍走 executor-http-v3，不塞进 orchestrator 进程。
+> **工具拆分与发现**：见 [`tool-modularization.md`](tool-modularization.md)；协议内核 + tool pack + server profile；v1 建接缝，v2 只加 pack。
 > v1 建议：本地可信模式、MCP `2026-07-28`、Streamable HTTP `/mcp`、13 个工具（只读 + 启动/观察/取消/续跑 + 工作流/专家/Skill 写入 + `run_decide` 人工门禁）；鉴权按用户 2026-12-11 选择为「暂不做鉴权、仅 localhost」，以 `Origin`/`Host` 校验、只绑 `127.0.0.1`、workspace allowlist 作为补偿；OAuth、Tasks/Events/Skills 扩展后置。
 
 ## 0. 决策速览
@@ -173,7 +175,8 @@ main.ts（组合根）
 ```
 
 - 新组件 `CMP-mcp-gateway`，L2 整合层，类型是「协议入口适配器」，与 `CMP-http-gateway` 同层、并列，不互相依赖。
-- 它只做：MCP 协议编解码、工具/资源注册、访问策略/scope、参数校验、领域调用编排、MCP 视图映射、错误映射、审计/限流（幂等按 D-12）。
+- 它只做：MCP 协议编解码、工具/资源注册表、访问策略/scope、参数校验、领域调用编排（由工具包执行）、MCP 视图映射、错误映射、审计/限流（幂等按 D-12）。
+- **协议内核不直接依赖各领域组件**：工具按 domain pack 挂载（v1 `platform` 包；v2 `schedule` 包）；内核只依赖 registry 端口与 platform/kernel。详见 [`tool-modularization.md`](tool-modularization.md)。
 - 它不拥有业务数据；不直接读写 `workflow`/`run`/`task` 表；不直接调用 `CMP-scheduler` 的写方法；不实现工作流/运行规则。
 - `main.ts` 只增加组合与路由分派：`/mcp` 交给 MCP gateway，其余交给 HTTP gateway。
 
@@ -187,7 +190,7 @@ main.ts（组合根）
 | 负责 | MCP 协议、工具/资源定义、访问策略/scope（无鉴权时退化为全局开关）、调用领域契约、MCP DTO、错误映射、审计/限流（幂等按 D-12） |
 | 不负责 | 工作流/运行规则、任务派发、数据所有权、UI 渲染、OAuth 授权服务器实现、跨租户隔离 |
 | 拥有的数据 | `mcp_audit`（v1 必需）；`mcp_idempotency`（D-12 待决）；`mcp_token`（仅加鉴权时）；无业务数据 |
-| 依赖 | `workflow`、`expert`、`skill`、`harness`、`run-orchestrator`、`client-workspace` 的公开读写契约；`catalog`；`platform`；`kernel` |
+| 依赖 | 协议内核：registry 端口、`platform`、`kernel`；v1 `platform` pack：`workflow`、`expert`、`skill`、`harness`、`run-orchestrator`、`client-workspace`、`catalog` 的公开契约 |
 | 禁止依赖 | `http-gateway`（不得回环 HTTP）、任何 `store`、`scheduler` 写方法、`main` |
 | 公开契约 | MCP `/mcp`（JSON-RPC）、`/.well-known/oauth-protected-resource`（远程阶段）、MCP 工具/资源 schema |
 | 冷热 | 热入口；工具调用同步、短耗时；run 本身是异步长任务，不占 MCP 连接 |
