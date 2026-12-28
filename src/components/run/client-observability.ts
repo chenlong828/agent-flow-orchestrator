@@ -9,6 +9,7 @@ import {
   type ClientSessionEvent,
 } from "../../core/kernel/index.ts";
 import type { RunRuntime } from "./runtime.ts";
+import { createSubagentQueries } from "./subagent-observability.ts";
 import type {
   RunFileContent,
   RunFileEntry,
@@ -318,6 +319,7 @@ async function openSessionRaw(
 }
 
 export function createClientObservabilityQueries(runtime: RunRuntime) {
+  const subagents = createSubagentQueries(runtime);
   return {
     listFiles: (input: { runId: string; root: RunFileRoot; path: string }) => listFiles(runtime, input),
     readFile: (input: { runId: string; root: RunFileRoot; path: string }) => readFile(runtime, input),
@@ -337,6 +339,8 @@ export function createClientObservabilityQueries(runtime: RunRuntime) {
       lastEventId?: string;
     }) => openSessionEvents(runtime, input),
     openSessionRaw: (input: { runId: string; nodeId: string; visit?: number }) => openSessionRaw(runtime, input),
+    listNodeSubagents: subagents.listNodeSubagents,
+    getNodeSubagent: subagents.getNodeSubagent,
     async runIdForTask(taskId: string): Promise<string | null> {
       const node = await runtime.store.findNodeByTask(runtime.deps.db, taskId);
       return node?.run_id ?? null;

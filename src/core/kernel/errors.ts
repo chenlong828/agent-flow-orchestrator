@@ -263,11 +263,23 @@ export class ClientObservabilityInvalidError extends AppError {
 export class ClientObservabilityHttpError extends AppError {
   readonly status: number;
   readonly clientCode: string;
+  /** client 错误体中的安全 details（如 `reason`/`scope`），由适配器白名单筛选。 */
+  readonly clientDetails?: ErrorDetails;
 
-  constructor(status: number, clientCode: string, message: string) {
-    super("client_observability_http", message, { details: { status, code: clientCode } });
+  constructor(
+    status: number,
+    clientCode: string,
+    message: string,
+    clientDetails?: ErrorDetails | null,
+  ) {
+    super("client_observability_http", message, {
+      details: clientDetails === null
+        ? undefined
+        : clientDetails ?? { status, code: clientCode },
+    });
     this.status = status;
     this.clientCode = clientCode;
+    this.clientDetails = clientDetails ?? undefined;
   }
 }
 

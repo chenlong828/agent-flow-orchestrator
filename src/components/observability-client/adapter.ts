@@ -18,6 +18,8 @@ import {
   type ClientSessionObservability,
   type ClientSessionView,
   type ClientStream,
+  type ClientSubagentDetail,
+  type ClientSubagentList,
   type ClientWorkspaceDirectoryListing,
   type ClientWorkspaceFileContent,
   type ClientWorkspaceFiles,
@@ -29,6 +31,8 @@ import {
   toEntry,
   toEvent,
   toSession,
+  toSubagentDetail,
+  toSubagentList,
   toWorkspaceContent,
 } from "./mappers.ts";
 
@@ -65,6 +69,8 @@ export function createObservabilityClient(options: ObservabilityClientOptions): 
     listEvents: (input) => listEvents(options, input),
     openEvents: (input) => openEvents(options, input),
     openRaw: (input) => openRaw(options, input),
+    listSubagents: (input) => listSubagents(options, input),
+    getSubagent: (input) => getSubagent(options, input),
   };
 }
 
@@ -192,17 +198,46 @@ async function requestStream(
   return response;
 }
 
+const SUBAGENT_ERROR_CODES = new Set([
+  "subagent_not_found",
+  "subagent_gone",
+  "subagent_unreadable",
+  "observation_gone",
+]);
+
+/** client 错误 details 只保留跨项目契约允许的安全键；子代理错误仅 reason/scope。 */
+function safeClientErrorDetails(
+  value: unknown,
+  keys: readonly string[],
+): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (typeof source[key] === "string") out[key] = source[key];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 async function httpError(response: Response): Promise<ClientObservabilityHttpError> {
   let code = `http_${response.status}`;
   let message = `client 观测面返回 ${response.status}`;
+  let clientDetails: Record<string, unknown> | null | undefined;
   try {
-    const parsed = (await response.json()) as { error?: { code?: unknown; message?: unknown } };
+    const parsed = (await response.json()) as {
+      error?: { code?: unknown; message?: unknown; details?: unknown };
+    };
     if (typeof parsed.error?.code === "string") code = parsed.error.code;
     if (typeof parsed.error?.message === "string") message = parsed.error.message;
+    const safeDetails = safeClientErrorDetails(
+      parsed.error?.details,
+      SUBAGENT_ERROR_CODES.has(code) ? ["reason", "scope"] : ["reason", "scope", "field"],
+    );
+    clientDetails = SUBAGENT_ERROR_CODES.has(code) ? safeDetails ?? null : safeDetails;
   } catch {
     // 4xx 错误体不是 JSON 时保留默认码。
   }
-  return new ClientObservabilityHttpError(response.status, code, message);
+  return new ClientObservabilityHttpError(response.status, code, message, clientDetails);
 }
 
 async function findSession(
@@ -456,6 +491,57 @@ async function openRaw(
     sha256,
     ...(response.headers.get("etag") === null ? {} : { etag: response.headers.get("etag") as string }),
   };
+}
+
+async function listSubagents(
+  options: ObservabilityClientOptions,
+  input: {
+    clientId: string;
+    sessionId: string;
+    createdAfter?: string;
+    createdBefore?: string;
+    cursor?: string;
+    limit?: number;
+  },
+): Promise<ClientSubagentList> {
+  const data = await requestJson<unknown>(
+    options,
+    input.clientId,
+    `/sessions/${encodeURIComponent(input.sessionId)}/subagents`,
+    {
+      createdAfter: input.createdAfter,
+      createdBefore: input.createdBefore,
+      cursor: input.cursor,
+      limit: input.limit,
+    },
+  );
+  return toSubagentList(data);
+}
+
+async function getSubagent(
+  options: ObservabilityClientOptions,
+  input: {
+    clientId: string;
+    sessionId: string;
+    subagentRef: string;
+    createdAfter?: string;
+    createdBefore?: string;
+    cursor?: string;
+    limit?: number;
+  },
+): Promise<ClientSubagentDetail> {
+  const data = await requestJson<unknown>(
+    options,
+    input.clientId,
+    `/sessions/${encodeURIComponent(input.sessionId)}/subagents/${encodeURIComponent(input.subagentRef)}`,
+    {
+      createdAfter: input.createdAfter,
+      createdBefore: input.createdBefore,
+      cursor: input.cursor,
+      limit: input.limit,
+    },
+  );
+  return toSubagentDetail(data);
 }
 
 function validateBase(raw: string): string {

@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -359,6 +359,80 @@ type ClientWorkspaceFiles = {
 - `MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024`（8,388,608）。
 - `previewImageMediaTypeOf(value)` 只接受白名单内的完整媒体类型；缺省、非法或带非白名单类型返回 `null`。
 - 这些常量由编排侧适配器、业务组件与测试共用，不新增表或配置项；client 侧实现同一组值，契约见 [`client-proposal.md`](../../../works/2026-12-23-image-preview/client-proposal.md)。
+
+### 3.12 client 子代理观测端口
+
+```ts
+type ClientSubagentMode = "continuable" | "one-shot" | "external" | "unknown";
+type ClientSubagentState = "active" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
+type ClientSubagentEndReason =
+  | "completed" | "error" | "aborted" | "max-tokens" | "blocked"
+  | "interrupted" | "forked" | "refusal" | "unknown" | null;
+type ClientSubagentAvailability = "available" | "external" | "missing" | "corrupt" | "unsupported";
+
+type ClientSubagentSummary = {
+  subagentRef: string;
+  name: string | null; label: string | null;
+  mode: ClientSubagentMode; provider: string | null;
+  agentProvider: string | null; agentModel: string | null; reasoningEffort: string | null;
+  state: ClientSubagentState; endReason: ClientSubagentEndReason;
+  availability: ClientSubagentAvailability;
+  depth: number; path: string[]; parentRef: string | null;
+  createdAt: string | null; startedAt: string | null; finishedAt: string | null;
+  lastEventAt: string | null; turnCount: number;
+};
+
+type ClientSubagentUsage = {
+  inputTokens: number; outputTokens: number; totalTokens: number; cacheReadTokens: number;
+};
+type ClientSubagentOutput = { text: string; truncated: boolean; originalBytes: number };
+type ClientSubagentError = {
+  kind: string; code: string | null; message: string | null;
+  truncated: boolean; originalBytes: number | null;
+};
+type ClientSubagentEvent = {
+  seq: number; ts: string;
+  kind: "message" | "thought" | "tool_call" | "tool_result" | "usage" | "phase" | "error" | "other";
+  event:
+    | "agent_message_chunk" | "agent_thought_chunk" | "user_message"
+    | "tool_call" | "tool_call_update" | "usage_update"
+    | "turn_start" | "turn_end" | "assistant_attempt";
+  message: string;
+  toolCallId?: string;
+  tool?: { name?: string; status?: "in_progress" | "completed" | "failed"; input?: unknown; output?: string };
+  usage?: ClientSubagentUsage;
+  stopReason?: string;
+  error?: { code?: string; message?: string; truncated?: boolean; originalBytes?: number };
+  data?: { turn?: number; step?: number };
+  truncated?: boolean; originalBytes?: number;
+};
+type ClientSubagentList = { items: ClientSubagentSummary[]; nextCursor?: string; truncated: boolean };
+type ClientSubagentEventPage = { items: ClientSubagentEvent[]; nextCursor?: string };
+type ClientSubagentDetail = {
+  subagent: ClientSubagentSummary;
+  output: ClientSubagentOutput | null;
+  error: ClientSubagentError | null;
+  usage: ClientSubagentUsage | null;
+  eventCount: number; eventsTruncated: boolean;
+  events: ClientSubagentEventPage;
+};
+
+/** 既有 ClientSessionObservability 端口在 O-13/O-14 上的扩展。 */
+type ClientSubagentObservability = {
+  listSubagents(input: {
+    clientId: string; sessionId: string;
+    createdAfter?: string; createdBefore?: string; cursor?: string; limit?: number;
+  }): Promise<ClientSubagentList>;
+  getSubagent(input: {
+    clientId: string; sessionId: string; subagentRef: string;
+    createdAfter?: string; createdBefore?: string; cursor?: string; limit?: number;
+  }): Promise<ClientSubagentDetail>;
+};
+```
+
+- 类型与行为以根契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md) §4/§5.3 为准；`ClientSessionObservability` 扩展上述两个只读方法，由 `CMP-observability-client` 实现、组合根注入 `CMP-run-orchestrator`。
+- 不新增错误类：client 4xx 用既有 `ClientObservabilityHttpError`（保留 `status`/`clientCode`；可选 `clientDetails` 仅携带白名单筛选后的 `reason`/`scope`/`field` 供 4xx 透传），能力门禁用既有 `ClientUnsupportedError`（`capability=subagent-observability`），未关联 session 用既有 `SessionNotLinkedError`；401/5xx/超时/非法响应沿用既有观测错误类。
+- 端口不含 HTTP 语义与产品字段重排；`subagentRef` 之外不暴露 `sessionId`/`attemptId`/`childId`，`tool.input` 内部标识键由适配器映射层递归剥离。
 
 ## 4. 依赖与边界
 

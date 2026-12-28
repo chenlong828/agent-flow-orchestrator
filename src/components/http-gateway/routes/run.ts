@@ -51,7 +51,23 @@ function routeNodeResource(
   if (segments.length === 5 && segments[4] === "resume") return resumeNode(ctx, runService, runId, nodeId);
   if (segments.length === 5 && segments[4] === "session-log") return sessionLog(ctx, runService, runId, nodeId);
   if (segments.length === 5 && segments[4] === "prompts") return nodePrompts(ctx, runService, runId, nodeId);
+  if (segments[4] === "subagents") return routeSubagentResource(ctx, runService, runId, nodeId, segments);
   if (segments[4] === "session") return routeSessionResource(ctx, runService, runId, nodeId, segments);
+  throw new NotFoundError("路径", ctx.path);
+}
+
+function routeSubagentResource(
+  ctx: RouteContext,
+  runService: RunService,
+  runId: string,
+  nodeId: string,
+  segments: string[],
+): Promise<Response> {
+  if (segments.length === 5) return runNodeSubagents(ctx, runService, runId, nodeId);
+  if (segments.length === 6) {
+    if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
+    return runNodeSubagent(ctx, runService, runId, nodeId, assertSubagentRef(segments[5]));
+  }
   throw new NotFoundError("路径", ctx.path);
 }
 
@@ -342,6 +358,89 @@ function runLimit(ctx: RouteContext): number | undefined {
     throw new ValidationError("limit", "必须是 1..1000 的整数");
   }
   return limit;
+}
+
+const SUBAGENT_REF_PATTERN = /^sa_[A-Za-z0-9_-]{22}$/;
+const SUBAGENT_SEQ_CURSOR_PATTERN = /^\d+$/;
+const SUBAGENT_LIST_CURSOR_MAX = 128;
+
+function assertSubagentRef(value: string | undefined): string {
+  if (value === undefined || !SUBAGENT_REF_PATTERN.test(value)) {
+    throw new ValidationError("subagentRef", "必须形如 sa_ + 22 位 base64url 字符");
+  }
+  return value;
+}
+
+function runSubagentLimit(ctx: RouteContext): number | undefined {
+  const raw = queryValue(ctx.url, "limit");
+  if (raw === undefined) return undefined;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    throw new ValidationError("limit", "必须是 1..200 的整数");
+  }
+  return limit;
+}
+
+function runSubagentListCursor(ctx: RouteContext): string | undefined {
+  const raw = queryValue(ctx.url, "cursor");
+  if (raw === undefined) return undefined;
+  if (raw === "" || raw.length > SUBAGENT_LIST_CURSOR_MAX) {
+    throw new ValidationError("cursor", "必须是非空字符串且不超过 128 字符");
+  }
+  return raw;
+}
+
+function runSubagentDetailCursor(ctx: RouteContext): string | undefined {
+  const raw = queryValue(ctx.url, "cursor");
+  if (raw === undefined) return undefined;
+  if (!SUBAGENT_SEQ_CURSOR_PATTERN.test(raw)) {
+    throw new ValidationError("cursor", "必须是非负整数字符串");
+  }
+  return raw;
+}
+
+async function runNodeSubagents(
+  ctx: RouteContext,
+  runService: RunService,
+  runId: string,
+  nodeId: string,
+): Promise<Response> {
+  if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
+  const visit = runVisit(ctx);
+  const limit = runSubagentLimit(ctx);
+  const cursor = runSubagentListCursor(ctx);
+  return json(
+    await runService.listNodeSubagents({
+      runId,
+      nodeId,
+      ...(visit === undefined ? {} : { visit }),
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(limit === undefined ? {} : { limit }),
+    }),
+  );
+}
+
+async function runNodeSubagent(
+  ctx: RouteContext,
+  runService: RunService,
+  runId: string,
+  nodeId: string,
+  subagentRef: string,
+): Promise<Response> {
+  if (ctx.request.method !== "GET") throw new NotFoundError("路径", ctx.path);
+  const visit = runVisit(ctx);
+  const limit = runSubagentLimit(ctx);
+  const cursor = runSubagentDetailCursor(ctx);
+  return json(
+    await runService.getNodeSubagent({
+      runId,
+      nodeId,
+      subagentRef,
+      ...(visit === undefined ? {} : { visit }),
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(limit === undefined ? {} : { limit }),
+    }),
+  );
 }
 
 async function runFiles(ctx: RouteContext, runService: RunService, runId: string): Promise<Response> {

@@ -274,6 +274,105 @@ export type RunSessionEventPage = {
   truncatedBefore?: number;
 };
 
+export type RunSubagent = {
+  subagentRef: string;
+  name: string | null;
+  label: string | null;
+  mode: "continuable" | "one-shot" | "external" | "unknown";
+  provider: string | null;
+  agentProvider: string | null;
+  agentModel: string | null;
+  reasoningEffort: string | null;
+  state: "active" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
+  endReason:
+    | "completed"
+    | "error"
+    | "aborted"
+    | "max-tokens"
+    | "blocked"
+    | "interrupted"
+    | "forked"
+    | "refusal"
+    | "unknown"
+    | null;
+  availability: "available" | "external" | "missing" | "corrupt" | "unsupported";
+  depth: number;
+  path: string[];
+  parentRef: string | null;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastEventAt: string | null;
+  turnCount: number;
+};
+
+export type RunSubagentList = {
+  runId: string;
+  nodeId: string;
+  visit: number | null;
+  sessionLinked: boolean;
+  items: RunSubagent[];
+  nextCursor?: string;
+  truncated: boolean;
+  fetchedAt: string;
+};
+
+export type RunSubagentEvent = {
+  seq: number;
+  ts: string;
+  kind: string;
+  event: string;
+  message: string;
+  toolCallId?: string;
+  tool?: {
+    name?: string;
+    status?: "in_progress" | "completed" | "failed";
+    input?: unknown;
+    output?: string;
+  };
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+  };
+  stopReason?: string;
+  error?: { code?: string; message?: string; truncated?: boolean; originalBytes?: number };
+  data?: { turn?: number; step?: number };
+  truncated?: boolean;
+  originalBytes?: number;
+};
+
+export type RunSubagentEventPage = {
+  items: RunSubagentEvent[];
+  nextCursor?: string;
+};
+
+export type RunSubagentDetail = {
+  runId: string;
+  nodeId: string;
+  visit: number;
+  subagent: RunSubagent;
+  output: { text: string; truncated: boolean; originalBytes: number } | null;
+  error: {
+    kind: string;
+    code: string | null;
+    message: string | null;
+    truncated: boolean;
+    originalBytes: number | null;
+  } | null;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+  } | null;
+  eventCount: number;
+  eventsTruncated: boolean;
+  events: RunSubagentEventPage;
+  fetchedAt: string;
+};
+
 export type RunService = {
   start(input: StartRun): Promise<RunDetail>;
   /** 暂存一张图片；返回 inputId。 */
@@ -337,6 +436,21 @@ export type RunService = {
     nodeId: string;
     visit?: number;
   }): Promise<{ stream: ReadableStream<Uint8Array>; sizeBytes: number; sha256: string; etag?: string }>;
+  listNodeSubagents(input: {
+    runId: string;
+    nodeId: string;
+    visit?: number;
+    cursor?: string;
+    limit?: number;
+  }): Promise<RunSubagentList>;
+  getNodeSubagent(input: {
+    runId: string;
+    nodeId: string;
+    subagentRef: string;
+    visit?: number;
+    cursor?: string;
+    limit?: number;
+  }): Promise<RunSubagentDetail>;
   runIdForTask(taskId: string): Promise<string | null>;
 };
 
@@ -388,6 +502,7 @@ export type RunNodeRow = {
   error: { code: string; message: string } | string | null;
   dispatched_at: Date | string | null;
   finished_at: Date | string | null;
+  created_at: Date | string;
   pending_answer: PendingAnswer | string | null;
 };
 

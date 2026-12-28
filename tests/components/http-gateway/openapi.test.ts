@@ -32,9 +32,9 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(68);
-    expect(operations).toHaveLength(94);
-    expect(spec.info["x-api-count"]).toBe(93);
+    expect(Object.keys(spec.paths)).toHaveLength(70);
+    expect(operations).toHaveLength(96);
+    expect(spec.info["x-api-count"]).toBe(95);
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -175,14 +175,14 @@ describe("OpenAPI 契约结构", () => {
   });
 
   test("components 完整，所有 $ref 都可解析", () => {
-    expect(Object.keys(spec.components.parameters)).toHaveLength(11);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(135);
-    expect(Object.keys(spec.components.responses)).toHaveLength(10);
+    expect(Object.keys(spec.components.parameters)).toHaveLength(12);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(140);
+    expect(Object.keys(spec.components.responses)).toHaveLength(12);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(899);
+    expect(refs.length).toBe(934);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -250,5 +250,127 @@ describe("运行提示词契约", () => {
     expect(prompt.properties.dispatchedAt.nullable).toBe(true);
     expect(prompt.properties.finishedAt.nullable).toBe(true);
     expect(spec.components.schemas.RunNodePromptList.required).toEqual(["runId", "nodeId", "items"]);
+  });
+});
+
+describe("节点子代理观测契约", () => {
+  test("TC-RUN-065 API-88/API-89 路径、参数与 DTO 描述稳定", () => {
+    const list = spec.paths["/api/v1/runs/{id}/nodes/{nodeId}/subagents"].get;
+    expect(list["x-api-id"]).toBe("API-88");
+    expect(list.operationId).toBe("listRunNodeSubagents");
+    expect(list["x-component-method"]).toBe("run.listNodeSubagents");
+    expect(list.tags).toContain("Run");
+    expect(list.responses["200"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunSubagentList",
+    );
+    const listParams = list.parameters.map((item: any) => item.name);
+    expect(listParams).toEqual(["visit", "cursor", "limit"]);
+    const listLimit = list.parameters.find((item: any) => item.name === "limit");
+    expect(listLimit.schema).toMatchObject({ type: "integer", minimum: 1, maximum: 200, default: 100 });
+    expect(list.responses["409"].$ref).toBe("#/components/responses/Conflict");
+    expect(list.responses["410"].$ref).toBe("#/components/responses/SubagentGone");
+    expect(list.responses["422"].$ref).toBe("#/components/responses/SubagentUnreadable");
+
+    const detail = spec.paths["/api/v1/runs/{id}/nodes/{nodeId}/subagents/{subagentRef}"].get;
+    expect(detail["x-api-id"]).toBe("API-89");
+    expect(detail.operationId).toBe("getRunNodeSubagent");
+    expect(detail["x-component-method"]).toBe("run.getNodeSubagent");
+    expect(detail.responses["200"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunSubagentDetail",
+    );
+    const detailParams = detail.parameters.map((item: any) => item.name);
+    expect(detailParams).toEqual(["visit", "cursor", "limit"]);
+    const detailCursor = detail.parameters.find((item: any) => item.name === "cursor");
+    expect(detailCursor.schema.pattern).toBe("^[0-9]+$");
+    const refParam = spec.components.parameters.SubagentRef;
+    expect(refParam).toMatchObject({
+      name: "subagentRef",
+      in: "path",
+      required: true,
+      schema: { type: "string", pattern: "^sa_[A-Za-z0-9_-]{22}$" },
+    });
+
+    const subagent = spec.components.schemas.RunSubagent;
+    expect(subagent.description.length).toBeGreaterThan(0);
+    expect(subagent.required).toEqual([
+      "subagentRef",
+      "name",
+      "label",
+      "mode",
+      "provider",
+      "agentProvider",
+      "agentModel",
+      "reasoningEffort",
+      "state",
+      "endReason",
+      "availability",
+      "depth",
+      "path",
+      "parentRef",
+      "createdAt",
+      "startedAt",
+      "finishedAt",
+      "lastEventAt",
+      "turnCount",
+    ]);
+    expect(subagent.properties.state.enum).toEqual([
+      "active",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+      "unknown",
+    ]);
+    expect(subagent.properties.availability.enum).toEqual([
+      "available",
+      "external",
+      "missing",
+      "corrupt",
+      "unsupported",
+    ]);
+    expect(subagent.properties.endReason.nullable).toBe(true);
+
+    const listSchema = spec.components.schemas.RunSubagentList;
+    expect(listSchema.required).toEqual([
+      "runId",
+      "nodeId",
+      "visit",
+      "sessionLinked",
+      "items",
+      "truncated",
+      "fetchedAt",
+    ]);
+    expect(listSchema.properties.visit.nullable).toBe(true);
+
+    const event = spec.components.schemas.RunSubagentEvent;
+    expect(event.required).toEqual(["seq", "ts", "kind", "event", "message"]);
+    expect(event.properties.kind.enum).toEqual([
+      "message",
+      "thought",
+      "tool_call",
+      "tool_result",
+      "usage",
+      "phase",
+      "error",
+      "other",
+    ]);
+    expect(event.properties.event.enum).toContain("assistant_attempt");
+    expect(event.properties.data.properties.turn).toBeDefined();
+    expect(event.properties.data.properties.step).toBeDefined();
+
+    const detailSchema = spec.components.schemas.RunSubagentDetail;
+    expect(detailSchema.required).toContain("events");
+    expect(detailSchema.properties.output.nullable).toBe(true);
+    expect(detailSchema.properties.error.nullable).toBe(true);
+    expect(detailSchema.properties.usage.nullable).toBe(true);
+    expect(detailSchema.properties.events.$ref).toBe("#/components/schemas/RunSubagentEventPage");
+
+    const eventPage = spec.components.schemas.RunSubagentEventPage;
+    expect(eventPage.properties.items.items.$ref).toBe("#/components/schemas/RunSubagentEvent");
+
+    const gone = spec.components.responses.SubagentGone.description;
+    expect(gone).toContain("observation_gone");
+    expect(gone).toContain("subagent_gone");
+    expect(spec.components.responses.SubagentUnreadable.description).toContain("subagent_unreadable");
   });
 });

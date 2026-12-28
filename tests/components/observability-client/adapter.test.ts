@@ -6,6 +6,7 @@ import {
   ClientObservabilityInvalidError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
+  type ClientSubagentSummary,
 } from "../../../src/core/kernel/index.ts";
 import { createObservabilityClient } from "../../../src/components/observability-client/index.ts";
 
@@ -17,6 +18,152 @@ const seen: {
   method: string;
   body: string;
 }[] = [];
+
+const SUBAGENT_REF = "sa_AbCdEf0123456789-_XyZ1";
+
+function subagentSummary(overrides: Partial<ClientSubagentSummary> = {}): ClientSubagentSummary {
+  return {
+    subagentRef: SUBAGENT_REF,
+    name: "t1",
+    label: "执行 T1 需求卡与口径确认",
+    mode: "continuable",
+    provider: "spawn",
+    agentProvider: "hundsun-public",
+    agentModel: "hs-deepseek-flash-latest",
+    reasoningEffort: null,
+    state: "active",
+    endReason: null,
+    availability: "available",
+    depth: 1,
+    path: ["t1"],
+    parentRef: null,
+    createdAt: "2026-12-27T22:15:02.048Z",
+    startedAt: "2026-12-27T22:15:02.120Z",
+    finishedAt: null,
+    lastEventAt: "2026-12-27T22:20:31.004Z",
+    turnCount: 1,
+    ...overrides,
+  };
+}
+
+function subagentListPayload() {
+  return {
+    items: [
+      {
+        ...subagentSummary(),
+        sessionId: "leak-session",
+        attemptId: "leak-attempt",
+        childId: "leak-child",
+        rootSessionId: "leak-root",
+        unknownField: "drop",
+      },
+      {
+        ...subagentSummary({
+          subagentRef: "sa_BbCdEf0123456789-_XyZ2",
+          name: "t2",
+          label: "执行 T2 实证",
+          state: "completed",
+          endReason: "completed",
+          depth: 2,
+          path: ["t1", "t2"],
+          parentRef: SUBAGENT_REF,
+          finishedAt: "2026-12-27T22:30:00.000Z",
+          turnCount: 2,
+        }),
+        sessionId: "leak-session-2",
+      },
+    ],
+    nextCursor: "2",
+    truncated: false,
+    sessionId: "leak-root",
+  };
+}
+
+function subagentDetailPayload() {
+  return {
+    subagent: { ...subagentSummary(), sessionId: "leak-session", childId: "leak-child" },
+    output: { text: "最终输出", truncated: false, originalBytes: 12, unknownField: "drop" },
+    error: {
+      kind: "error",
+      code: "AUTH",
+      message: "401: unauthorized",
+      truncated: false,
+      originalBytes: 18,
+      unknownField: "drop",
+    },
+    usage: {
+      inputTokens: 12000,
+      outputTokens: 3400,
+      totalTokens: 15400,
+      cacheReadTokens: 228352,
+      unknownField: 1,
+    },
+    eventCount: 3,
+    eventsTruncated: false,
+    events: {
+      items: [
+        {
+          seq: 1,
+          ts: "2026-12-27T22:15:03.000Z",
+          kind: "message",
+          event: "agent_message_chunk",
+          message: "hello",
+          sessionId: "leak-session",
+          unknownField: "drop",
+        },
+        {
+          seq: 2,
+          ts: "2026-12-27T22:15:04.000Z",
+          kind: "tool_call",
+          event: "tool_call",
+          message: "tool call: browser",
+          toolCallId: "call-1",
+          tool: {
+            name: "browser",
+            status: "in_progress",
+            input: {
+              path: "/work",
+              sessionId: "leak-session",
+              nested: { attemptId: "leak-attempt", childId: "leak-child", rootSessionId: "leak-root", keep: true },
+              list: [{ sessionId: "leak-session", ok: 1 }],
+            },
+            output: "output preview",
+            unknownField: "drop",
+          },
+          data: { turn: 1, step: 2, sessionId: "leak-session", unknownField: "drop" },
+          unknownField: "drop",
+        },
+        {
+          seq: 3,
+          ts: "2026-12-27T22:15:05.000Z",
+          kind: "error",
+          event: "turn_end",
+          message: "turn 1 ended: error",
+          stopReason: "error",
+          error: {
+            code: "E",
+            message: "failed",
+            truncated: false,
+            originalBytes: 6,
+            sessionId: "leak-session",
+            unknownField: "drop",
+          },
+          usage: {
+            inputTokens: 1,
+            outputTokens: 2,
+            totalTokens: 3,
+            cacheReadTokens: 4,
+            unknownField: 5,
+          },
+          truncated: true,
+          originalBytes: 100,
+          unknownField: "drop",
+        },
+      ],
+      nextCursor: "3",
+    },
+  };
+}
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -144,6 +291,56 @@ const server = Bun.serve({
       return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
         headers: { "content-type": "image/png", "content-length": "8" },
       });
+    }
+    const subagentMatch = /^\/api\/v1\/observability\/sessions\/([^/]+)\/subagents(?:\/([^/]+))?$/.exec(url.pathname);
+    if (subagentMatch !== null) {
+      const sessionId = decodeURIComponent(subagentMatch[1] as string);
+      const ref = subagentMatch[2] === undefined ? undefined : decodeURIComponent(subagentMatch[2] as string);
+      if (sessionId === "s-gone") {
+        return Response.json(
+          { error: { code: "observation_gone", message: "根日志缺失", details: { reason: "log_missing", sessionId: "s-gone" } } },
+          { status: 410 },
+        );
+      }
+      if (sessionId === "s-gone-subagent" && ref !== undefined) {
+        return Response.json(
+          { error: { code: "subagent_gone", message: "子日志缺失", details: { reason: "external_mode", childId: "leak-child" } } },
+          { status: 410 },
+        );
+      }
+      if (sessionId === "s-unreadable") {
+        return Response.json(
+          {
+            error: {
+              code: "subagent_unreadable",
+              message: "日志不可读",
+              details: ref === undefined
+                ? { scope: "root", reason: "corrupt_log", path: "/secret/root" }
+                : { scope: "subagent", reason: "corrupt_log", path: "/secret/child" },
+            },
+          },
+          { status: 422 },
+        );
+      }
+      if (sessionId === "s-404") {
+        return Response.json(
+          { error: { code: "subagent_not_found", message: "不存在" } },
+          { status: 404 },
+        );
+      }
+      if (sessionId === "s-401") {
+        return Response.json({ error: { code: "unauthorized", message: "no" } }, { status: 401 });
+      }
+      if (sessionId === "s-500") {
+        return new Response("boom", { status: 500 });
+      }
+      if (sessionId === "s-slow") {
+        await Bun.sleep(80);
+      }
+      if (ref === undefined) {
+        return Response.json(subagentListPayload());
+      }
+      return Response.json(subagentDetailPayload());
     }
     if (url.pathname.endsWith("/sessions/s1")) {
       return Response.json({
@@ -452,6 +649,247 @@ describe("client 观测面 HTTP 适配器", () => {
     expect(call?.path).toContain("runId=run-1");
     expect(call?.path).toContain("nodeId=n3");
     expect(call?.path).toContain("taskId=task-1");
+  });
+
+  test("TC-RUN-064 O-13/O-14 URL/query/编码、DTO 映射与内部字段剥离", async () => {
+    const client = makeClient();
+    const list = await client.listSubagents({
+      clientId: "client-1",
+      sessionId: "s1",
+      createdAfter: "2026-12-27T22:00:00.000Z",
+      createdBefore: "2026-12-27T23:00:00.000Z",
+      cursor: "0",
+      limit: 50,
+    });
+    expect(list.items).toHaveLength(2);
+    expect(list.items[0]).toEqual(subagentSummary());
+    expect(list.items[1]).toMatchObject({
+      subagentRef: "sa_BbCdEf0123456789-_XyZ2",
+      name: "t2",
+      state: "completed",
+      endReason: "completed",
+      depth: 2,
+      path: ["t1", "t2"],
+      parentRef: SUBAGENT_REF,
+    });
+    expect(list.nextCursor).toBe("2");
+    expect(list.truncated).toBe(false);
+    expect(list).not.toHaveProperty("sessionId");
+    expect(JSON.stringify(list)).not.toMatch(/sessionId|attemptId|childId|rootSessionId|leak-/);
+    const listCall = seen.filter((item) => item.path.includes("/sessions/s1/subagents?")).at(-1);
+    expect(listCall?.auth).toBe("Bearer token-1");
+    const listQuery = new URL(`http://x${listCall?.path ?? ""}`).searchParams;
+    expect(listQuery.get("createdAfter")).toBe("2026-12-27T22:00:00.000Z");
+    expect(listQuery.get("createdBefore")).toBe("2026-12-27T23:00:00.000Z");
+    expect(listQuery.get("cursor")).toBe("0");
+    expect(listQuery.get("limit")).toBe("50");
+
+    const detail = await client.getSubagent({
+      clientId: "client-1",
+      sessionId: "s1",
+      subagentRef: SUBAGENT_REF,
+      createdAfter: "2026-12-27T22:00:00.000Z",
+      createdBefore: "2026-12-27T23:00:00.000Z",
+      cursor: "2",
+      limit: 50,
+    });
+    expect(detail.subagent).toEqual(subagentSummary());
+    expect(detail.output).toEqual({ text: "最终输出", truncated: false, originalBytes: 12 });
+    expect(detail.error).toEqual({
+      kind: "error",
+      code: "AUTH",
+      message: "401: unauthorized",
+      truncated: false,
+      originalBytes: 18,
+    });
+    expect(detail.usage).toEqual({
+      inputTokens: 12000,
+      outputTokens: 3400,
+      totalTokens: 15400,
+      cacheReadTokens: 228352,
+    });
+    expect(detail.eventCount).toBe(3);
+    expect(detail.eventsTruncated).toBe(false);
+    expect(detail.events.nextCursor).toBe("3");
+    expect(detail.events.items[0]).toEqual({
+      seq: 1,
+      ts: "2026-12-27T22:15:03.000Z",
+      kind: "message",
+      event: "agent_message_chunk",
+      message: "hello",
+    });
+    expect(detail.events.items[1]?.tool).toEqual({
+      name: "browser",
+      status: "in_progress",
+      input: {
+        path: "/work",
+        nested: { keep: true },
+        list: [{ ok: 1 }],
+      },
+      output: "output preview",
+    });
+    expect(detail.events.items[1]?.data).toEqual({ turn: 1, step: 2 });
+    expect(detail.events.items[2]).toMatchObject({
+      seq: 3,
+      stopReason: "error",
+      error: { code: "E", message: "failed", truncated: false, originalBytes: 6 },
+      usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3, cacheReadTokens: 4 },
+      truncated: true,
+      originalBytes: 100,
+    });
+    expect(JSON.stringify(detail)).not.toMatch(/sessionId|attemptId|childId|rootSessionId|leak-/);
+    const detailCall = seen.filter((item) => item.path.includes(`/sessions/s1/subagents/${SUBAGENT_REF}?`)).at(-1);
+    const detailQuery = new URL(`http://x${detailCall?.path ?? ""}`).searchParams;
+    expect(detailQuery.get("cursor")).toBe("2");
+    expect(detailQuery.get("limit")).toBe("50");
+    expect(detailQuery.get("createdAfter")).toBe("2026-12-27T22:00:00.000Z");
+  });
+
+  test("O-13/O-14 URL 组件编码与缺字段 invalid", async () => {
+    const urls: string[] = [];
+    const client = createObservabilityClient({
+      directory: { register: () => undefined, resolve: () => ({ url: base }) },
+      credentials: { clientToken: async () => "token-1" },
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.includes("/subagents/sa_")) {
+          return Response.json({
+            subagent: subagentSummary(),
+            output: null,
+            error: null,
+            usage: null,
+            eventCount: 0,
+            eventsTruncated: false,
+            events: { items: [] },
+          });
+        }
+        return Response.json({ items: [], truncated: false });
+      }) as unknown as typeof fetch,
+    });
+    const listed = await client.listSubagents({
+      clientId: "client-1",
+      sessionId: "s 1/x",
+      limit: 200,
+    });
+    expect(listed).toEqual({ items: [], truncated: false });
+    expect(urls[0]).toContain("/sessions/s%201%2Fx/subagents?limit=200");
+    const detail = await client.getSubagent({
+      clientId: "client-1",
+      sessionId: "s 1/x",
+      subagentRef: SUBAGENT_REF,
+    });
+    expect(detail.subagent).toEqual(subagentSummary());
+    expect(urls[1]).toContain(`/sessions/s%201%2Fx/subagents/${SUBAGENT_REF}`);
+
+    const invalidClient = (payload: unknown) =>
+      createObservabilityClient({
+        directory: { register: () => undefined, resolve: () => ({ url: base }) },
+        credentials: { clientToken: async () => "token-1" },
+        fetchImpl: (async () => Response.json(payload)) as unknown as typeof fetch,
+      });
+    await expect(
+      invalidClient({ items: [], truncated: false }).listSubagents({ clientId: "client-1", sessionId: "s1" }).then(() => null),
+    ).resolves.toBeNull();
+    await expect(
+      invalidClient({ items: [subagentSummary({ label: undefined })], truncated: false })
+        .listSubagents({ clientId: "client-1", sessionId: "s1" }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+    await expect(
+      invalidClient({ items: [{ ...subagentSummary(), state: "running" }], truncated: false })
+        .listSubagents({ clientId: "client-1", sessionId: "s1" }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+    await expect(
+      invalidClient({ items: [], truncated: false }).getSubagent({
+        clientId: "client-1",
+        sessionId: "s1",
+        subagentRef: SUBAGENT_REF,
+      }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+    await expect(
+      invalidClient({
+        subagent: subagentSummary(),
+        output: null,
+        error: null,
+        usage: { inputTokens: "bad" },
+        eventCount: 0,
+        eventsTruncated: false,
+        events: { items: [] },
+      }).getSubagent({ clientId: "client-1", sessionId: "s1", subagentRef: SUBAGENT_REF }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+    await expect(
+      invalidClient({
+        subagent: subagentSummary(),
+        output: null,
+        error: null,
+        usage: null,
+        eventCount: 1,
+        eventsTruncated: false,
+        events: {
+          items: [{ seq: 1, ts: "t", kind: "message", event: "agent_message_chunk", message: "hi", tool: { status: "weird" } }],
+        },
+      }).getSubagent({ clientId: "client-1", sessionId: "s1", subagentRef: SUBAGENT_REF }),
+    ).rejects.toBeInstanceOf(ClientObservabilityInvalidError);
+  });
+
+  test("O-13/O-14 4xx 保留状态/码与 details 白名单，5xx/超时映射", async () => {
+    const client = makeClient();
+    await expect(
+      client.listSubagents({ clientId: "client-1", sessionId: "s-gone" }),
+    ).rejects.toMatchObject({
+      status: 410,
+      clientCode: "observation_gone",
+      details: { reason: "log_missing" },
+      clientDetails: { reason: "log_missing" },
+    });
+    const goneError = (await client
+      .listSubagents({ clientId: "client-1", sessionId: "s-gone" })
+      .catch((error: unknown) => error)) as ClientObservabilityHttpError;
+    expect(JSON.stringify(goneError.details)).not.toContain("s-gone");
+
+    const subagentGone = (await client
+      .getSubagent({ clientId: "client-1", sessionId: "s-gone-subagent", subagentRef: SUBAGENT_REF })
+      .catch((error: unknown) => error)) as ClientObservabilityHttpError;
+    expect(subagentGone).toMatchObject({
+      status: 410,
+      clientCode: "subagent_gone",
+      details: { reason: "external_mode" },
+    });
+    expect(JSON.stringify(subagentGone.details)).not.toContain("leak-child");
+
+    const unreadable = (await client
+      .getSubagent({ clientId: "client-1", sessionId: "s-unreadable", subagentRef: SUBAGENT_REF })
+      .catch((error: unknown) => error)) as ClientObservabilityHttpError;
+    expect(unreadable).toMatchObject({
+      status: 422,
+      clientCode: "subagent_unreadable",
+      details: { scope: "subagent", reason: "corrupt_log" },
+    });
+    expect(JSON.stringify(unreadable.details)).not.toContain("/secret");
+    const rootUnreadable = (await client
+      .listSubagents({ clientId: "client-1", sessionId: "s-unreadable" })
+      .catch((error: unknown) => error)) as ClientObservabilityHttpError;
+    expect(rootUnreadable).toMatchObject({
+      status: 422,
+      clientCode: "subagent_unreadable",
+      details: { scope: "root", reason: "corrupt_log" },
+    });
+
+    await expect(
+      client.getSubagent({ clientId: "client-1", sessionId: "s-404", subagentRef: SUBAGENT_REF }),
+    ).rejects.toMatchObject({ status: 404, clientCode: "subagent_not_found" });
+    await expect(
+      client.listSubagents({ clientId: "client-1", sessionId: "s-401" }),
+    ).rejects.toBeInstanceOf(ClientObservabilityUnauthorizedError);
+    await expect(
+      client.listSubagents({ clientId: "client-1", sessionId: "s-500" }),
+    ).rejects.toBeInstanceOf(ClientObservabilityUnavailableError);
+    await expect(
+      makeClient("token-1", 10).listSubagents({ clientId: "client-1", sessionId: "s-slow" }),
+    ).rejects.toBeInstanceOf(ClientObservabilityUnavailableError);
+    await expect(
+      makeClient(null).getSubagent({ clientId: "client-1", sessionId: "s1", subagentRef: SUBAGENT_REF }),
+    ).rejects.toBeInstanceOf(ClientObservabilityUnauthorizedError);
   });
 
 });

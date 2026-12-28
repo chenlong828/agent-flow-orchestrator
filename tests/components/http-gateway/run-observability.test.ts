@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { PreviewImageTooLargeError, UnsupportedFileError, ValidationError } from "../../../src/core/kernel/index.ts";
+import {
+  ClientObservabilityHttpError,
+  ClientObservabilityInvalidError,
+  ClientObservabilityUnauthorizedError,
+  ClientObservabilityUnavailableError,
+  ClientUnsupportedError,
+  NotFoundError,
+  PreviewImageTooLargeError,
+  RunNotFoundError,
+  SessionNotLinkedError,
+  UnsupportedFileError,
+  ValidationError,
+} from "../../../src/core/kernel/index.ts";
 import { errorResponse } from "../../../src/components/http-gateway/respond.ts";
 import { handleRun } from "../../../src/components/http-gateway/routes/run.ts";
 import type { RouteContext, RouteDeps } from "../../../src/components/http-gateway/routes/types.ts";
@@ -57,16 +69,65 @@ const fake = {
     sha256: "abc",
     etag: '"sha256-abc"',
   }),
+  listNodeSubagents: async () => ({
+    runId,
+    nodeId: "n3",
+    visit: 1,
+    sessionLinked: true,
+    items: [],
+    truncated: false,
+    fetchedAt: "2026-11-17T12:00:00Z",
+  }),
+  getNodeSubagent: async () => ({
+    runId,
+    nodeId: "n3",
+    visit: 1,
+    subagent: {
+      subagentRef: SUBAGENT_REF,
+      name: "t1",
+      label: null,
+      mode: "continuable",
+      provider: "spawn",
+      agentProvider: null,
+      agentModel: null,
+      reasoningEffort: null,
+      state: "completed",
+      endReason: "completed",
+      availability: "available",
+      depth: 1,
+      path: ["t1"],
+      parentRef: null,
+      createdAt: "2026-11-17T10:00:00Z",
+      startedAt: "2026-11-17T10:00:00Z",
+      finishedAt: "2026-11-17T11:00:00Z",
+      lastEventAt: "2026-11-17T11:00:00Z",
+      turnCount: 1,
+    },
+    output: null,
+    error: null,
+    usage: null,
+    eventCount: 0,
+    eventsTruncated: false,
+    events: { items: [] },
+    fetchedAt: "2026-11-17T12:00:00Z",
+  }),
 } as unknown as RunService;
 
-function context(path: string, segments: string[], init?: RequestInit): RouteContext {
+const SUBAGENT_REF = "sa_AbCdEf0123456789-_XyZ1";
+
+function context(
+  path: string,
+  segments: string[],
+  init?: RequestInit,
+  service: RunService = fake,
+): RouteContext {
   const url = new URL(`http://x${path}`);
   return {
     request: new Request(url, init),
     url,
     path,
     segments,
-    deps: { runService: fake } as unknown as RouteDeps,
+    deps: { runService: service } as unknown as RouteDeps,
   };
 }
 
@@ -165,5 +226,299 @@ describe("run 观测产品路由", () => {
     await expect(
       handleRun(context(`/api/v1/runs/${runId}/nodes/n3/session?visit=0`, ["runs", runId, "nodes", "n3", "session"])),
     ).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("节点子代理观测产品路由", () => {
+  test("TC-RUN-062 API-88/API-89 参数校验、方法与错误映射", async () => {
+    const calls: { list: unknown[]; get: unknown[] } = { list: [], get: [] };
+    const service = {
+      ...fake,
+      listNodeSubagents: async (input: unknown) => {
+        calls.list.push(input);
+        return {
+          runId,
+          nodeId: "n3",
+          visit: 2,
+          sessionLinked: true,
+          items: [],
+          truncated: false,
+          fetchedAt: "2026-11-17T12:00:00Z",
+        };
+      },
+      getNodeSubagent: async (input: unknown) => {
+        calls.get.push(input);
+        return {
+          runId,
+          nodeId: "n3",
+          visit: 2,
+          subagent: {
+            subagentRef: SUBAGENT_REF,
+            name: "t1",
+            label: null,
+            mode: "continuable" as const,
+            provider: "spawn",
+            agentProvider: null,
+            agentModel: null,
+            reasoningEffort: null,
+            state: "active" as const,
+            endReason: null,
+            availability: "available" as const,
+            depth: 1,
+            path: ["t1"],
+            parentRef: null,
+            createdAt: null,
+            startedAt: null,
+            finishedAt: null,
+            lastEventAt: null,
+            turnCount: 0,
+          },
+          output: null,
+          error: null,
+          usage: null,
+          eventCount: 0,
+          eventsTruncated: false,
+          events: { items: [], nextCursor: "1" },
+          fetchedAt: "2026-11-17T12:00:00Z",
+        };
+      },
+    } as unknown as RunService;
+
+    const list = await handleRun(
+      context(
+        `/api/v1/runs/${runId}/nodes/n3/subagents?visit=2&cursor=abc&limit=50`,
+        ["runs", runId, "nodes", "n3", "subagents"],
+        undefined,
+        service,
+      ),
+    );
+    expect(list.status).toBe(200);
+    expect(list.headers.get("content-type")).toContain("application/json");
+    expect(await list.json()).toMatchObject({
+      runId,
+      nodeId: "n3",
+      visit: 2,
+      sessionLinked: true,
+      items: [],
+      truncated: false,
+    });
+    expect(calls.list[0]).toEqual({
+      runId,
+      nodeId: "n3",
+      visit: 2,
+      cursor: "abc",
+      limit: 50,
+    });
+
+    const detail = await handleRun(
+      context(
+        `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}?visit=2&cursor=12&limit=20`,
+        ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+        undefined,
+        service,
+      ),
+    );
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      runId,
+      nodeId: "n3",
+      visit: 2,
+      events: { items: [], nextCursor: "1" },
+    });
+    expect(calls.get[0]).toEqual({
+      runId,
+      nodeId: "n3",
+      visit: 2,
+      subagentRef: SUBAGENT_REF,
+      cursor: "12",
+      limit: 20,
+    });
+
+    const rejectValidation = async (
+      path: string,
+      segments: string[],
+      field: string,
+      init?: RequestInit,
+    ) => {
+      try {
+        await handleRun(context(path, segments, init, service));
+        throw new Error("应被拒绝");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ValidationError);
+        expect((error as ValidationError).details).toMatchObject({ field });
+      }
+    };
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/bad!/subagents`,
+      ["runs", runId, "nodes", "bad!", "subagents"],
+      "nodeId",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?visit=0`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "visit",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?visit=abc`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "visit",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?limit=0`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "limit",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?limit=201`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "limit",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?limit=abc`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "limit",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?cursor=`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "cursor",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents?cursor=${"x".repeat(129)}`,
+      ["runs", runId, "nodes", "n3", "subagents"],
+      "cursor",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/bad`,
+      ["runs", runId, "nodes", "n3", "subagents", "bad"],
+      "subagentRef",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/sa_short`,
+      ["runs", runId, "nodes", "n3", "subagents", "sa_short"],
+      "subagentRef",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}?cursor=abc`,
+      ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+      "cursor",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}?cursor=-1`,
+      ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+      "cursor",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}?cursor=1.5`,
+      ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+      "cursor",
+    );
+    await rejectValidation(
+      `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}?limit=201`,
+      ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+      "limit",
+    );
+
+    await expect(
+      handleRun(context(
+        `/api/v1/runs/${runId}/nodes/n3/subagents`,
+        ["runs", runId, "nodes", "n3", "subagents"],
+        { method: "POST" },
+        service,
+      )),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      handleRun(context(
+        `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}`,
+        ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF],
+        { method: "DELETE" },
+        service,
+      )),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      handleRun(context(
+        `/api/v1/runs/${runId}/nodes/n3/subagents/${SUBAGENT_REF}/extra`,
+        ["runs", runId, "nodes", "n3", "subagents", SUBAGENT_REF, "extra"],
+      )),
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    const mapped: Array<{
+      error: unknown;
+      status: number;
+      code: string;
+      details?: Record<string, unknown>;
+    }> = [
+      { error: new RunNotFoundError(runId), status: 404, code: "run_not_found" },
+      { error: new NotFoundError("节点", "x"), status: 404, code: "not_found" },
+      { error: new SessionNotLinkedError(runId, "n3"), status: 404, code: "session_not_linked" },
+      {
+        error: new ClientUnsupportedError("subagent-observability", "client_not_seen"),
+        status: 409,
+        code: "client_unsupported",
+        details: { capability: "subagent-observability", reason: "client_not_seen" },
+      },
+      {
+        error: new ClientUnsupportedError("subagent-observability", "capability_missing"),
+        status: 409,
+        code: "client_unsupported",
+        details: { capability: "subagent-observability", reason: "capability_missing" },
+      },
+      {
+        error: new ClientObservabilityHttpError(404, "subagent_not_found", "not found"),
+        status: 404,
+        code: "subagent_not_found",
+      },
+      {
+        error: new ClientObservabilityHttpError(410, "observation_gone", "gone", { reason: "log_missing" }),
+        status: 410,
+        code: "observation_gone",
+        details: { reason: "log_missing" },
+      },
+      {
+        error: new ClientObservabilityHttpError(410, "subagent_gone", "gone", { reason: "external_mode" }),
+        status: 410,
+        code: "subagent_gone",
+        details: { reason: "external_mode" },
+      },
+      {
+        error: new ClientObservabilityHttpError(422, "subagent_unreadable", "bad", {
+          scope: "subagent",
+          reason: "corrupt_log",
+        }),
+        status: 422,
+        code: "subagent_unreadable",
+        details: { scope: "subagent", reason: "corrupt_log" },
+      },
+      {
+        error: new ClientObservabilityHttpError(400, "validation_error", "bad", { field: "limit", reason: "范围" }),
+        status: 400,
+        code: "validation_error",
+        details: { field: "limit", reason: "范围" },
+      },
+      {
+        error: new ClientObservabilityUnauthorizedError(),
+        status: 502,
+        code: "client_observability_unauthorized",
+      },
+      {
+        error: new ClientObservabilityInvalidError("bad"),
+        status: 502,
+        code: "client_observability_invalid",
+      },
+      {
+        error: new ClientObservabilityUnavailableError("down"),
+        status: 504,
+        code: "client_observability_unavailable",
+      },
+    ];
+    for (const item of mapped) {
+      const response = errorResponse(item.error);
+      expect(response.status).toBe(item.status);
+      const body = (await response.json()) as { error: { code: string; details?: unknown } };
+      expect(body.error.code).toBe(item.code);
+      if (item.details !== undefined) {
+        expect(body.error.details).toEqual(item.details);
+      }
+    }
   });
 });

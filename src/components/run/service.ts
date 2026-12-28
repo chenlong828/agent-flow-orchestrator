@@ -46,6 +46,8 @@ export function createRunService(deps: RunDeps): RunService {
     listSessionEvents: clientObservability.listSessionEvents,
     openSessionEvents: clientObservability.openSessionEvents,
     openSessionRaw: clientObservability.openSessionRaw,
+    listNodeSubagents: clientObservability.listNodeSubagents,
+    getNodeSubagent: clientObservability.getNodeSubagent,
     runIdForTask: clientObservability.runIdForTask,
   };
 }

@@ -3,14 +3,14 @@ layer: design
 module: run-orchestrator
 status: active
 component: CMP-run-orchestrator
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 # `CMP-run-orchestrator` 组件规格
 
 > 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`）。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
@@ -380,6 +380,48 @@ type RunService = {
 - `runIdForTask` 只读 `run_node.task_id`；手工任务返回 null。
 - 文件/session 内容不落库、不写 `FileStore`。
 
+### 3.3.1 节点子代理观测（只读）
+
+`CMP-run-orchestrator` 新增只读方法，经 `CMP-observability-client` 调用 client `O-13`/`O-14`，不直接发 HTTP；行为以根契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md) §5 为准：
+
+```ts
+type RunSubagent = {
+  subagentRef: string; name: string | null; label: string | null;
+  mode: "continuable" | "one-shot" | "external" | "unknown";
+  provider: string | null; agentProvider: string | null; agentModel: string | null;
+  reasoningEffort: string | null;
+  state: "active" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
+  endReason: "completed" | "error" | "aborted" | "max-tokens" | "blocked"
+    | "interrupted" | "forked" | "refusal" | "unknown" | null;
+  availability: "available" | "external" | "missing" | "corrupt" | "unsupported";
+  depth: number; path: string[]; parentRef: string | null;
+  createdAt: string | null; startedAt: string | null; finishedAt: string | null;
+  lastEventAt: string | null; turnCount: number;
+};
+
+type RunService = {
+  listNodeSubagents(input: {
+    runId: string; nodeId: string; visit?: number; cursor?: string; limit?: number;
+  }): Promise<RunSubagentList>;
+  getNodeSubagent(input: {
+    runId: string; nodeId: string; subagentRef: string;
+    visit?: number; cursor?: string; limit?: number;
+  }): Promise<RunSubagentDetail>;
+};
+```
+
+`RunSubagentList` 为 `{runId, nodeId, visit, sessionLinked, items, nextCursor?, truncated, fetchedAt}`；`RunSubagentDetail` 为 `{runId, nodeId, visit, subagent, output, error, usage, eventCount, eventsTruncated, events: {items, nextCursor?}, fetchedAt}`；`RunSubagentEvent` 与 `RunSubagent` 字段严格按契约 §5.3 白名单，不含 `sessionId`/`attemptId`/`childId`/cwd/路径；`fetchedAt = clock.now().toISOString()`。
+
+不变量：
+
+- **参数校验**（路由已校验后服务层再校验）：`nodeId` 形状、`visit` 正整数、`limit` 1..200、API-88 `cursor` 非空且 ≤128 字符、API-89 `cursor` 非负整数字符串、`subagentRef` 匹配 `^sa_[A-Za-z0-9_-]{22}$`；非法抛 `ValidationError`（`details.field` 指明字段）。
+- **解析顺序**：加载 run（不存在 → `RunNotFoundError`）→ 查 `run_node(runId,nodeId,visit?)`（`visit` 显式无行 → `NotFoundError`；缺省无行时节点在图快照外 → `NotFoundError`，在图内且从未派发 → API-88 返回 200 空态 `visit:null, sessionLinked:false`，API-89 抛 `SessionNotLinkedError`）→ 根 sessionId 优先 `run_node.session_id`，为空且有 `task_id` 时经 `O-02` 反查（不暴露 attempt）→ 仍为空时 API-88 返回 200 空态（`visit` 为行轮次、`sessionLinked:false`），API-89 抛 `SessionNotLinkedError`；不调用 client 新端点、不做能力门禁。
+- **能力门禁**：仅在已有关联根 session、准备调用 client 新端点时检查 `scheduler.presence([clientId])`：未 poll/无 `lastPollAt` → `ClientUnsupportedError("subagent-observability","client_not_seen")`，未声明能力 → `capability_missing`（409 `client_unsupported`）；旧 client 不调用新端点、不阻塞主 session/run 轮询；无 session 空态不门禁。
+- **visit 窗口**：`since = run_node.created_at`（历史行缺值回退 `dispatched_at`）；`until = run_node.finished_at`（非空时），否则取同节点更大 visit 行的最小 `created_at`，否则不传上界；转为 ISO-8601 UTC 作为 `createdAfter`/`createdBefore` 传给 client。同 visit 多次 attempt/确认续跑沿用同一行 `created_at`（全部子代理归该 visit）；新 visit 用下一行 `created_at` 隔离复用同一根 session 的前序子代理。`RunNodeRow`/`NODE_COLUMNS` 只读补充既有 `created_at` 列，不迁移 schema。
+- **DTO 剥离**：显式白名单映射 `RunSubagent`/`RunSubagentEvent`，不信任未知字段；事件 `tool` 仅 `name/status/input/output`、`usage` 仅四 token、`error` 仅 `code/message/truncated/originalBytes`、`data` 仅 `turn/step`；`tool.input` 等结构递归丢弃 `sessionId`/`attemptId`/`childId`/`rootSessionId` 键（防御性，适配器已先剥离）。
+- **错误映射**：client 4xx 透传状态/`error.code`/白名单 details（`subagent_not_found`、`observation_gone`、`subagent_gone`、`subagent_unreadable`、`validation_error` 等）；client 401 → 502 `client_observability_unauthorized`；client 5xx/超时/不可达 → 504 `client_observability_unavailable`；非法响应/缺字段 → 502 `client_observability_invalid`；错误类不新增。
+- **只读**：不落库、不写 `FileStore`、不缓存响应；`API-50`–`API-53` 的解析/查询/DTO/错误语义保持不变。
+
 ## 4 状态机与不变量
 
 ### 4.1 run 状态机
@@ -599,11 +641,12 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 边界 | 不依赖 `http-gateway`/`catalog`/`skill` 写服务；无跨组件 store 导入；无 Bun 文件 API；文件/session 只经 client 端口 |
 | 契约 | `RunSummary.workflowName`/`harnessName`、`RunDetail.graph`、`RunNodeView.expertName` 在 HTTP 响应中可读；`workflowId` 过滤按 `workflow_ref_id` 命中已删除工作流的历史 run |
 | client 观测 | 文件列表/内容映射 `truncated`；session 详情/事件剥 ID；`session_not_linked`；`runIdForTask` |
+| 节点子代理观测 | `API-88`/`API-89` 的 visit 窗口（`created_at`/`finished_at`/下一 visit/缺值回退）、同根多 visit 与同 visit 多 attempt 隔离、未派发/无 session 空态、图外/显式 visit 无行 404、能力门禁顺序（未 poll/未声明/声明成功/无 session 不门禁）、client 4xx 透传与 401/5xx/超时/非法响应映射、DTO 白名单与内部键递归剥离、`fetchedAt`/`nextCursor`/`truncated`；`API-50`–`API-53` 回归 |
 | 可见性 | 默认列表排除隐藏；`hidden=true/all` 分别查看已隐藏/全部；详情仍可读；批量隐藏/取消隐藏幂等且任一非 `done` 整批拒绝；`state` 多值并集与分页 `total`/`offset` 叠加正确 |
 | 列表过滤/队列顺序 | `clientId`/`workspacePath` 组合与单条件、尾斜杠规范化、AND 过滤；`sort=queue` running 置顶、queued 按答复/延续/FIFO；非法组合 400；默认排序不变 |
 | 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 重叠 run 按 `task.run_id` 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
 | 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
-| prompt | 组成顺序固定；首轮含专家块，回退/确认续跑不含；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
+| prompt | 组成顺序固定；首轮含专家块，默认回退/确认续跑不含，开启重置的回退重入含专家块与 `[本次进入]`；`includeExpertBlock` 缺省行为不变；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行
 

@@ -18,7 +18,7 @@ export const RUN_COLUMNS = `
 
 export const NODE_COLUMNS = `
   run_id, node_id, visit, node_type, expert_id, expert_name, state, task_id, session_id, verdict,
-  message, error, enter_reason, dispatched_at, finished_at, pending_answer`;
+  message, error, enter_reason, dispatched_at, finished_at, created_at, pending_answer`;
 
 export type NewRunRow = {
   id: string;

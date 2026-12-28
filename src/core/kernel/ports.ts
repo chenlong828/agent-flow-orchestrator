@@ -177,6 +177,136 @@ export type ClientSessionEventPage = {
   truncatedBefore?: number;
 };
 
+export type ClientSubagentMode = "continuable" | "one-shot" | "external" | "unknown";
+export type ClientSubagentState =
+  | "active"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted"
+  | "unknown";
+export type ClientSubagentEndReason =
+  | "completed"
+  | "error"
+  | "aborted"
+  | "max-tokens"
+  | "blocked"
+  | "interrupted"
+  | "forked"
+  | "refusal"
+  | "unknown"
+  | null;
+export type ClientSubagentAvailability =
+  | "available"
+  | "external"
+  | "missing"
+  | "corrupt"
+  | "unsupported";
+
+/** client O-13 列表项；只含不透明 subagentRef 与产品白名单字段。 */
+export type ClientSubagentSummary = {
+  subagentRef: string;
+  name: string | null;
+  label: string | null;
+  mode: ClientSubagentMode;
+  provider: string | null;
+  agentProvider: string | null;
+  agentModel: string | null;
+  reasoningEffort: string | null;
+  state: ClientSubagentState;
+  endReason: ClientSubagentEndReason;
+  availability: ClientSubagentAvailability;
+  depth: number;
+  path: string[];
+  parentRef: string | null;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastEventAt: string | null;
+  turnCount: number;
+};
+
+export type ClientSubagentUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cacheReadTokens: number;
+};
+
+export type ClientSubagentOutput = {
+  text: string;
+  truncated: boolean;
+  originalBytes: number;
+};
+
+export type ClientSubagentError = {
+  kind: string;
+  code: string | null;
+  message: string | null;
+  truncated: boolean;
+  originalBytes: number | null;
+};
+
+export type ClientSubagentTool = {
+  name?: string;
+  status?: "in_progress" | "completed" | "failed";
+  input?: unknown;
+  output?: string;
+};
+
+export type ClientSubagentEventError = {
+  code?: string;
+  message?: string;
+  truncated?: boolean;
+  originalBytes?: number;
+};
+
+export type ClientSubagentEvent = {
+  seq: number;
+  ts: string;
+  kind: "message" | "thought" | "tool_call" | "tool_result" | "usage" | "phase" | "error" | "other";
+  event:
+    | "agent_message_chunk"
+    | "agent_thought_chunk"
+    | "user_message"
+    | "tool_call"
+    | "tool_call_update"
+    | "usage_update"
+    | "turn_start"
+    | "turn_end"
+    | "assistant_attempt";
+  message: string;
+  toolCallId?: string;
+  tool?: ClientSubagentTool;
+  usage?: ClientSubagentUsage;
+  stopReason?: string;
+  error?: ClientSubagentEventError;
+  data?: { turn?: number; step?: number };
+  truncated?: boolean;
+  originalBytes?: number;
+};
+
+export type ClientSubagentEventPage = {
+  items: ClientSubagentEvent[];
+  nextCursor?: string;
+};
+
+export type ClientSubagentList = {
+  items: ClientSubagentSummary[];
+  nextCursor?: string;
+  truncated: boolean;
+};
+
+export type ClientSubagentDetail = {
+  subagent: ClientSubagentSummary;
+  output: ClientSubagentOutput | null;
+  error: ClientSubagentError | null;
+  usage: ClientSubagentUsage | null;
+  eventCount: number;
+  eventsTruncated: boolean;
+  events: ClientSubagentEventPage;
+};
+
 export type ClientStream = {
   stream: ReadableStream<Uint8Array>;
   sizeBytes: number;
@@ -274,6 +404,25 @@ export type ClientSessionObservability = {
     lastEventId?: string;
   }): Promise<ReadableStream<Uint8Array>>;
   openRaw(input: { clientId: string; sessionId: string }): Promise<ClientStream>;
+  /** 代理 client O-13：某根 session 的子代理列表（含递归后代，可按 visit 窗口/游标过滤）。 */
+  listSubagents(input: {
+    clientId: string;
+    sessionId: string;
+    createdAfter?: string;
+    createdBefore?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<ClientSubagentList>;
+  /** 代理 client O-14：某子代理详情与归一事件分页。 */
+  getSubagent(input: {
+    clientId: string;
+    sessionId: string;
+    subagentRef: string;
+    createdAfter?: string;
+    createdBefore?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<ClientSubagentDetail>;
 };
 
 /** client 观测面地址目录；由 platform 实现，网关写、适配器读。 */

@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.7
+  version: 0.6.8
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
     工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（93 个），不含 `/healthz`；本文件共 94 个 operation、68 个 path。
+    - `x-api-count` 统计产品业务端点（95 个），不含 `/healthz`；本文件共 96 个 operation、70 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 93
+  x-api-count: 95
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -2717,6 +2717,149 @@ paths:
           "$ref": "#/components/responses/Conflict"
         '503':
           "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/runs/{id}/nodes/{nodeId}/subagents":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/NodeId"
+    get:
+      tags:
+      - Run
+      summary: API-88 列出节点子代理
+      operationId: listRunNodeSubagents
+      x-api-id: API-88
+      x-component-method: run.listNodeSubagents
+      description: 按 run/node/visit 代理 client O-13 子代理列表；按 visit 时间窗隔离，保留递归发现顺序，剥离 sessionId/attemptId/childId 与路径；无关联会话返回 200 空态，旧 client 返回 409 client_unsupported。
+      parameters:
+      - name: visit
+        in: query
+        required: false
+        description: 节点轮次，正整数；缺省取该节点最大 visit。
+        schema:
+          type: integer
+          minimum: 1
+      - name: cursor
+        in: query
+        required: false
+        description: O-13 不透明分页游标，原样透传 client；非空且不超过 128 字符。
+        schema:
+          type: string
+          maxLength: 128
+      - name: limit
+        in: query
+        required: false
+        description: 每页数量，1–200；缺省 100。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 100
+      responses:
+        '200':
+          description: 节点 visit 的子代理列表；无关联会话或未派发时 sessionLinked=false 且 items 为空。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RunSubagentList"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '410':
+          "$ref": "#/components/responses/SubagentGone"
+        '422':
+          "$ref": "#/components/responses/SubagentUnreadable"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client 观测面鉴权失败或响应非法（`client_observability_unauthorized` / `client_observability_invalid`）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 观测面不可达或超时（`client_observability_unavailable`）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+  "/api/v1/runs/{id}/nodes/{nodeId}/subagents/{subagentRef}":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    - "$ref": "#/components/parameters/Id"
+    - "$ref": "#/components/parameters/NodeId"
+    - "$ref": "#/components/parameters/SubagentRef"
+    get:
+      tags:
+      - Run
+      summary: API-89 查询节点子代理详情
+      operationId: getRunNodeSubagent
+      x-api-id: API-89
+      x-component-method: run.getNodeSubagent
+      description: 按 run/node/visit/subagentRef 代理 client O-14 子代理详情与归一事件分页；按 visit 时间窗隔离，仅返回产品白名单字段并递归剥离内部标识；无关联会话返回 404 session_not_linked，旧 client 返回 409 client_unsupported。
+      parameters:
+      - name: visit
+        in: query
+        required: false
+        description: 节点轮次，正整数；缺省取该节点最大 visit。
+        schema:
+          type: integer
+          minimum: 1
+      - name: cursor
+        in: query
+        required: false
+        description: 已加载最后一个事件的 seq（非负整数字符串），原样透传 client。
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: limit
+        in: query
+        required: false
+        description: 每页数量，1–200；缺省 100。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 100
+      responses:
+        '200':
+          description: 子代理摘要、输出/错误/用量与事件分页。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RunSubagentDetail"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '410':
+          "$ref": "#/components/responses/SubagentGone"
+        '422':
+          "$ref": "#/components/responses/SubagentUnreadable"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '502':
+          description: client 观测面鉴权失败或响应非法（`client_observability_unauthorized` / `client_observability_invalid`）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+        '504':
+          description: client 观测面不可达或超时（`client_observability_unavailable`）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
   "/api/v1/clients/{clientId}/workspaces":
     parameters:
     - "$ref": "#/components/parameters/ClientId"
@@ -3689,6 +3832,14 @@ components:
       schema:
         type: string
         pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+    SubagentRef:
+      name: subagentRef
+      in: path
+      required: true
+      description: client 生成的不透明子代理引用（`sa_` + 22 位 base64url 字符）；格式非法返回 400，合法但不在当前 visit 窗口/根后代返回 404 subagent_not_found。
+      schema:
+        type: string
+        pattern: '^sa_[A-Za-z0-9_-]{22}$'
     IfMatch:
       name: If-Match
       in: header
@@ -6257,6 +6408,436 @@ components:
           type: string
         truncatedBefore:
           type: integer
+    RunSubagent:
+      description: 节点 visit 归属的子代理摘要（subagent-observability-v1 §5.3）；仅白名单字段，不含 sessionId/attemptId/childId/路径。
+      type: object
+      required:
+      - subagentRef
+      - name
+      - label
+      - mode
+      - provider
+      - agentProvider
+      - agentModel
+      - reasoningEffort
+      - state
+      - endReason
+      - availability
+      - depth
+      - path
+      - parentRef
+      - createdAt
+      - startedAt
+      - finishedAt
+      - lastEventAt
+      - turnCount
+      properties:
+        subagentRef:
+          type: string
+          pattern: '^sa_[A-Za-z0-9_-]{22}$'
+          description: 不透明子代理引用（同一根 session 内稳定，不暴露 childId）。
+        name:
+          type: string
+          nullable: true
+          description: 子代理名称；缺省回退展示标签。
+        label:
+          type: string
+          nullable: true
+          description: 任务短标签或描述。
+        mode:
+          type: string
+          enum:
+          - continuable
+          - one-shot
+          - external
+          - unknown
+          description: DSH 成员模式。
+        provider:
+          type: string
+          nullable: true
+          description: 创建 provider（spawn/fork/外部）。
+        agentProvider:
+          type: string
+          nullable: true
+          description: 模型路由 provider。
+        agentModel:
+          type: string
+          nullable: true
+          description: 模型名。
+        reasoningEffort:
+          type: string
+          nullable: true
+          description: 推理强度。
+        state:
+          type: string
+          enum:
+          - active
+          - completed
+          - failed
+          - cancelled
+          - interrupted
+          - unknown
+          description: 子代理执行状态；active 仅表示可证实的当前活跃。
+        endReason:
+          type: string
+          nullable: true
+          enum:
+          - completed
+          - error
+          - aborted
+          - max-tokens
+          - blocked
+          - interrupted
+          - forked
+          - refusal
+          - unknown
+          description: 最新结束原因；无终态原因时为 null。
+        availability:
+          type: string
+          enum:
+          - available
+          - external
+          - missing
+          - corrupt
+          - unsupported
+          description: 本地日志可用性。
+        depth:
+          type: integer
+          minimum: 1
+          description: 相对根 session 的递归深度，直接子代理为 1。
+        path:
+          type: array
+          items:
+            type: string
+          description: 祖先显示名链，长度等于 depth。
+        parentRef:
+          type: string
+          nullable: true
+          description: 直接父的 subagentRef；直接子代理为 null，祖先不在窗口时可为窗口外引用。
+        createdAt:
+          type: string
+          nullable: true
+          description: 归入 visit 窗口的有效创建时间（ISO-8601 UTC）。
+        startedAt:
+          type: string
+          nullable: true
+          description: 首条 turn/start 或首条源事件时间。
+        finishedAt:
+          type: string
+          nullable: true
+          description: 结束时间（turn/end 或结算通知）；活跃/中断/未知为 null。
+        lastEventAt:
+          type: string
+          nullable: true
+          description: 子日志最后一条源事件时间。
+        turnCount:
+          type: integer
+          minimum: 0
+          description: turn/start 总数；日志不可读为 0。
+    RunSubagentList:
+      description: API-88 节点子代理列表响应；无关联会话时 sessionLinked=false 且 items 为空、无 nextCursor。
+      type: object
+      required:
+      - runId
+      - nodeId
+      - visit
+      - sessionLinked
+      - items
+      - truncated
+      - fetchedAt
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: 运行 ID。
+        nodeId:
+          type: string
+          description: 图内节点 ID。
+        visit:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: 轮次；节点尚未派发时为 null。
+        sessionLinked:
+          type: boolean
+          description: 是否已关联根 session；false 表示 confirm/未派发/旧运行空态。
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/RunSubagent"
+          description: 子代理列表，保留 client 递归发现顺序。
+        nextCursor:
+          type: string
+          description: 仅当过滤后仍有更多条目时出现，原样回传作为下次 cursor。
+        truncated:
+          type: boolean
+          description: 是否因深度/总数上限截断发现。
+        fetchedAt:
+          type: string
+          format: date-time
+          description: 编排侧生成响应的时间。
+    RunSubagentEvent:
+      description: 子代理归一事件（subagent-observability-v1 §4.4）；按 seq 连续递增，仅白名单字段。
+      type: object
+      required:
+      - seq
+      - ts
+      - kind
+      - event
+      - message
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: 投影内连续递增序号。
+        ts:
+          type: string
+          description: 事件时间（ISO-8601 UTC）。
+        kind:
+          type: string
+          enum:
+          - message
+          - thought
+          - tool_call
+          - tool_result
+          - usage
+          - phase
+          - error
+          - other
+          description: 归一事件分类。
+        event:
+          type: string
+          enum:
+          - agent_message_chunk
+          - agent_thought_chunk
+          - user_message
+          - tool_call
+          - tool_call_update
+          - usage_update
+          - turn_start
+          - turn_end
+          - assistant_attempt
+          description: 归一事件名。
+        message:
+          type: string
+          description: 预览文本或摘要，已按上限截断。
+        toolCallId:
+          type: string
+          description: 工具调用 ID，用于相邻工具调用合并。
+        tool:
+          type: object
+          description: 工具信息，仅允许 name/status/input/output。
+          properties:
+            name:
+              type: string
+              description: 工具名。
+            status:
+              type: string
+              enum:
+              - in_progress
+              - completed
+              - failed
+              description: 工具调用状态。
+            input:
+              description: 解析后的 JSON 值或原始字符串；已递归剥离内部标识键并截断。
+            output:
+              type: string
+              description: 工具输出文本预览，已截断。
+        usage:
+          type: object
+          description: token 用量对象，仅四个 token 字段。
+          required:
+          - inputTokens
+          - outputTokens
+          - totalTokens
+          - cacheReadTokens
+          properties:
+            inputTokens:
+              type: integer
+              minimum: 0
+              description: 输入 token 数。
+            outputTokens:
+              type: integer
+              minimum: 0
+              description: 输出 token 数。
+            totalTokens:
+              type: integer
+              minimum: 0
+              description: 总 token 数。
+            cacheReadTokens:
+              type: integer
+              minimum: 0
+              description: 缓存读取 token 数。
+        stopReason:
+          type: string
+          description: turn_end 的归一 endReason。
+        error:
+          type: object
+          description: 错误对象，仅允许 code/message/truncated/originalBytes。
+          properties:
+            code:
+              type: string
+              description: 错误码。
+            message:
+              type: string
+              description: 错误消息，已截断。
+            truncated:
+              type: boolean
+              description: 错误消息是否被截断。
+            originalBytes:
+              type: integer
+              minimum: 0
+              description: 错误消息原始 UTF-8 字节数。
+        data:
+          type: object
+          description: 白名单附加数据，仅允许 turn/step。
+          properties:
+            turn:
+              type: integer
+              description: 轮次号。
+            step:
+              type: integer
+              description: 步骤号。
+        truncated:
+          type: boolean
+          description: 本事件主内容字段是否被截断。
+        originalBytes:
+          type: integer
+          minimum: 0
+          description: 主内容字段原始 UTF-8 字节数。
+    RunSubagentEventPage:
+      description: 子代理事件分页；cursor 为已消费的最后一个 seq。
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/RunSubagentEvent"
+          description: 当前页事件，按 seq 升序。
+        nextCursor:
+          type: string
+          description: 仅当本页后仍有更多事件时出现，值为本页最后一条 seq。
+    RunSubagentDetail:
+      description: API-89 子代理详情响应；包含摘要、输出/错误/用量与事件分页，不含内部标识。
+      type: object
+      required:
+      - runId
+      - nodeId
+      - visit
+      - subagent
+      - output
+      - error
+      - usage
+      - eventCount
+      - eventsTruncated
+      - events
+      - fetchedAt
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: 运行 ID。
+        nodeId:
+          type: string
+          description: 图内节点 ID。
+        visit:
+          type: integer
+          minimum: 1
+          description: 轮次。
+        subagent:
+          "$ref": "#/components/schemas/RunSubagent"
+          description: 当前实时摘要。
+        output:
+          type: object
+          nullable: true
+          description: 最后一条非空 assistant 文本；无则为 null。
+          required:
+          - text
+          - truncated
+          - originalBytes
+          properties:
+            text:
+              type: string
+              description: 输出正文，≤16 KiB。
+            truncated:
+              type: boolean
+              description: 是否被截断。
+            originalBytes:
+              type: integer
+              minimum: 0
+              description: 原始 UTF-8 字节数。
+        error:
+          type: object
+          nullable: true
+          description: 最新终态错误；无错误详情时为 null。
+          required:
+          - kind
+          - code
+          - message
+          - truncated
+          - originalBytes
+          properties:
+            kind:
+              type: string
+              description: 归一 endReason。
+            code:
+              type: string
+              nullable: true
+              description: 错误码。
+            message:
+              type: string
+              nullable: true
+              description: 错误消息，≤4 KiB。
+            truncated:
+              type: boolean
+              description: 错误消息是否被截断。
+            originalBytes:
+              type: integer
+              nullable: true
+              minimum: 0
+              description: 错误消息原始 UTF-8 字节数。
+        usage:
+          type: object
+          nullable: true
+          description: 全部 assistant/message 的 token 求和；无 usage 时为 null。
+          required:
+          - inputTokens
+          - outputTokens
+          - totalTokens
+          - cacheReadTokens
+          properties:
+            inputTokens:
+              type: integer
+              minimum: 0
+              description: 输入 token 数。
+            outputTokens:
+              type: integer
+              minimum: 0
+              description: 输出 token 数。
+            totalTokens:
+              type: integer
+              minimum: 0
+              description: 总 token 数。
+            cacheReadTokens:
+              type: integer
+              minimum: 0
+              description: 缓存读取 token 数。
+        eventCount:
+          type: integer
+          minimum: 0
+          description: 本次投影出的归一事件总数。
+        eventsTruncated:
+          type: boolean
+          description: 源事件超过上限时是否截断投影。
+        events:
+          "$ref": "#/components/schemas/RunSubagentEventPage"
+          description: 事件分页。
+        fetchedAt:
+          type: string
+          format: date-time
+          description: 编排侧生成响应的时间。
     RunList:
       type: object
       required:
@@ -6996,6 +7577,18 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
+    SubagentGone:
+      description: 观测数据不可用；`error.code` 为 `observation_gone`（根 session 日志缺失）或 `subagent_gone`（子日志缺失/外部模式），`details.reason` 为 `log_missing` 或 `external_mode`。
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
+    SubagentUnreadable:
+      description: 子代理日志损坏、格式不支持或超过资源上限；`error.code=subagent_unreadable`，`details` 仅含 `scope`（root/subagent）与 `reason`（corrupt_log/unsupported_format/too_large）。
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
     InternalError:
       description: 未分类服务端错误，或已保存包缺失/损坏（`package_unavailable`）；不返回堆栈或 SQL。
       content:
@@ -7003,7 +7596,7 @@ components:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
     ServiceUnavailable:
-      description: 数据库不可用。
+      description: 数据库不可用，或无法归类的内部读失败（`service_unavailable`）。
       content:
         application/json:
           schema:

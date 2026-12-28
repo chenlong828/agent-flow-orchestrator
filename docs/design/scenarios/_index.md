@@ -3,14 +3,14 @@ layer: design
 module: global
 status: current
 generated: true
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 业务场景索引
 
 > 生成物，不手改。修改场景后运行 `bun run docs:index`；校验运行 `bun run docs:check`。
 
-共 28 个场景。
+共 29 个场景。
 
 ## 智能体能力资产
 
@@ -64,6 +64,7 @@ updated: 2026-12-26
 | [SCN-0311 运行列表提交内容预览](workflow-orchestration/workflow-execution/run-list-intent-preview/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-list-intent-preview/scenario.md#3-运行序) | `CMP-run-orchestrator src/components/run/service.ts#createRunService`<br>`CMP-run-orchestrator src/components/run/intent-preview.ts#intentPreviewOf`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp` | [docs/design/components/run-orchestrator/spec.md#3 公共契约](../components/run-orchestrator/spec.md#3-公共契约)<br>[docs/design/components/run-orchestrator/spec.md#4.11 列表提交内容预览（只读派生）](../components/run-orchestrator/spec.md#411-列表提交内容预览只读派生)<br>[docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点)<br>[docs/design/components/http-gateway/spec.md#5.9 运行编排 DTO](../components/http-gateway/spec.md#59-运行编排-dto) | `R1 TC-RUN-037` 列表返回截断预览且不带完整原文，详情仍返回完整 intentMarkdown 且预览同源<br>`R2 TC-RUN-038` 含标题/列表/链接/代码块的诉求生成单行纯文本，300 字诉求截到 160 字符<br>`R3 TC-RUN-039` 多条运行与分页/按 workflowId、state、hidden 过滤时每条预览独立，total 与 items 顺序不受影响<br>`N1 TC-RUN-040` 空白诉求预览为空，列表不带完整原文，超长代理对与组合字符不切坏 |  |
 | [SCN-0312 同工作区多运行的排队与人工等待调度](workflow-orchestration/workflow-execution/workspace-run-queue-and-human-wait-scheduling/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/workspace-run-queue-and-human-wait-scheduling/scenario.md#3-运行序) | `CMP-run-orchestrator src/components/run/service.ts#createRunService`<br>`CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-scheduler src/components/scheduler/service.ts#createScheduler` | [docs/design/components/run-orchestrator/spec.md#4.3 推进规则](../components/run-orchestrator/spec.md#43-推进规则)<br>[docs/design/components/run-orchestrator/spec.md#4.8 并发与恢复](../components/run-orchestrator/spec.md#48-并发与恢复)<br>[docs/design/components/scheduler/spec.md#4.9 排队优先级与按实例门禁](../components/scheduler/spec.md#49-排队优先级与按实例门禁)<br>[docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点) | `R1 TC-RUN-041` 人工等待释放工作区；答复后等当前节点结束再按答复优先恢复<br>`R2 TC-RUN-042` 多个已答复按答复时间先后恢复；无答复时当前 run 继续<br>`R3 TC-RUN-043` waiting_resume 释放执行位；续跑在当前节点结束后优先恢复<br>`N1 TC-RUN-044` 取消排队 run 不影响运行中的 run；取消运行中的 run 释放给下一条 |  |
 | [SCN-0316 运行列表工作区过滤与队列顺序](workflow-orchestration/workflow-execution/run-list-workspace-filter-and-queue-order/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-list-workspace-filter-and-queue-order/scenario.md#3-运行序) | `CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-run-orchestrator src/components/run/service.ts#createRunService` | [docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点)<br>[docs/design/components/run-orchestrator/spec.md#3 公共契约](../components/run-orchestrator/spec.md#3-公共契约) | `R1 TC-RUN-050` 按 clientId 与 workspacePath 精确过滤；尾斜杠等价且单条件可用<br>`R2 TC-RUN-051` sort=queue 返回 running 在前，queued 按答复/延续/就绪 FIFO<br>`R3 TC-RUN-052` 从排序列表取消 queued/running 只影响目标，剩余顺序保持并自动推进<br>`N1 TC-RUN-053` 非法 clientId/workspacePath/sort 与 sort=queue 组合返回 400 |  |
+| [SCN-0317 节点 Subagent 执行观测代理](workflow-orchestration/workflow-execution/run-node-subagent-observability/scenario.md) | verified | [scenario.md#3 运行序](workflow-orchestration/workflow-execution/run-node-subagent-observability/scenario.md#3-运行序) | `CMP-http-gateway src/components/http-gateway/app.ts#createHttpApp`<br>`CMP-run-orchestrator src/components/run/service.ts#createRunService`<br>`CMP-observability-client src/components/observability-client/adapter.ts#createObservabilityClient` | [docs/design/components/run-orchestrator/spec.md#3.3.1 节点子代理观测（只读）](../components/run-orchestrator/spec.md#331-节点子代理观测只读)<br>[docs/design/components/http-gateway/spec.md#4.1.1 运行编排端点](../components/http-gateway/spec.md#411-运行编排端点)<br>[docs/design/components/http-gateway/spec.md#5.9 运行编排 DTO](../components/http-gateway/spec.md#59-运行编排-dto)<br>[docs/design/components/http-gateway/spec.md#3.3 错误体](../components/http-gateway/spec.md#33-错误体)<br>[docs/design/components/observability-client/spec.md#3 公共契约](../components/observability-client/spec.md#3-公共契约)<br>[docs/design/components/kernel/spec.md#3.12 client 子代理观测端口](../components/kernel/spec.md#312-client-子代理观测端口) | `R1 TC-RUN-059` API-88 列表成功、递归顺序、visit 窗口与空态<br>`R2 TC-RUN-060` API-89 详情/事件映射、内部标识剥离与错误透传<br>`R3 TC-RUN-061` 旧 client 能力门禁顺序与 API-50–53 回归<br>`N1 TC-RUN-062` API-88/API-89 参数校验、方法与错误映射 | `src/components/http-gateway/openapi.yaml#listRunNodeSubagents`<br>`src/components/http-gateway/openapi.yaml#getRunNodeSubagent` |
 
 ### 客户端工作区管理
 

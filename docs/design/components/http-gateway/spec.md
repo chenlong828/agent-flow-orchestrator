@@ -96,6 +96,9 @@ updated: 2026-12-27
 |---:|---|---|
 | 400 | `validation_error` | 字段缺失/类型错误/枚举非法/范围越界/请求体未知字段/路径非法/`If-Match` 格式非法 |
 | 404 | `not_found` | 资源或引用目标不存在；草稿已清理 |
+| 404 | `run_not_found` | 产品面 run 端点：运行不存在或不属于该 client |
+| 404 | `session_not_linked` | 节点尚未关联执行会话（`API-50`–`API-53`、`API-89`）；`details` 含 runId/nodeId |
+| 404 | `subagent_not_found` | `API-89`：`subagentRef` 不在当前 visit 窗口或根后代中 |
 | 409 | `name_conflict` | 名称大小写不敏感重复 |
 | 409 | `binding_conflict` | Harness 登记执行节点时 `clientId` 已被其他 Harness 占用（`details.clientId`），或该 token 已被其他节点使用（`details.field=clientToken`，不回显 token 值） |
 | 409 | `workspace_conflict` | 客户端工作区名称或路径重复；`details.field` 为 `name`/`path` |
@@ -104,14 +107,20 @@ updated: 2026-12-27
 | 409 | `referenced` | 删除时仍有引用；`details.references` 非空，可含 `type="run"` 的未终态运行；终态 run 不阻止删除 |
 | 409 | `file_conflict` | 草稿附件改名目标已存在；`details.path`、`newPath` |
 | 410 | `draft_expired` | 草稿记录仍在但已过期；`details.expiresAt` |
+| 410 | `observation_gone` | client 观测面根 session 日志缺失（`API-88`/`API-89`；attempt 命中但 DSH 日志已清理/不可用） |
+| 410 | `subagent_gone` | `API-89`：子代理日志缺失或外部模式；`details.reason` 为 `log_missing` 或 `external_mode` |
 | 413 | `payload_too_large` | 单文件/文件数/包总量/草稿总量/预览图片超限；`details.limit` |
 | 415 | `unsupported_media_type` | 草稿附件上传不是 `multipart/form-data` |
 | 415 | `unsupported_file` | 预览图片类型不在白名单或字节魔数不符；`details.reason=unsupported_image_format` |
 | 422 | `skill_md_too_large` | 生成的 `SKILL.md` 超过 16384 字节；`details.limitBytes`、`actualBytes` |
+| 422 | `subagent_unreadable` | 根/子日志损坏、格式不支持或超限；`details={scope,reason}`（`root`/`subagent`，`corrupt_log`/`unsupported_format`/`too_large`） |
 | 428 | `precondition_required` | 需要 `If-Match` 但缺失 |
 | 500 | `package_unavailable` | 已保存包的 zip 或 `SKILL.md` 缺失/损坏；`details.skillId` |
 | 500 | `internal` | 未分类服务端错误；不返回堆栈/SQL |
-| 503 | `service_unavailable` | 数据库不可用；`/healthz` 同样返回 503 |
+| 502 | `client_observability_unauthorized` | client 观测面鉴权失败（401）；`API-88`/`API-89` 等观测代理端点 |
+| 502 | `client_observability_invalid` | client 观测面响应非法/超限/缺字段 |
+| 503 | `service_unavailable` | 数据库不可用，或无法归类的内部读失败；`/healthz` 同样返回 503 |
+| 504 | `client_observability_unavailable` | client 观测面不可达、超时或返回 5xx |
 
 - `message` 中文；`code` 稳定英文；`details` 按错误类型定义。
 - `payload_too_large` 的 `details.limit` 取 `file_bytes` / `file_count` / `package_bytes` / `draft_bytes`，并带 `limitValue`、`actualValue`；预览图片超限为 `details.limit=preview_image_bytes`、`details.maxBytes=8388608`。
@@ -122,7 +131,7 @@ updated: 2026-12-27
 
 ## 4 端点总表
 
-93 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 19 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17），`openapi.yaml` 的 `x-api-count` 为 93。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+95 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 21 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17），`openapi.yaml` 的 `x-api-count` 为 95。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -204,6 +213,8 @@ updated: 2026-12-27
 | `API-61` | PATCH | `/runs` | 批量设置运行可见性（隐藏/取消隐藏）；隐藏只允许 `done`，整批原子且幂等 | 200 `{hidden,updated}` |
 | `API-62` | GET | `/runs/{id}/nodes/{nodeId}/prompts` | 节点历次提示词；按 `visit` 与实际下发顺序，同一 `visit` 可多条 | 200 `RunNodePromptList` |
 | `API-69` | GET | `/runs/{id}/files/raw` | 读取运行 task-space/workspace 内图片原始字节（`root` + `path`） | 200 图片二进制 |
+| `API-88` | GET | `/runs/{id}/nodes/{nodeId}/subagents` | 代理 client `O-13` 节点 visit 子代理列表（活跃/已结束、递归后代、visit 窗口隔离）；无关联会话返回 200 空态 | 200 `RunSubagentList` |
+| `API-89` | GET | `/runs/{id}/nodes/{nodeId}/subagents/{subagentRef}` | 代理 client `O-14` 子代理详情与事件分页；无关联会话 404，旧 client 409 | 200 `RunSubagentDetail` |
 
 - 错误映射：工作流/harness/run/节点不存在 → `404`；图含 `split`/`fanout`、字段非法 → `400`（`unsupported_node_type` / `validation_error`）；实例登记冲突 → `409 binding_conflict`；决策时节点不在 `waiting_confirm`、续跑时节点不在 `waiting_resume` → `409 invalid_state`；会话日志不存在 → `404 not_found`。
 - `queued` 是正常非终态：`API-42` 创建的 run、`API-46` 的决策响应与 `API-54` 的续跑响应都可能返回 `state=queued`（例如工作区正忙）；接口不暴露队列位置或预计等待时间，UI 应按非终态展示并继续轮询。`API-44` 支持 `state=queued` 过滤；`sort=queue` 可返回 running 在前的真实队列顺序（不返回独立位置字段）。
@@ -214,6 +225,7 @@ updated: 2026-12-27
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
 - `API-62` 只读、不进 5 秒轮询；run 不存在或 `nodeId` 不在图快照返回 `404`，`nodeId` 形状非法返回 `400`，非 GET 走 `404`；节点存在但从未派发返回 `200` 空 `items`。
+- `API-88`/`API-89` 是节点子代理观测代理：消费 `subagent-observability-v1` 的 `O-13`/`O-14`。`visit` 缺省取该节点最大轮次（正整数），`limit` 1..200（缺省 100），`cursor` 在 `API-88` 为非空且 ≤128 字符的不透明字符串、在 `API-89` 为非负整数字符串，`subagentRef` 匹配 `^sa_[A-Za-z0-9_-]{22}$`；非法一律 400 `validation_error`（`details.field` 指明字段），非 GET 走 404 `not_found`。run 不存在 404 `run_not_found`；节点不在图快照或显式 visit 无行 404 `not_found`；节点在图但未派发/未关联 session 时 `API-88` 返回 200 空态（`visit:null` 或行轮次、`sessionLinked:false`、`items:[]`、`truncated:false`、无 `nextCursor`），`API-89` 返回 404 `session_not_linked`；图外节点 404 `not_found`。有根 session 时先能力门禁 `subagent-observability`：未 poll → 409 `client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`；无 session 空态不门禁、不调用 client 新端点。`visit` 窗口由 `run_node.created_at`（缺值回退 `dispatched_at`）/`finished_at`/下一 visit `created_at` 计算为 client `createdAfter`/`createdBefore`，同 visit 多次 attempt/确认续跑沿用同一行创建时间、新 visit 隔离复用根 session 的前序子代理。产品 DTO 显式白名单映射并递归剥离内部标识键（不含 `sessionId`/`attemptId`/`childId`/路径）；client 4xx 透传（`subagent_not_found`/`observation_gone`/`subagent_gone`/`subagent_unreadable`，`details` 只保留 `reason`/`scope`/`field`），401→502 `client_observability_unauthorized`，5xx/超时→504 `client_observability_unavailable`，非法响应→502 `client_observability_invalid`。`API-50`–`API-53` 路径/参数/DTO/错误/行为保持不变。
 - `API-48`–`API-53` 是 client 观测面的产品代理：消费 `client-observability-v1` 的 `O-06`–`O-11`，内部用 `O-02` 按 taskId 反查运行中 sessionId（不代理 attempt）；session/事件/SSE 响应不包含 client `sessionId`/`attemptId`。文件沿用 client 2000 条 / 1 MiB 截断并以 `truncated` 表达。
 - `API-69` / `API-70` 是图片原始字节读取：单张上限 8 MiB；MIME 白名单为 PNG/JPEG/GIF/WebP/BMP/AVIF，不含 SVG；类型由 client 按实际字节魔数校验，编排侧校验响应头白名单与长度。成功响应为原始字节，带 `Content-Type`、`Content-Length`、`Content-Disposition: inline; filename*=UTF-8''<安全编码文件名>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`；不返回 JSON、`Range`、`ETag` 或 `X-Checksum-Sha256`。为了让 Bun 对较大图片响应保留 `Content-Length`（流式 body 会被改为 chunked），网关在写出前把上游图片流读成有界字节（≤8 MiB）；端口与适配器仍以流传递，UI BFF 可继续流式转发。调用 client 前要求 `file-preview-images` 能力：未 poll → `409 client_unsupported`（`reason=client_not_seen`），未声明 → `capability_missing`；`W-04` 关闭时由 client 返回 `403 workspace_files_disabled`。超限为 `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型不符为 `415 unsupported_file`（`details.reason=unsupported_image_format`）。
 
@@ -788,6 +800,8 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-85` | `predefinedTask.deleteTriggerTask` |
 | `API-86` | `predefinedTask.executeTriggerTask` |
 | `API-87` | `predefinedTask.listTriggerExecutions` |
+| `API-88` | `run.listNodeSubagents` |
+| `API-89` | `run.getNodeSubagent` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
@@ -857,10 +871,12 @@ type PollRequest = {
 
 **`RunSessionView` / `RunSessionEvent` / `RunSessionEventPage`**：session 代理 DTO；不含 `sessionId`/`attemptId`。
 
+**`RunSubagent` / `RunSubagentList` / `RunSubagentDetail` / `RunSubagentEvent` / `RunSubagentEventPage`**（`API-88`/`API-89`）：字段与值域严格按 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md) §5.3。`RunSubagent` 为 19 个白名单字段（`subagentRef/name/label/mode/provider/agentProvider/agentModel/reasoningEffort/state/endReason/availability/depth/path/parentRef/createdAt/startedAt/finishedAt/lastEventAt/turnCount`），不含 `sessionId`/`attemptId`/`childId`/cwd/路径；`RunSubagentList` 为 `{runId,nodeId,visit:number|null,sessionLinked,items,nextCursor?,truncated,fetchedAt}`，保留 client 递归发现顺序，`sessionLinked=false` 表示未关联会话空态；`RunSubagentDetail` 为 `{runId,nodeId,visit,subagent,output,error,usage,eventCount,eventsTruncated,events:{items,nextCursor?},fetchedAt}`，`output/error/usage` 无值为 `null`；`RunSubagentEvent` 仅白名单字段（`data` 仅 `turn/step`、`tool` 仅 `name/status/input/output`、`usage` 仅四 token 字段、`error` 仅 `code/message/truncated/originalBytes`）；`fetchedAt` 为编排侧响应生成时间。
+
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`）；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 93。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`、`API-88`、`API-89`）；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 95。
 
 ### 5.10 客户端工作区 DTO
 
@@ -877,7 +893,7 @@ type PollRequest = {
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
-- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 93，当前 94 个 operation、68 个 path。
+- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 95，当前 96 个 operation、70 个 path。
 
 ### 5.11 预定义任务与触发器任务 DTO
 
@@ -908,7 +924,7 @@ type PollRequest = {
 **创建/更新/启停结果**：`{id,revision}`（`ResourceMutationResult`）；创建 `201` + Location。`API-86` 返回 `{runId}` + 运行 Location。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；列表分页沿用 `{items,total,limit,offset}`。
-- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；当前共 94 个 operation、68 个 path、135 个 schema，`x-api-count=93`。
+- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 96 个 operation、70 个 path、140 个 schema，`x-api-count=95`。
 - `ReferenceItem.type` 新增 `predefined_task` 与 `trigger`，移除旧的 `scheduled_task`。`trigger` 类型只用于删除预定义任务时展示引用它的触发器。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
@@ -960,6 +976,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 执行面 v3（`EXE-04`/`EXE-05`）：日志先传后报、`409 session_log_missing`、`413`、归档路径安全校验；断言见场景 `SCN-0302`、`SCN-0304` 与契约 v3 §11。
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
 - 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-PREVIEW-001`、`TC-CWS-005` 与场景 `SCN-0313`。
+- 节点子代理观测（`API-88`/`API-89`）：列表/详情 DTO 白名单与内部键递归剥离、visit 窗口隔离、无 session/未派发空态、旧 client 能力门禁（409 `client_unsupported`）、client 4xx 透传与 401/5xx/超时/非法响应映射、参数校验（visit/limit/cursor/subagentRef/nodeId）与非 GET 404；断言见 `TC-RUN-059`～`TC-RUN-065` 与场景 `SCN-0317`。
 - 预定义任务与触发器绑定（`API-71`–`API-87`）：触发器/预定义任务创建与查询、跨触发器复用、任务绑定与启停、周期与下一次时间、启停与 `If-Match`、引用保护、名称冲突、非法周期/路径/模板、手动执行与宏时间、自动触发执行记录与 `runId`；断言见 `TC-SCH-001`～`TC-SCH-011` 与场景 `SCN-0314`、`SCN-0315`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
@@ -975,12 +992,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 93 个产品业务 operation 与 `/healthz`（共 94 个 operation、68 个 path），`x-api-count=93`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 95 个产品业务 operation 与 `/healthz`（共 96 个 operation、70 个 path），`x-api-count=95`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定端点均已实现，运行时 OpenAPI 为 68 个 path、94 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理端点均已实现，运行时 OpenAPI 为 70 个 path、96 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 
