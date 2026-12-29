@@ -27,6 +27,7 @@ const BUSINESS_TABLES = [
   "instance",
   "task",
   "task_attempt",
+  "task_usage",
   "workflow_run",
   "run_node",
   "run_artifact",
@@ -42,7 +43,7 @@ afterAll(async () => {
 });
 
 describe("数据库结构", () => {
-  test("业务表恰好 27 张，另有 schema_migrations", async () => {
+  test("业务表恰好 28 张，另有 schema_migrations", async () => {
     const rows = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables
        where table_schema = 'public' and table_type = 'BASE TABLE'
@@ -52,7 +53,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("6 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("7 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -63,6 +64,7 @@ describe("数据库结构", () => {
       "0004_workspace_run_scheduling.sql",
       "0005_drop_active_run_index.sql",
       "0006_predefined_tasks.sql",
+      "0007_task_usage.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(
@@ -171,6 +173,50 @@ describe("数据库结构", () => {
          and t.relname = 'skill_draft' and r.relname = 'skill'`,
     );
     expect(draftCascade).toEqual([{ delete_rule: "c" }]);
+  });
+
+  test("task_usage 按 (task_id, attempt) 唯一、token 非负且随 task_attempt 级联删除", async () => {
+    const columns = await db.query<{ column_name: string; data_type: string; is_nullable: string }>(
+      `select column_name, data_type, is_nullable
+         from information_schema.columns
+        where table_schema = 'public' and table_name = 'task_usage'
+        order by ordinal_position`,
+    );
+    expect(columns).toEqual([
+      { column_name: "task_id", data_type: "uuid", is_nullable: "NO" },
+      { column_name: "attempt", data_type: "integer", is_nullable: "NO" },
+      { column_name: "input_tokens", data_type: "bigint", is_nullable: "NO" },
+      { column_name: "output_tokens", data_type: "bigint", is_nullable: "NO" },
+      { column_name: "cache_read_tokens", data_type: "bigint", is_nullable: "NO" },
+      { column_name: "cache_write_tokens", data_type: "bigint", is_nullable: "NO" },
+      { column_name: "total_tokens", data_type: "bigint", is_nullable: "NO" },
+      { column_name: "created_at", data_type: "timestamp with time zone", is_nullable: "NO" },
+      { column_name: "updated_at", data_type: "timestamp with time zone", is_nullable: "NO" },
+    ]);
+
+    const keys = await db.query<{ conname: string; contype: string }>(
+      `select conname, contype
+         from pg_constraint
+        where conrelid = 'task_usage'::regclass
+        order by conname`,
+    );
+    expect(keys).toEqual([
+      { conname: "task_usage_attempt_check", contype: "c" },
+      { conname: "task_usage_cache_read_tokens_check", contype: "c" },
+      { conname: "task_usage_cache_write_tokens_check", contype: "c" },
+      { conname: "task_usage_input_tokens_check", contype: "c" },
+      { conname: "task_usage_output_tokens_check", contype: "c" },
+      { conname: "task_usage_pkey", contype: "p" },
+      { conname: "task_usage_task_id_attempt_fkey", contype: "f" },
+      { conname: "task_usage_total_tokens_check", contype: "c" },
+    ]);
+
+    const fk = await db.query<{ name: string; delete_rule: string }>(
+      `select c.conname as name, c.confdeltype as delete_rule
+         from pg_constraint c
+        where c.conname = 'task_usage_task_id_attempt_fkey'`,
+    );
+    expect(fk).toEqual([{ name: "task_usage_task_id_attempt_fkey", delete_rule: "c" }]);
   });
 
   test("预定义任务、触发器任务绑定与触发执行表的约束落库", async () => {

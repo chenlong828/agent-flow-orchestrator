@@ -22,6 +22,7 @@ export type {
   TaskResult,
   TaskSnapshot,
   TaskState,
+  TaskUsage,
 } from "./types.ts";
 export { createScheduler } from "./service.ts";
 export type { SchedulerDeps, SchedulerHandle } from "./service.ts";

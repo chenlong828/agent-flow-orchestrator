@@ -55,6 +55,17 @@ export type SettleInput = {
   now: Date;
 };
 
+export type UsageWrite = {
+  taskId: string;
+  attempt: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  now: Date;
+};
+
 const SELECT = `
   select t.id, t.instance_id, t.run_id, i.client_id, t.node_id, t.attempt, t.state, t.prompt,
          t.workspace_path, t.task_space_path, t.timeout_ms, t.skill_set, t.skill_set_digest,
@@ -126,6 +137,32 @@ async function markResent(tx: Db, ids: string[], clientId: string, now: Date): P
       [id, updated.attempt, clientId, now],
     );
   }
+}
+
+async function writeUsage(tx: Db, input: UsageWrite): Promise<void> {
+  await tx.query(
+    `insert into task_usage
+       (task_id, attempt, input_tokens, output_tokens, cache_read_tokens,
+        cache_write_tokens, total_tokens, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+     on conflict (task_id, attempt) do update
+       set input_tokens = excluded.input_tokens,
+           output_tokens = excluded.output_tokens,
+           cache_read_tokens = excluded.cache_read_tokens,
+           cache_write_tokens = excluded.cache_write_tokens,
+           total_tokens = excluded.total_tokens,
+           updated_at = excluded.updated_at`,
+    [
+      input.taskId,
+      input.attempt,
+      input.inputTokens,
+      input.outputTokens,
+      input.cacheReadTokens,
+      input.cacheWriteTokens,
+      input.totalTokens,
+      input.now,
+    ],
+  );
 }
 
 async function settle(tx: Db, input: SettleInput): Promise<void> {
@@ -217,6 +254,7 @@ function createTaskWrites(db: Db) {
     markDispatched,
     markResent,
     settle,
+    writeUsage,
 
     requeue: (tx: Db, id: string, now: Date, notBefore: Date) =>
       tx.query(

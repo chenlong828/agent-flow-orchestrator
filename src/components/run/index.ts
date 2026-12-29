@@ -21,5 +21,12 @@ export type {
   RunVisibilityPatch,
   RunVisibilityResult,
 } from "./types.ts";
+export type {
+  DashboardBucket,
+  DashboardRange,
+  DashboardStats,
+  DashboardStatsQuery,
+  DurationStats,
+} from "./stats-types.ts";
 export { createRunService } from "./service.ts";
 export { createRunReferenceReader } from "./references.ts";

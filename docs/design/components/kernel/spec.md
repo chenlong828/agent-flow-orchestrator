@@ -3,7 +3,7 @@ layer: design
 module: kernel
 status: current
 component: CMP-kernel
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # `CMP-kernel` 共享契约组件规格
@@ -441,6 +441,7 @@ type ClientSubagentObservability = {
 - 本组件不拥有数据表；`schema_migrations` 属于 `platform`。
 - **实现状态**：`SkillSlugReader` 已随专家装配入口断言实现（2026-11-12）；`binding_conflict`、`NodeDirectory`、`ExecutorAuthenticator` 已实现（节点目录）；`task_not_found`、`package_not_found`、`unsupported_protocol`、`unauthorized` 与 `SkillPackageSource` 端口已随调度层实现（2026-11-11）；`run_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`unsupported_node_type` 已设计冻结、随运行编排实现（2026-11-11）；`run_conflict` 已于 2026-12-21 删除（REQ-0011 允许同工作区多 run）；`workspace_conflict` 与 `ClientWorkspaceFiles` 端口已随客户端工作区组件实现（2026-12-19）；`unsupported_file`、`PreviewImageTooLargeError`、`ClientImageFile`、图片白名单常量与两个 `read*Raw` 端口方法随图片原始字节工序实现（2026-12-23）；其余错误类型与端口不变。
 - 所有公开类型不得包含 HTTP 状态码、SQL 行类型或框架类型。
+- `TaskUsage`/执行面 `usage` 加法可选字段不定义在 `kernel`（不是跨组件共享端口词汇）：`CMP-scheduler` 定义公共 `TaskUsage` 类型并在结果接受时规范化写入 `task_usage`，`CMP-http-gateway` 只做 `P-02` 传输形状透传，`CMP-run-orchestrator` 统计聚合只读；kernel 不新增端口/类型（2026-12-29 复核 `REQ-0104` / `dashboard-stats-v1` §2/§5/§8）。
 
 ## 5. 单独验证
 

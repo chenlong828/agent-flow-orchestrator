@@ -2,17 +2,17 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.10
+  version: 0.6.11
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
-    工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
+    工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、Dashboard 只读统计、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
 
     本文件是 `CMP-http-gateway` 的运行时 OpenAPI 资产，由 `spec.md` 派生，供外部 HTTP 客户端与接口调试工具对照使用。
     本仓库只提供 HTTP API，不提供产品 UI、CLI 或库；Swagger UI 是开发者文档，不是产品 UI。
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（95 个），不含 `/healthz`；本文件共 96 个 operation、70 个 path。
+    - `x-api-count` 统计产品业务端点（96 个），不含 `/healthz`；本文件共 97 个 operation、71 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 95
+  x-api-count: 96
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -53,6 +53,8 @@ tags:
   description: 可跨触发器复用的预定义任务定义。
 - name: TriggerTask
   description: 触发器内绑定的预定义任务、启停、手动执行与自动执行记录。
+- name: Stats
+  description: Dashboard 只读统计聚合（运行执行情况、耗时、token 用量与系统资产/调度快照）。
 paths:
   "/healthz":
     get:
@@ -3804,6 +3806,59 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         '404':
           "$ref": "#/components/responses/NotFound"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/stats/dashboard":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    get:
+      tags:
+      - Stats
+      summary: API-90 查询 Dashboard 统计聚合
+      operationId: getDashboardStats
+      x-api-id: API-90
+      x-component-method: run.getDashboardStats
+      description: |
+        只读聚合统计（Dashboard）：返回窗口内运行执行情况、四类运行耗时与节点/任务耗时（复用 REQ-0105 的 computeRunTiming 语义）、token 用量与覆盖率、以及全库当前资产与调度快照。运行集合包含 hidden 与已归档运行，分组使用冻结的 workflow_ref_id/workflow_name 与 harness_ref_id/harness_name；趋势按所属运行 created_at 归属（24h 用 UTC 小时桶，其余用 UTC 自然日桶），非 all 窗口零值补全覆盖窗口，all 窗口无运行时趋势为空数组；按主计数降序、名称升序、ID 升序取 Top 10。range 缺省 7d、重复取最后值、非法或空串返回 400 validation_error（details.field="range"）；workflowId/harnessId 缺省或空串不筛选、非空需合法 UUID、重复取最后值，非法返回 400 validation_error 并指明 details.field；合法 UUID 无匹配数据返回 200 空聚合且 assets/schedule 仍为全库快照。非 GET 按网关约定返回 404 not_found；只读、不写任何业务表。
+      parameters:
+      - name: range
+        in: query
+        required: false
+        description: 滚动时间窗口；缺省 7d；仅允许 24h/7d/30d/all；重复传取最后值；非法或空串返回 400 validation_error（details.field="range"）。
+        schema:
+          type: string
+          enum:
+          - 24h
+          - 7d
+          - 30d
+          - all
+          default: 7d
+      - name: workflowId
+        in: query
+        required: false
+        description: 可选工作流 UUID 过滤（按启动时冻结 workflow_ref_id）；缺省或空串表示不筛选；重复传取最后值；非空必须为合法 UUID，否则返回 400 validation_error（details.field="workflowId"）。
+        schema:
+          type: string
+          format: uuid
+      - name: harnessId
+        in: query
+        required: false
+        description: 可选 Harness UUID 过滤（按启动时冻结 harness_ref_id）；缺省或空串表示不筛选；重复传取最后值；非空必须为合法 UUID，否则返回 400 validation_error（details.field="harnessId"）。
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Dashboard 统计聚合结果；无数据时返回空聚合（固定枚举顺序/数组与 null 语义完整）。
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/DashboardStats"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
         '500':
           "$ref": "#/components/responses/InternalError"
         '503':
@@ -7613,6 +7668,1131 @@ components:
           minimum: 0
           description: 偏移量
       description: 触发执行记录分页列表。
+    DashboardStats:
+      type: object
+      description: API-90 Dashboard 只读统计聚合响应；同一响应统一生成时刻（window.to=generatedAt），无数据时返回空聚合与 null 语义。
+      required:
+      - generatedAt
+      - window
+      - filters
+      - overview
+      - execution
+      - timing
+      - tokens
+      - assets
+      - schedule
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+          description: 响应生成时刻（服务端统一 now，ISO-8601 UTC）；与 window.to 相同。
+        window:
+          "$ref": "#/components/schemas/DashboardWindow"
+        filters:
+          "$ref": "#/components/schemas/DashboardFilters"
+        overview:
+          "$ref": "#/components/schemas/DashboardOverview"
+        execution:
+          "$ref": "#/components/schemas/DashboardExecution"
+        timing:
+          "$ref": "#/components/schemas/DashboardTiming"
+        tokens:
+          "$ref": "#/components/schemas/DashboardTokens"
+        assets:
+          "$ref": "#/components/schemas/DashboardAssets"
+        schedule:
+          "$ref": "#/components/schemas/DashboardSchedule"
+    DashboardWindow:
+      type: object
+      description: 实际生效的统计窗口与趋势分桶；窗口为闭区间 [from,to]（all 仅上界，无运行时 from 为 null）。
+      required:
+      - range
+      - from
+      - to
+      - bucket
+      properties:
+        range:
+          type: string
+          enum:
+          - 24h
+          - 7d
+          - 30d
+          - all
+          description: 生效的时间范围（缺省 7d）。
+        from:
+          type: string
+          format: date-time
+          nullable: true
+          description: 窗口下界（ISO-8601 UTC）；all 为选中运行最早 created_at，无运行或空窗口为 null。
+        to:
+          type: string
+          format: date-time
+          description: 窗口上界（响应统一 now，ISO-8601 UTC）。
+        bucket:
+          type: string
+          enum:
+          - hour
+          - day
+          description: 趋势分桶粒度；24h 为 UTC 小时桶，其余为 UTC 自然日桶。
+    DashboardFilters:
+      type: object
+      description: 实际生效的筛选值；空串等同于未筛选并回显 null。
+      required:
+      - workflowId
+      - harnessId
+      properties:
+        workflowId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 生效的工作流冻结 ref 过滤；未筛选为 null。
+        harnessId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 生效的 Harness 冻结 ref 过滤；未筛选为 null。
+    StatsDuration:
+      type: object
+      description: 耗时聚合摘要（整数毫秒）；仅统计非 null 样本，samples=0 时 avg/p50/p90 为 null。
+      required:
+      - avg
+      - p50
+      - p90
+      - samples
+      properties:
+        avg:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 样本算术平均四舍五入整数毫秒；无样本为 null。
+        p50:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 中位数（nearest-rank：升序第 ceil(0.5*samples) 个，1-based）；无样本为 null。
+        p90:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: P90（nearest-rank：升序第 ceil(0.9*samples) 个，1-based）；无样本为 null。
+        samples:
+          type: integer
+          minimum: 0
+          description: 参与统计的非 null 样本数。
+    StatsRunSummary:
+      type: object
+      description: 窗口内运行集合的状态与结果概览；成功率分母为 done 运行数（0 为 null）。
+      required:
+      - total
+      - created
+      - queued
+      - running
+      - waitingConfirm
+      - waitingResume
+      - done
+      - succeeded
+      - failed
+      - cancelled
+      - successRate
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          description: 运行集合总数。
+        created:
+          type: integer
+          minimum: 0
+          description: state=created 运行数。
+        queued:
+          type: integer
+          minimum: 0
+          description: state=queued 运行数。
+        running:
+          type: integer
+          minimum: 0
+          description: state=running 运行数。
+        waitingConfirm:
+          type: integer
+          minimum: 0
+          description: state=waiting_confirm 运行数。
+        waitingResume:
+          type: integer
+          minimum: 0
+          description: state=waiting_resume 运行数。
+        done:
+          type: integer
+          minimum: 0
+          description: state=done 运行数。
+        succeeded:
+          type: integer
+          minimum: 0
+          description: outcome=succeeded 运行数。
+        failed:
+          type: integer
+          minimum: 0
+          description: outcome=failed 运行数。
+        cancelled:
+          type: integer
+          minimum: 0
+          description: outcome=cancelled 运行数。
+        successRate:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: succeeded/done 四舍五入到 4 位小数；done=0 时为 null。
+    StatsTimingSummary:
+      type: object
+      description: 运行四类耗时摘要（durationMs/agentRunMs/humanWaitMs/otherWaitMs），字段口径复用 computeRunTiming。
+      required:
+      - durationMs
+      - agentRunMs
+      - humanWaitMs
+      - otherWaitMs
+      properties:
+        durationMs:
+          "$ref": "#/components/schemas/StatsDuration"
+        agentRunMs:
+          "$ref": "#/components/schemas/StatsDuration"
+        humanWaitMs:
+          "$ref": "#/components/schemas/StatsDuration"
+        otherWaitMs:
+          "$ref": "#/components/schemas/StatsDuration"
+    DashboardOverview:
+      type: object
+      description: Dashboard 概览 KPI：运行状态/结果与四类耗时聚合。
+      required:
+      - runs
+      - timing
+      properties:
+        runs:
+          "$ref": "#/components/schemas/StatsRunSummary"
+        timing:
+          "$ref": "#/components/schemas/StatsTimingSummary"
+    StatsRunStateCount:
+      type: object
+      description: 运行状态分布项（固定枚举顺序 created/queued/running/waiting_confirm/waiting_resume/done）。
+      required:
+      - state
+      - count
+      properties:
+        state:
+          type: string
+          enum:
+          - created
+          - queued
+          - running
+          - waiting_confirm
+          - waiting_resume
+          - done
+          description: 运行状态。
+        count:
+          type: integer
+          minimum: 0
+          description: 该状态运行数。
+    StatsRunOutcomeCount:
+      type: object
+      description: 运行结果分布项（固定枚举顺序 succeeded/failed/cancelled）。
+      required:
+      - outcome
+      - count
+      properties:
+        outcome:
+          type: string
+          enum:
+          - succeeded
+          - failed
+          - cancelled
+          description: 运行结果。
+        count:
+          type: integer
+          minimum: 0
+          description: 该结果运行数。
+    StatsNodeStateCount:
+      type: object
+      description: 节点状态分布项（固定枚举顺序 queued/dispatched/waiting_confirm/waiting_resume/succeeded/rejected/failed）。
+      required:
+      - state
+      - count
+      properties:
+        state:
+          type: string
+          enum:
+          - queued
+          - dispatched
+          - waiting_confirm
+          - waiting_resume
+          - succeeded
+          - rejected
+          - failed
+          description: 节点状态。
+        count:
+          type: integer
+          minimum: 0
+          description: 该状态节点行数（含全部 visit）。
+    StatsTaskOutcomeCount:
+      type: object
+      description: 任务结果分布项（固定枚举顺序 succeeded/failed/cancelled/timeout；outcome=null 不计入）。
+      required:
+      - outcome
+      - count
+      properties:
+        outcome:
+          type: string
+          enum:
+          - succeeded
+          - failed
+          - cancelled
+          - timeout
+          description: 任务结果。
+        count:
+          type: integer
+          minimum: 0
+          description: 该结果任务数。
+    StatsExecutionTrendPoint:
+      type: object
+      description: 执行情况趋势桶（按所属运行 created_at 归属，UTC 小时/日桶，零值补齐）。
+      required:
+      - bucketStart
+      - runs
+      - succeeded
+      - failed
+      - cancelled
+      - nodes
+      - tasks
+      properties:
+        bucketStart:
+          type: string
+          format: date-time
+          description: 桶起点（ISO-8601 UTC；小时桶 HH:00:00Z，日桶 00:00:00Z）。
+        runs:
+          type: integer
+          minimum: 0
+          description: 桶内运行数。
+        succeeded:
+          type: integer
+          minimum: 0
+          description: 桶内 succeeded 运行数。
+        failed:
+          type: integer
+          minimum: 0
+          description: 桶内 failed 运行数。
+        cancelled:
+          type: integer
+          minimum: 0
+          description: 桶内 cancelled 运行数。
+        nodes:
+          type: integer
+          minimum: 0
+          description: 桶内运行归属的 run_node 行数。
+        tasks:
+          type: integer
+          minimum: 0
+          description: 桶内运行归属的 task 行数（同一 task 只计一次）。
+    StatsWorkflowExecutionRow:
+      type: object
+      description: 按工作流冻结 ref/name 聚合的执行情况排行行（Top 10 按 runs 降序、名称升序、ref 升序）。
+      required:
+      - workflowRefId
+      - workflowName
+      - runs
+      - succeeded
+      - failed
+      - cancelled
+      - successRate
+      - avgDurationMs
+      - tokensTotal
+      properties:
+        workflowRefId:
+          type: string
+          format: uuid
+          description: 启动时冻结的工作流 ref ID。
+        workflowName:
+          type: string
+          description: 启动时冻结的工作流名称。
+        runs:
+          type: integer
+          minimum: 0
+          description: 分组运行数。
+        succeeded:
+          type: integer
+          minimum: 0
+          description: 分组 succeeded 运行数。
+        failed:
+          type: integer
+          minimum: 0
+          description: 分组 failed 运行数。
+        cancelled:
+          type: integer
+          minimum: 0
+          description: 分组 cancelled 运行数。
+        successRate:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: 分组 succeeded/done 四舍五入 4 位；done=0 为 null。
+        avgDurationMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组运行总耗时（durationMs）均值，四舍五入整数毫秒；无运行样本为 null。
+        tokensTotal:
+          type: integer
+          minimum: 0
+          description: 分组已采集 token total 合计。
+    StatsHarnessExecutionRow:
+      type: object
+      description: 按 Harness 冻结 ref/name 聚合的执行情况排行行（Top 10 按 runs 降序、名称升序、ref 升序）。
+      required:
+      - harnessRefId
+      - harnessName
+      - runs
+      - succeeded
+      - failed
+      - cancelled
+      - successRate
+      - avgDurationMs
+      - tokensTotal
+      properties:
+        harnessRefId:
+          type: string
+          format: uuid
+          description: 启动时冻结的 Harness ref ID。
+        harnessName:
+          type: string
+          description: 启动时冻结的 Harness 名称。
+        runs:
+          type: integer
+          minimum: 0
+          description: 分组运行数。
+        succeeded:
+          type: integer
+          minimum: 0
+          description: 分组 succeeded 运行数。
+        failed:
+          type: integer
+          minimum: 0
+          description: 分组 failed 运行数。
+        cancelled:
+          type: integer
+          minimum: 0
+          description: 分组 cancelled 运行数。
+        successRate:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: 分组 succeeded/done 四舍五入 4 位；done=0 为 null。
+        avgDurationMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组运行总耗时（durationMs）均值，四舍五入整数毫秒；无运行样本为 null。
+        tokensTotal:
+          type: integer
+          minimum: 0
+          description: 分组已采集 token total 合计。
+    StatsExpertExecutionRow:
+      type: object
+      description: 按冻结 run_node.expert_name/expert_id 聚合的专家执行排行行（Top 10 按 nodeExecutions 降序、名称升序、ID 升序）。
+      required:
+      - expertId
+      - expertName
+      - nodeExecutions
+      - succeeded
+      - failed
+      - rejected
+      - avgNodeDurationMs
+      - tokensTotal
+      properties:
+        expertId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 冻结专家 ID；运行终态清空或历史数据可为 null。
+        expertName:
+          type: string
+          description: 冻结专家名称。
+        nodeExecutions:
+          type: integer
+          minimum: 0
+          description: 该专家节点执行行数（含全部 visit）。
+        succeeded:
+          type: integer
+          minimum: 0
+          description: 节点 state=succeeded 数。
+        failed:
+          type: integer
+          minimum: 0
+          description: 节点 state=failed 数。
+        rejected:
+          type: integer
+          minimum: 0
+          description: 节点 state=rejected 数。
+        avgNodeDurationMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 节点实际执行耗时均值（dispatched_at→finished_at，整数毫秒）；无样本为 null。
+        tokensTotal:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的已采集 token total 合计。
+    DashboardExecution:
+      type: object
+      description: 任务执行情况区块：固定枚举分布、趋势与 Top 10 排行。
+      required:
+      - runsByState
+      - runsByOutcome
+      - nodeStates
+      - taskOutcomes
+      - trend
+      - byWorkflow
+      - byHarness
+      - byExpert
+      properties:
+        runsByState:
+          type: array
+          description: 运行状态分布，固定 6 项枚举顺序（含 0）。
+          items:
+            "$ref": "#/components/schemas/StatsRunStateCount"
+        runsByOutcome:
+          type: array
+          description: 运行结果分布，固定 3 项枚举顺序（含 0）。
+          items:
+            "$ref": "#/components/schemas/StatsRunOutcomeCount"
+        nodeStates:
+          type: array
+          description: 节点状态分布，固定 7 项枚举顺序（含 0）。
+          items:
+            "$ref": "#/components/schemas/StatsNodeStateCount"
+        taskOutcomes:
+          type: array
+          description: 任务结果分布，固定 4 项枚举顺序（含 0）。
+          items:
+            "$ref": "#/components/schemas/StatsTaskOutcomeCount"
+        trend:
+          type: array
+          description: 执行趋势（按 bucketStart 升序、零值补齐；all 无运行为空数组）。
+          items:
+            "$ref": "#/components/schemas/StatsExecutionTrendPoint"
+        byWorkflow:
+          type: array
+          maxItems: 10
+          description: 按工作流冻结字段聚合的执行排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsWorkflowExecutionRow"
+        byHarness:
+          type: array
+          maxItems: 10
+          description: 按 Harness 冻结字段聚合的执行排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsHarnessExecutionRow"
+        byExpert:
+          type: array
+          maxItems: 10
+          description: 按冻结专家字段聚合的执行排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsExpertExecutionRow"
+    StatsTimingTrendPoint:
+      type: object
+      description: 耗时趋势桶（各维度均值；无样本的维度为 null，按运行 created_at 归属）。
+      required:
+      - bucketStart
+      - durationAvgMs
+      - agentRunAvgMs
+      - humanWaitAvgMs
+      - otherWaitAvgMs
+      - nodeDurationAvgMs
+      - taskDurationAvgMs
+      properties:
+        bucketStart:
+          type: string
+          format: date-time
+          description: 桶起点（ISO-8601 UTC）。
+        durationAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内运行总耗时均值（整数毫秒）；无运行样本为 null。
+        agentRunAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内运行 agentRunMs 非 null 样本均值；无样本为 null。
+        humanWaitAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内运行 humanWaitMs 非 null 样本均值；无样本为 null。
+        otherWaitAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内运行 otherWaitMs 非 null 样本均值；无样本为 null。
+        nodeDurationAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内节点实际执行耗时均值；无样本为 null。
+        taskDurationAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 桶内任务实际执行耗时均值；无样本为 null。
+    StatsWorkflowTimingRow:
+      type: object
+      description: 按工作流冻结字段聚合的耗时排行行（Top 10 按 runs 降序、名称升序、ref 升序）。
+      required:
+      - workflowRefId
+      - workflowName
+      - runs
+      - durationAvgMs
+      - durationP50Ms
+      - durationP90Ms
+      - agentRunAvgMs
+      - humanWaitAvgMs
+      - otherWaitAvgMs
+      properties:
+        workflowRefId:
+          type: string
+          format: uuid
+          description: 启动时冻结的工作流 ref ID。
+        workflowName:
+          type: string
+          description: 启动时冻结的工作流名称。
+        runs:
+          type: integer
+          minimum: 0
+          description: 分组运行数。
+        durationAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组运行总耗时均值（整数毫秒）；无样本为 null。
+        durationP50Ms:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组运行总耗时 nearest-rank p50；无样本为 null。
+        durationP90Ms:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组运行总耗时 nearest-rank p90；无样本为 null。
+        agentRunAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组 agentRunMs 非 null 样本均值；无样本为 null。
+        humanWaitAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组 humanWaitMs 非 null 样本均值；无样本为 null。
+        otherWaitAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 分组 otherWaitMs 非 null 样本均值；无样本为 null。
+    StatsExpertTimingRow:
+      type: object
+      description: 按冻结专家字段聚合的节点耗时排行行（Top 10 按 nodeExecutions 降序、名称升序、ID 升序）。
+      required:
+      - expertId
+      - expertName
+      - nodeExecutions
+      - nodeDurationAvgMs
+      - nodeDurationP50Ms
+      - nodeDurationP90Ms
+      properties:
+        expertId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 冻结专家 ID；运行终态清空或历史数据可为 null。
+        expertName:
+          type: string
+          description: 冻结专家名称。
+        nodeExecutions:
+          type: integer
+          minimum: 0
+          description: 该专家节点执行行数。
+        nodeDurationAvgMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 节点实际执行耗时均值（整数毫秒）；无样本为 null。
+        nodeDurationP50Ms:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 节点实际执行耗时 nearest-rank p50；无样本为 null。
+        nodeDurationP90Ms:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 节点实际执行耗时 nearest-rank p90；无样本为 null。
+    DashboardTiming:
+      type: object
+      description: 执行时间区块：节点/任务实际执行耗时摘要、耗时趋势与按工作流/专家排行。
+      required:
+      - nodeDurationMs
+      - taskDurationMs
+      - trend
+      - byWorkflow
+      - byExpert
+      properties:
+        nodeDurationMs:
+          "$ref": "#/components/schemas/StatsDuration"
+        taskDurationMs:
+          "$ref": "#/components/schemas/StatsDuration"
+        trend:
+          type: array
+          description: 耗时趋势（按 bucketStart 升序、零值补齐；all 无运行为空数组）。
+          items:
+            "$ref": "#/components/schemas/StatsTimingTrendPoint"
+        byWorkflow:
+          type: array
+          maxItems: 10
+          description: 按工作流冻结字段聚合的耗时排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsWorkflowTimingRow"
+        byExpert:
+          type: array
+          maxItems: 10
+          description: 按冻结专家字段聚合的节点耗时排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsExpertTimingRow"
+    StatsTokenCoverage:
+      type: object
+      description: token 采集覆盖率（按已结算 task 去重，与 tasksSettled 同口径）。
+      required:
+      - tasksWithUsage
+      - tasksSettled
+      - ratio
+      properties:
+        tasksWithUsage:
+          type: integer
+          minimum: 0
+          description: 已结算且有至少一行有效 token 用量的 task 数。
+        tasksSettled:
+          type: integer
+          minimum: 0
+          description: 运行集合内已结算 task 数（state=done 且 outcome 非 null）。
+        ratio:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: tasksWithUsage/tasksSettled 四舍五入 4 位小数；tasksSettled=0 为 null。
+    StatsTokenTrendPoint:
+      type: object
+      description: token 用量趋势桶（按所属运行 created_at 归属，零值补齐）。
+      required:
+      - bucketStart
+      - inputTokens
+      - outputTokens
+      - cacheReadTokens
+      - cacheWriteTokens
+      - totalTokens
+      properties:
+        bucketStart:
+          type: string
+          format: date-time
+          description: 桶起点（ISO-8601 UTC）。
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: 桶内输入（未命中缓存）token 合计。
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: 桶内输出 token 合计。
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+          description: 桶内缓存读取 token 合计。
+        cacheWriteTokens:
+          type: integer
+          minimum: 0
+          description: 桶内缓存写入 token 合计。
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: 桶内合计 token（缺 total 的记录由分量补齐）。
+    StatsWorkflowTokensRow:
+      type: object
+      description: 按工作流冻结字段聚合的 token 排行行（Top 10 按 runs 降序、名称升序、ref 升序）。
+      required:
+      - workflowRefId
+      - workflowName
+      - inputTokens
+      - outputTokens
+      - cacheReadTokens
+      - totalTokens
+      - tasksWithUsage
+      - tasksSettled
+      properties:
+        workflowRefId:
+          type: string
+          format: uuid
+          description: 启动时冻结的工作流 ref ID。
+        workflowName:
+          type: string
+          description: 启动时冻结的工作流名称。
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: 分组输入 token 合计。
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: 分组输出 token 合计。
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+          description: 分组缓存读取 token 合计。
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: 分组合计 token。
+        tasksWithUsage:
+          type: integer
+          minimum: 0
+          description: 分组已结算且有 token 记录的任务数。
+        tasksSettled:
+          type: integer
+          minimum: 0
+          description: 分组已结算任务数（同 tasksWithUsage 口径）。
+    StatsHarnessTokensRow:
+      type: object
+      description: 按 Harness 冻结字段聚合的 token 排行行（Top 10 按 runs 降序、名称升序、ref 升序）。
+      required:
+      - harnessRefId
+      - harnessName
+      - inputTokens
+      - outputTokens
+      - cacheReadTokens
+      - totalTokens
+      - tasksWithUsage
+      - tasksSettled
+      properties:
+        harnessRefId:
+          type: string
+          format: uuid
+          description: 启动时冻结的 Harness ref ID。
+        harnessName:
+          type: string
+          description: 启动时冻结的 Harness 名称。
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: 分组输入 token 合计。
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: 分组输出 token 合计。
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+          description: 分组缓存读取 token 合计。
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: 分组合计 token。
+        tasksWithUsage:
+          type: integer
+          minimum: 0
+          description: 分组已结算且有 token 记录的任务数。
+        tasksSettled:
+          type: integer
+          minimum: 0
+          description: 分组已结算任务数（同 tasksWithUsage 口径）。
+    StatsExpertTokensRow:
+      type: object
+      description: 按冻结专家字段聚合的 token 排行行（Top 10 按 nodeExecutions 降序、名称升序、ID 升序；无节点归属用量不强行分配）。
+      required:
+      - expertId
+      - expertName
+      - inputTokens
+      - outputTokens
+      - cacheReadTokens
+      - totalTokens
+      - tasksWithUsage
+      - tasksSettled
+      properties:
+        expertId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 冻结专家 ID；运行终态清空或历史数据可为 null。
+        expertName:
+          type: string
+          description: 冻结专家名称。
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的输入 token 合计。
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的输出 token 合计。
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的缓存读取 token 合计。
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的合计 token。
+        tasksWithUsage:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务中已结算且有 token 记录的任务数。
+        tasksSettled:
+          type: integer
+          minimum: 0
+          description: 归属该专家任务的已结算任务数。
+    DashboardTokens:
+      type: object
+      description: token 用量区块：分量合计、覆盖率/采集起始、趋势与 Top 10 排行。
+      required:
+      - inputTokens
+      - outputTokens
+      - cacheReadTokens
+      - cacheWriteTokens
+      - totalTokens
+      - coverage
+      - collectedSince
+      - trend
+      - byWorkflow
+      - byHarness
+      - byExpert
+      properties:
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: 运行集合内归属任务已采集输入 token 合计。
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: 运行集合内归属任务已采集输出 token 合计。
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+          description: 运行集合内归属任务已采集缓存读取 token 合计。
+        cacheWriteTokens:
+          type: integer
+          minimum: 0
+          description: 运行集合内归属任务已采集缓存写入 token 合计。
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: 运行集合内归属任务已采集合计 token（缺 total 的记录由分量补齐）。
+        coverage:
+          "$ref": "#/components/schemas/StatsTokenCoverage"
+        collectedSince:
+          type: string
+          format: date-time
+          nullable: true
+          description: 全库最早一条有效 token 用量的任务完成时间（ISO-8601 UTC）；无任何有效数据为 null。
+        trend:
+          type: array
+          description: token 用量趋势（按 bucketStart 升序、零值补齐；all 无运行为空数组）。
+          items:
+            "$ref": "#/components/schemas/StatsTokenTrendPoint"
+        byWorkflow:
+          type: array
+          maxItems: 10
+          description: 按工作流冻结字段聚合的 token 排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsWorkflowTokensRow"
+        byHarness:
+          type: array
+          maxItems: 10
+          description: 按 Harness 冻结字段聚合的 token 排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsHarnessTokensRow"
+        byExpert:
+          type: array
+          maxItems: 10
+          description: 按冻结专家字段聚合的 token 排行 Top 10。
+          items:
+            "$ref": "#/components/schemas/StatsExpertTokensRow"
+    DashboardAssets:
+      type: object
+      description: 系统资产当前全库快照（不受 range/workflowId/harnessId 影响）。
+      required:
+      - workflows
+      - experts
+      - skills
+      - harnesses
+      - tools
+      - triggers
+      - predefinedTasks
+      - workspaces
+      properties:
+        workflows:
+          type: integer
+          minimum: 0
+          description: 工作流总数。
+        experts:
+          type: object
+          description: 专家总数与启用数。
+          required:
+          - total
+          - enabled
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: 专家总数。
+            enabled:
+              type: integer
+              minimum: 0
+              description: 启用专家数。
+        skills:
+          type: object
+          description: Skill 总数与启用数。
+          required:
+          - total
+          - enabled
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: Skill 总数。
+            enabled:
+              type: integer
+              minimum: 0
+              description: 启用 Skill 数。
+        harnesses:
+          type: object
+          description: Harness 总数、启用数与健康状态分布（闭集 online/offline/overloaded/unknown）。
+          required:
+          - total
+          - enabled
+          - health
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: Harness 总数。
+            enabled:
+              type: integer
+              minimum: 0
+              description: 启用 Harness 数。
+            health:
+              type: object
+              description: Harness 健康状态计数。
+              required:
+              - online
+              - offline
+              - overloaded
+              - unknown
+              properties:
+                online:
+                  type: integer
+                  minimum: 0
+                  description: health=online 的 Harness 数。
+                offline:
+                  type: integer
+                  minimum: 0
+                  description: health=offline 的 Harness 数。
+                overloaded:
+                  type: integer
+                  minimum: 0
+                  description: health=overloaded 的 Harness 数。
+                unknown:
+                  type: integer
+                  minimum: 0
+                  description: health=unknown 的 Harness 数。
+        tools:
+          type: object
+          description: 工具总数与可用数（status=available）。
+          required:
+          - total
+          - available
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: 工具总数。
+            available:
+              type: integer
+              minimum: 0
+              description: status=available 的工具数。
+        triggers:
+          type: object
+          description: 触发器总数与启用数。
+          required:
+          - total
+          - enabled
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: 触发器总数。
+            enabled:
+              type: integer
+              minimum: 0
+              description: 启用触发器数。
+        predefinedTasks:
+          type: integer
+          minimum: 0
+          description: 预定义任务总数。
+        workspaces:
+          type: integer
+          minimum: 0
+          description: 已登记工作区总数。
+    DashboardSchedule:
+      type: object
+      description: 当前调度快照（全库当前时刻，不受 range/workflowId/harnessId 影响）。
+      required:
+      - activeRuns
+      - pendingConfirmRuns
+      - queuedTasks
+      - runningTasks
+      properties:
+        activeRuns:
+          type: object
+          description: 当前活动运行数（按 workflow_run.state 当前计数）。
+          required:
+          - queued
+          - running
+          - waitingConfirm
+          - waitingResume
+          properties:
+            queued:
+              type: integer
+              minimum: 0
+              description: state=queued 的运行数。
+            running:
+              type: integer
+              minimum: 0
+              description: state=running 的运行数。
+            waitingConfirm:
+              type: integer
+              minimum: 0
+              description: state=waiting_confirm 的运行数。
+            waitingResume:
+              type: integer
+              minimum: 0
+              description: state=waiting_resume 的运行数。
+        pendingConfirmRuns:
+          type: integer
+          minimum: 0
+          description: 待确认运行数（等于 activeRuns.waitingConfirm）。
+        queuedTasks:
+          type: integer
+          minimum: 0
+          description: task.state=queued 的任务数。
+        runningTasks:
+          type: integer
+          minimum: 0
+          description: task.state=dispatched 的任务数。
   responses:
     BadRequest:
       description: 请求形状/字段/枚举/范围错误，或请求体引用的目标不存在。多字段图校验的 `error.details.issues` 为 `{code,path,message}`，并保留 `fieldErrors` 兼容；路径使用数组下标。

@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { InvalidStateError, TaskNotFoundError, ValidationError, type Clock } from "../../../src/core/kernel/index.ts";
 import { createHarnessNodeDirectory } from "../../../src/components/harness/index.ts";
 import { createScheduler } from "../../../src/components/scheduler/index.ts";
-import type { TaskDraft } from "../../../src/components/scheduler/index.ts";
+import type { TaskDraft, TaskResult } from "../../../src/components/scheduler/index.ts";
 import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { createTestContext, type TestContext } from "../../helpers/app.ts";
 
@@ -1245,5 +1245,368 @@ describe("工作区失败与同工作区其他 run（REQ-0011）", () => {
     const second = await poll(ctx.scheduler, clientId, 1);
     expect(second.tasks).toHaveLength(1);
     expect(second.tasks[0]!.taskId).not.toBe(firstTask.taskId);
+  });
+});
+
+describe("任务用量持久化（REQ-0104）", () => {
+  type UsageRow = {
+    attempt: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+  };
+
+  async function usageRows(taskId: string): Promise<UsageRow[]> {
+    const rows = await ctx.db.query<{
+      attempt: number;
+      input_tokens: number | string | bigint;
+      output_tokens: number | string | bigint;
+      cache_read_tokens: number | string | bigint;
+      cache_write_tokens: number | string | bigint;
+      total_tokens: number | string | bigint;
+    }>(
+      `select attempt, input_tokens, output_tokens, cache_read_tokens,
+              cache_write_tokens, total_tokens
+         from task_usage where task_id = $1 order by attempt`,
+      [taskId],
+    );
+    return rows.map((row) => ({
+      attempt: row.attempt,
+      inputTokens: Number(row.input_tokens),
+      outputTokens: Number(row.output_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      cacheWriteTokens: Number(row.cache_write_tokens),
+      totalTokens: Number(row.total_tokens),
+    }));
+  }
+
+  async function prepareClient(
+    clientId: string,
+  ): Promise<{ instanceId: string; skillId: string }> {
+    await bindNode(clientId);
+    const instanceId = await enroll(clientId);
+    const skillId = await createSkill(`用量技能-${clientId}`);
+    return { instanceId, skillId };
+  }
+
+  async function setupTask(
+    clientId: string,
+    env: { instanceId: string; skillId: string },
+    prompt: string,
+  ): Promise<string> {
+    const enqueued = await ctx.scheduler.enqueue({
+      tasks: [{
+        instanceId: env.instanceId,
+        taskSpacePath: taskSpaceOf(env.instanceId),
+        nodeId: "n1",
+        prompt,
+        timeoutMs: 1000,
+        skillIds: [env.skillId],
+      }],
+    });
+    const taskId = enqueued.taskIds[0]!;
+    const dispatched = await poll(ctx.scheduler, clientId, 1);
+    expect(dispatched.tasks[0]).toMatchObject({ taskId, attempt: 1 });
+    return taskId;
+  }
+
+  function succeededResult(
+    taskId: string,
+    usage: unknown,
+    attempt = 1,
+  ): TaskResult {
+    return {
+      taskId,
+      attempt,
+      status: "succeeded",
+      message: "完成",
+      truncated: false,
+      stopReason: "end_turn",
+      usage: usage as TaskResult["usage"],
+      error: null,
+    };
+  }
+
+  test("TC-EXU-001 完整、旧格式与仅总计用量按 (task_id, attempt) 落库，缺 total 由分量求和", async () => {
+    const clientId = "node-usage-full";
+    const env = await prepareClient(clientId);
+    const fullTaskId = await setupTask(clientId, env, "完整用量");
+    expect(
+      await ctx.scheduler.acceptResult(
+        clientId,
+        succeededResult(fullTaskId, {
+          inputTokens: 11,
+          outputTokens: 7,
+          cacheReadTokens: 300,
+          cacheWriteTokens: 40,
+          totalTokens: 358,
+        }),
+      ),
+    ).toEqual({ taskId: fullTaskId, accepted: true });
+    expect(await ctx.scheduler.inspect(fullTaskId)).toMatchObject({
+      state: "done",
+      outcome: "succeeded",
+    });
+    expect(await usageRows(fullTaskId)).toEqual([{
+      attempt: 1,
+      inputTokens: 11,
+      outputTokens: 7,
+      cacheReadTokens: 300,
+      cacheWriteTokens: 40,
+      totalTokens: 358,
+    }]);
+
+    const legacyTaskId = await setupTask(clientId, env, "旧格式用量");
+    expect(
+      await ctx.scheduler.acceptResult(
+        clientId,
+        succeededResult(legacyTaskId, { inputTokens: 10, outputTokens: 5 }),
+      ),
+    ).toEqual({ taskId: legacyTaskId, accepted: true });
+    expect(await usageRows(legacyTaskId)).toEqual([{
+      attempt: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 15,
+    }]);
+
+    const totalOnlyTaskId = await setupTask(clientId, env, "仅总计用量");
+    expect(
+      await ctx.scheduler.acceptResult(
+        clientId,
+        succeededResult(totalOnlyTaskId, { totalTokens: 99 }),
+      ),
+    ).toEqual({ taskId: totalOnlyTaskId, accepted: true });
+    expect(await usageRows(totalOnlyTaskId)).toEqual([{
+      attempt: 1,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 99,
+    }]);
+  });
+
+  test("TC-EXU-002 空值、缺失、非法与未知字段安全降级；部分合法按有效值落库", async () => {
+    const clientId = "node-usage-safe";
+    const env = await prepareClient(clientId);
+    const cases: { prompt: string; usage: unknown }[] = [
+      { prompt: "空值", usage: null },
+      { prompt: "空对象", usage: {} },
+      {
+        prompt: "全非法",
+        usage: {
+          inputTokens: -1,
+          outputTokens: 1.5,
+          cacheReadTokens: "12",
+          cacheWriteTokens: Number.NaN,
+          totalTokens: Number.POSITIVE_INFINITY,
+          unknown: 9,
+        },
+      },
+      {
+        prompt: "部分合法",
+        usage: { inputTokens: -3, outputTokens: 8, cacheReadTokens: 4, totalTokens: 20, extra: 99 },
+      },
+      {
+        prompt: "非法 total 回退求和",
+        usage: { inputTokens: 4, outputTokens: "bad", totalTokens: -2 },
+      },
+    ];
+    for (const item of cases) {
+      const taskId = await setupTask(clientId, env, item.prompt);
+      expect(
+        await ctx.scheduler.acceptResult(clientId, succeededResult(taskId, item.usage)),
+      ).toEqual({ taskId, accepted: true });
+      expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+        state: "done",
+        outcome: "succeeded",
+      });
+      const rows = await usageRows(taskId);
+      if (item.prompt === "部分合法") {
+        expect(rows).toEqual([{
+          attempt: 1,
+          inputTokens: 0,
+          outputTokens: 8,
+          cacheReadTokens: 4,
+          cacheWriteTokens: 0,
+          totalTokens: 20,
+        }]);
+      } else if (item.prompt === "非法 total 回退求和") {
+        expect(rows).toEqual([{
+          attempt: 1,
+          inputTokens: 4,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 4,
+        }]);
+      } else {
+        expect(rows).toEqual([]);
+      }
+    }
+
+    const missingTaskId = await setupTask(clientId, env, "缺失 usage 字段");
+    const body = succeededResult(missingTaskId, null);
+    delete (body as { usage?: unknown }).usage;
+    expect(await ctx.scheduler.acceptResult(clientId, body)).toEqual({
+      taskId: missingTaskId,
+      accepted: true,
+    });
+    expect(await usageRows(missingTaskId)).toEqual([]);
+
+    const duplicateTaskId = await setupTask(clientId, env, "重复上报");
+    const original = {
+      inputTokens: 11,
+      outputTokens: 7,
+      cacheReadTokens: 3,
+      cacheWriteTokens: 2,
+      totalTokens: 23,
+    };
+    expect(
+      await ctx.scheduler.acceptResult(clientId, succeededResult(duplicateTaskId, original)),
+    ).toEqual({ taskId: duplicateTaskId, accepted: true });
+    expect(
+      await ctx.scheduler.acceptResult(
+        clientId,
+        succeededResult(duplicateTaskId, { inputTokens: 999, outputTokens: 999 }),
+      ),
+    ).toEqual({ taskId: duplicateTaskId, accepted: false });
+    expect(await usageRows(duplicateTaskId)).toEqual([{
+      attempt: 1,
+      ...original,
+    }]);
+  });
+
+  test("TC-EXU-003 同 task 多 attempt 各自记录；失败/取消/超时带 usage 同样落库", async () => {
+    const clientId = "node-usage-attempts";
+    const env = await prepareClient(clientId);
+    const multiTaskId = await setupTask(clientId, env, "多 attempt");
+    const timeoutResult: TaskResult = {
+      taskId: multiTaskId,
+      attempt: 1,
+      status: "timeout",
+      sessionId: "session-multi",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 },
+      error: { class: "timeout", code: "prompt_timeout", message: "超时" },
+    };
+    expect(await ctx.scheduler.acceptResult(clientId, timeoutResult)).toEqual({
+      taskId: multiTaskId,
+      accepted: true,
+    });
+    expect(await ctx.scheduler.inspect(multiTaskId)).toMatchObject({
+      state: "done",
+      outcome: "failed",
+    });
+    expect(await ctx.scheduler.resumeTask(clientId, multiTaskId, "session-multi")).toMatchObject({
+      taskId: multiTaskId,
+      state: "queued",
+      attempt: 2,
+    });
+    const reopened = await poll(ctx.scheduler, clientId, 1);
+    expect(reopened.tasks[0]).toMatchObject({ taskId: multiTaskId, attempt: 2 });
+    expect(
+      await ctx.scheduler.acceptResult(
+        clientId,
+        succeededResult(
+          multiTaskId,
+          { inputTokens: 9, outputTokens: 3, cacheReadTokens: 1, totalTokens: 13 },
+          2,
+        ),
+      ),
+    ).toEqual({ taskId: multiTaskId, accepted: true });
+    expect(await usageRows(multiTaskId)).toEqual([
+      {
+        attempt: 1,
+        inputTokens: 5,
+        outputTokens: 2,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 7,
+      },
+      {
+        attempt: 2,
+        inputTokens: 9,
+        outputTokens: 3,
+        cacheReadTokens: 1,
+        cacheWriteTokens: 0,
+        totalTokens: 13,
+      },
+    ]);
+
+    const statuses = [
+      { status: "failed" as const, outcome: "failed", errorClass: "runtime" as const },
+      { status: "cancelled" as const, outcome: "cancelled", errorClass: "cancelled" as const },
+      { status: "timeout" as const, outcome: "failed", errorClass: "timeout" as const },
+    ];
+    for (const [index, item] of statuses.entries()) {
+      const taskId = await setupTask(clientId, env, `状态-${item.status}`);
+      const result: TaskResult = {
+        taskId,
+        attempt: 1,
+        status: item.status,
+        message: item.status,
+        truncated: false,
+        stopReason: null,
+        usage: { outputTokens: index + 1 },
+        error: { class: item.errorClass, code: item.status, message: item.status },
+      };
+      expect(await ctx.scheduler.acceptResult(clientId, result)).toEqual({
+        taskId,
+        accepted: true,
+      });
+      expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+        state: "done",
+        outcome: item.outcome,
+      });
+      expect(await usageRows(taskId)).toEqual([{
+        attempt: 1,
+        inputTokens: 0,
+        outputTokens: index + 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: index + 1,
+      }]);
+    }
+  });
+
+  test("TC-EXU-004 用量写入失败不改变结果接受与任务结算", async () => {
+    const clientId = "node-usage-fail";
+    const env = await prepareClient(clientId);
+    const taskId = await setupTask(clientId, env, "写入失败");
+    await ctx.db.query(`
+      create or replace function fail_task_usage_write() returns trigger as $$
+      begin
+        raise exception 'task_usage write failed';
+      end;
+      $$ language plpgsql
+    `);
+    await ctx.db.query(
+      `create trigger task_usage_fail_write before insert or update on task_usage
+         for each row execute function fail_task_usage_write()`,
+    );
+    try {
+      expect(
+        await ctx.scheduler.acceptResult(
+          clientId,
+          succeededResult(taskId, { inputTokens: 7, outputTokens: 3, totalTokens: 10 }),
+        ),
+      ).toEqual({ taskId, accepted: true });
+      expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+        state: "done",
+        outcome: "succeeded",
+      });
+      expect(await usageRows(taskId)).toEqual([]);
+    } finally {
+      await ctx.db.query("drop trigger if exists task_usage_fail_write on task_usage");
+      await ctx.db.query("drop function if exists fail_task_usage_write()");
+    }
   });
 });

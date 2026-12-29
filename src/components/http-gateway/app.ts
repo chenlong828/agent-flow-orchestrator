@@ -17,6 +17,7 @@ import { handleExpert } from "./routes/expert.ts";
 import { handleHarness } from "./routes/harness.ts";
 import { handleRun } from "./routes/run.ts";
 import { handleRunInputs } from "./routes/run-inputs.ts";
+import { handleStats } from "./routes/stats.ts";
 import { handlePredefinedTask } from "./routes/predefined-task.ts";
 import { handleTriggerTask } from "./routes/trigger-task.ts";
 import { handleSkillDrafts } from "./routes/skill-drafts.ts";
@@ -173,6 +174,7 @@ function assertIdSegment(segments: string[]): void {
   if (segments[1] === undefined) return;
   if (segments[0] === "workflows" && (segments[1] === "import" || segments[1] === "import-bundle")) return;
   if (segments[0] === "clients") return;
+  if (segments[0] === "stats") return;
   assertUuid(segments[1], "id");
 }
 
@@ -201,6 +203,8 @@ function dispatch(
       return handleRun(ctx);
     case "run-inputs":
       return handleRunInputs(ctx);
+    case "stats":
+      return handleStats(ctx);
     case "clients":
       return handleClientWorkspace(ctx);
     case "triggers":

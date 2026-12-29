@@ -93,6 +93,14 @@ export type ExecutorRunInputContent = {
   name: string;
 };
 
+export type ExecutorTaskUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
+};
+
 export type ExecutorResult = {
   taskId: string;
   attempt: number;
@@ -101,7 +109,7 @@ export type ExecutorResult = {
   message: string;
   truncated: boolean;
   stopReason: string | null;
-  usage: { inputTokens?: number; outputTokens?: number } | null;
+  usage: ExecutorTaskUsage | null;
   error: ExecutorTaskError | null;
   signals?: Array<{
     seq: number;

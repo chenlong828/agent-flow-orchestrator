@@ -32,9 +32,10 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(70);
-    expect(operations).toHaveLength(96);
-    expect(spec.info["x-api-count"]).toBe(95);
+    expect(Object.keys(spec.paths)).toHaveLength(71);
+    expect(operations).toHaveLength(97);
+    expect(spec.info["x-api-count"]).toBe(96);
+    expect(spec.info.version).toBe("0.6.11");
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -176,13 +177,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(12);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(140);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(168);
     expect(Object.keys(spec.components.responses)).toHaveLength(12);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(934);
+    expect(refs.length).toBe(972);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -372,5 +373,108 @@ describe("节点子代理观测契约", () => {
     expect(gone).toContain("observation_gone");
     expect(gone).toContain("subagent_gone");
     expect(spec.components.responses.SubagentUnreadable.description).toContain("subagent_unreadable");
+  });
+});
+
+describe("Dashboard 统计契约（API-90）", () => {
+  test("TC-STA-040 API-90 路径、参数与 DashboardStats schema 稳定", () => {
+    const operation = spec.paths["/api/v1/stats/dashboard"].get;
+    expect(operation["x-api-id"]).toBe("API-90");
+    expect(operation.operationId).toBe("getDashboardStats");
+    expect(operation["x-component-method"]).toBe("run.getDashboardStats");
+    expect(operation.tags).toContain("Stats");
+    const names = operation.parameters.map((item: any) => item.name ?? item.$ref);
+    expect(names).toEqual(["range", "workflowId", "harnessId"]);
+    const pathParams = spec.paths["/api/v1/stats/dashboard"].parameters.map(
+      (item: any) => item.$ref,
+    );
+    expect(pathParams).toEqual([
+      "#/components/parameters/Actor",
+      "#/components/parameters/RequestId",
+    ]);
+    const range = operation.parameters.find((item: any) => item.name === "range");
+    expect(range).toMatchObject({
+      in: "query",
+      required: false,
+      schema: {
+        type: "string",
+        enum: ["24h", "7d", "30d", "all"],
+        default: "7d",
+      },
+    });
+    for (const field of ["workflowId", "harnessId"]) {
+      const parameter = operation.parameters.find((item: any) => item.name === field);
+      expect(parameter).toMatchObject({
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      });
+    }
+    expect(
+      operation.responses["200"].content["application/json"].schema.$ref,
+    ).toBe("#/components/schemas/DashboardStats");
+
+    const stats = spec.components.schemas.DashboardStats;
+    expect(stats.required).toEqual([
+      "generatedAt",
+      "window",
+      "filters",
+      "overview",
+      "execution",
+      "timing",
+      "tokens",
+      "assets",
+      "schedule",
+    ]);
+    expect(spec.components.schemas.DashboardExecution.required).toEqual([
+      "runsByState",
+      "runsByOutcome",
+      "nodeStates",
+      "taskOutcomes",
+      "trend",
+      "byWorkflow",
+      "byHarness",
+      "byExpert",
+    ]);
+    expect(spec.components.schemas.StatsRunStateCount.properties.state.enum).toEqual([
+      "created",
+      "queued",
+      "running",
+      "waiting_confirm",
+      "waiting_resume",
+      "done",
+    ]);
+    expect(spec.components.schemas.StatsNodeStateCount.properties.state.enum).toEqual([
+      "queued",
+      "dispatched",
+      "waiting_confirm",
+      "waiting_resume",
+      "succeeded",
+      "rejected",
+      "failed",
+    ]);
+    expect(spec.components.schemas.StatsTaskOutcomeCount.properties.outcome.enum).toEqual([
+      "succeeded",
+      "failed",
+      "cancelled",
+      "timeout",
+    ]);
+    expect(spec.components.schemas.StatsRunOutcomeCount.properties.outcome.enum).toEqual([
+      "succeeded",
+      "failed",
+      "cancelled",
+    ]);
+    expect(spec.components.schemas.StatsDuration.properties.samples.type).toBe("integer");
+    expect(spec.components.schemas.StatsDuration.properties.avg.nullable).toBe(true);
+    expect(spec.components.schemas.StatsDuration.properties.p90.nullable).toBe(true);
+    expect(spec.components.schemas.StatsRunSummary.properties.successRate.nullable).toBe(true);
+    expect(spec.components.schemas.StatsTokenCoverage.properties.ratio.nullable).toBe(true);
+    for (const name of ["byWorkflow", "byHarness", "byExpert"]) {
+      expect(spec.components.schemas.DashboardExecution.properties[name].maxItems).toBe(10);
+      expect(spec.components.schemas.DashboardTokens.properties[name].maxItems).toBe(10);
+    }
+    expect(spec.paths["/api/v1/stats/dashboard"].get.responses["400"].$ref).toBe(
+      "#/components/responses/BadRequest",
+    );
   });
 });

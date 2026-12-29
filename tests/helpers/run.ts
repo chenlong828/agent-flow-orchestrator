@@ -180,6 +180,7 @@ export function reportTask(
   message: string,
   options: {
     sessionId?: string;
+    usage?: unknown;
     signals?: Array<{
       seq: number;
       at: string;
@@ -198,7 +199,7 @@ export function reportTask(
       message,
       truncated: false,
       stopReason: status === "succeeded" ? "end_turn" : null,
-      usage: null,
+      usage: options.usage === undefined ? null : options.usage,
       ...(options.signals === undefined ? {} : { signals: options.signals }),
       error:
         status === "succeeded"

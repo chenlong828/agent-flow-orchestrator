@@ -1,6 +1,7 @@
 import type { Page, PageQuery, PreviewImageMediaType } from "../../core/kernel/index.ts";
 import type { TaskResult, TaskState } from "../scheduler/index.ts";
 import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
+import type { DashboardStats, DashboardStatsQuery } from "./stats-types.ts";
 
 export type RunState = "created" | "queued" | "running" | "waiting_confirm" | "waiting_resume" | "done";
 export type RunOutcome = "succeeded" | "failed" | "cancelled";
@@ -489,6 +490,8 @@ export type RunService = {
     limit?: number;
   }): Promise<RunSubagentDetail>;
   runIdForTask(taskId: string): Promise<string | null>;
+  /** Dashboard 只读聚合统计（API-90）；不写任何业务表。 */
+  getDashboardStats(query: DashboardStatsQuery): Promise<DashboardStats>;
 };
 
 export type RunRow = {

@@ -10,12 +10,12 @@ updated: 2026-12-29
 
 > 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13）；2026-12-29 `handleTaskResult` 经 `scheduler.acceptResult` 接受结果时由 `CMP-scheduler` 幂等持久化 `result.usage` 到 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，本组件不另存、不改结算语义）；2026-12-29 增加 Dashboard 只读统计聚合 `getDashboardStats`（`API-90`，见 §4.14））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
 
-把「工作流定义」变成一次真实执行：按启动时冻结的图快照选下一个节点、组装 prompt、入队、等结果、结算，并在 `review` 失败或 `confirm` 拒绝时沿回退边退回指定祖先节点。它同时维护每个工作区的 run 就绪队列与执行位：同一工作区同一时刻最多一个 `running` run，其余 run 排队或在人工等待。它是 `workflow_run` / `run_node` / `run_artifact` 三张表的唯一写入口。
+把「工作流定义」变成一次真实执行：按启动时冻结的图快照选下一个节点、组装 prompt、入队、等结果、结算，并在 `review` 失败或 `confirm` 拒绝时沿回退边退回指定祖先节点。它同时维护每个工作区的 run 就绪队列与执行位：同一工作区同一时刻最多一个 `running` run，其余 run 排队或在人工等待。它是 `workflow_run` / `run_node` / `run_artifact` 三张表的唯一写入口；统计聚合（§4.14）对自身表与 `CMP-scheduler` 的 `task`/`task_attempt`/`task_usage` 及资产快照表只读。
 
 **不负责**：
 
@@ -34,7 +34,7 @@ updated: 2026-12-29
 | 维度 | `CMP-scheduler` | `CMP-run-orchestrator` |
 |---|---|---|
 | 拥有的事实 | 任务生命周期（`queued`/`dispatched`/`done`）、`attempt`、重派、结果接受、client 容量、节点门禁 | 工作区执行位、run 就绪队列与选择优先级、图上的节点进度（哪个节点、第几轮 `visit`）、节点语义结果、run 终态、制品与归档 |
-| 数据 | `task`、`task_attempt` | `workflow_run`、`run_node`、`run_artifact` |
+| 数据 | `task`、`task_attempt`、`task_usage` | `workflow_run`、`run_node`、`run_artifact` |
 | 是否派发 | 是，唯一向 client 派发的裁决者 | 否；只选择取得工作区执行位的 run，再调 `enqueue`/`resumeTask` |
 | 是否重试 | 是（仅「未回报」的 `S-02`） | 否；失败即 run 失败（`OQ-28`） |
 | 对图的理解 | 无，`nodeId` 只是标签 | 有，冻结快照 + 回退边 |
@@ -65,11 +65,13 @@ updated: 2026-12-29
 - `hidden` 布尔，默认 `false`；只允许对 `done` 运行置 `true`，取消隐藏不限制状态。它不参与 run 状态判定、节点推进、实例占用、归档与结果结算，只影响列表默认过滤；隐藏运行仍可按 `runId` 读取详情。
 - 列表缺省只返回 `hidden=false` 的运行；`hidden=true` 只返回已隐藏，`hidden=all` 返回两者。可见性过滤与 `workflowId`、多个 `state`、`limit/offset` 在同一 SQL 查询内叠加，`total` 为过滤后的总数。
 - 结果前置：`P-02` 到达时该 `taskId+attempt` 必须有通过校验的 `run_artifact(kind=session_log)`，否则不接受。
+- **结果 token 用量持久化归 `CMP-scheduler`**：`handleTaskResult` 接受结果时经 `scheduler.acceptResult` 在既有结算后幂等写入 `task_usage`（`usage=null`/无有效 token 不写行、重复不重复累计、失败/取消/超时带 usage 同样落库、写入失败不影响接受/推进）；`task_usage` 不归本组件所有，本组件不写该表，仅在 §4.14 统计聚合只读。
 - `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑默认取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。例外：回退重入节点快照中 `resetContextOnReentry === true` 时不读取/不携带上一轮 `resumeSessionId`，以新 session 派发且不因上一轮缺 session 失败（见 §4.4、§4.5）；确认点续跑与超时续跑不受该字段影响。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
 - 列表预览 `intentPreview` 是 `intent_markdown` 的只读派生，不落库、不是第二真相；生成规则见 §4.11。
 - 列表提示词检索 `q`（`intent_markdown` 大小写不敏感字面子串，转义 `\`/`%`/`_`）、创建时间段 `createdFrom`/`createdTo`（`workflow_run.created_at` 按 UTC 闭区间）与发起方字段都是只读派生/过滤，不落库、不改写入路径、不新增索引或迁移；口径与校验见 §4.12。
 - 列表/详情耗时 4 字段（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`）由既有 `workflow_run`/`run_node`/`task`/`task_attempt` 时间戳只读派生，不落库、不迁移、不改写入路径；证据不足返回 `null`（不估算），列表按页批量查询固定 O(1) 额外查询；口径与边界见 §4.13。
+- Dashboard 统计（`API-90`，§4.14）只读 `workflow_run`/`run_node`/`task`/`task_attempt`、`task_usage`（`CMP-scheduler` 写入）及 `workflow`/`expert`/`skill`/`harness`/`tool`/`trigger_definition`/`predefined_task`/`workspace` 的全库当前快照；不落库、不写业务表、不迁移，不改变 `task_usage` 写入语义。
 - **同一 `instance_id` 同一时刻最多一个 `running` run**（部分唯一索引兜底）；可以有多个 `queued` / `waiting_confirm` / `waiting_resume` run。`running` 表示该 run 已取得工作区执行位并把当前节点任务交给调度器，不等于 client 已经开跑。
 - `queued` 表示当前节点已就绪、等待工作区执行位；新启动 run、被答复后等待执行位的 run、因更高优先级让出的 run 都在其中。节点结算后选择顺序：`answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序），同类按 `queued_at`、run ID 兜底。节点一旦取得执行位就执行到结算，不因新答复中途让出。
 - `answered_at` 是人工答复（`decide`/`resumeNode`）生效时间；`continuation_at` 是当前 run 在节点结算后继续执行的时间；进入 `running` / 人工等待 / `done` 时清空三个队列字段。
@@ -305,6 +307,9 @@ type RunService = {
   get(runId: string): Promise<RunDetail>;
   list(query: RunQuery): Promise<Page<RunSummary>>;
 
+  /** 读：Dashboard 统计聚合（API-90，只读；口径见 §4.14）。 */
+  getDashboardStats(query: DashboardStatsQuery): Promise<DashboardStats>;
+
   /** 调试只读：该节点每次实际下发的 prompt；同一 visit 可多条。 */
   listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList>;
 
@@ -334,7 +339,7 @@ type RunService = {
 | `listInputs`/`readInput` | 产品面读 | `runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`、`InputNotFoundError` | 只读，只返回 `state='bound'` |
 | `listExecutorInputs`/`readExecutorInput` | 执行面读 | `clientId`/`runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`（run 不属于 client）、`InputNotFoundError` | 只读；`downloadPath` 相对 executor base |
 | `advance` | 触发推进/工作区选择 | `runId` | `void` | `NotFoundError` | 同一 run 进程内单飞；`queued`/`waiting_confirm` 触发所属工作区选择，`running` 且节点等待人工时同步等待态 |
-| `handleTaskResult` | 结算并推进 | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError` | 同一 run 单飞；`acceptResult` 与 `run_node` 结算分属两个事务，先调度器后编排；结果到达时 run 已 `done` 则只接受并触发工作区选择 |
+| `handleTaskResult` | 结算并推进（结果接受时由 `CMP-scheduler` 幂等写入 `task_usage`） | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError` | 同一 run 单飞；`acceptResult` 与 `run_node` 结算分属两个事务，先调度器后编排；调度器接受结果时按 `(task_id, attempt)` 幂等持久化 `result.usage`（`usage=null`/无有效字段不写行、写入失败被吞掉不影响返回与推进）；结果到达时 run 已 `done` 则只接受并触发工作区选择 |
 | `attachSessionLog` | 登记日志 | `clientId`、`taskId`、`attempt`、`bytes`、`sha256` | `{stored}` | `TaskNotFoundError`、`PayloadTooLargeError` | 先写临时键、校验后原子改名；同键后到覆盖，`stored` 为 `created`/`replaced`/`unchanged` |
 | `storeArchive` | 登记归档 | `clientId`、`runId`、`bytes`、`sha256` | `{stored}` | `RunNotFoundError`、`ValidationError`（解包非法）、`InvalidStateError`（未终态）、`PayloadTooLargeError` | 同上；后到覆盖；落盘后置 `archive_state=stored` |
 | `archiveRequestsFor` / `ackArchived` | 归档电平 | `clientId`、`runIds` | 列表 / `void` | 无 | 幂等；只读 `pending` 且属于该 client 的 run |
@@ -343,6 +348,7 @@ type RunService = {
 | `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，否则无任务取消；随后置 run 终态并触发工作区选择 |
 | `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError`、`ValidationError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；支持 `clientId`/`workspacePath` 精确过滤、`q` 提示词子串与 `createdFrom`/`createdTo` 创建时间段闭区间过滤；`sort=queue` 仅与 `clientId`/`workspacePath` 和 `running`/`queued` 状态一起使用，按真实执行顺序返回；`intentMarkdown` 只在详情返回，列表返回 `intentPreview`；列表/详情均返回发起方 6 字段与耗时 4 字段（按页批量查询，详情与列表同源） |
 | `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts({runId, nodeId})` 按 task 的 run 归属取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
+| `getDashboardStats` | 只读 Dashboard 统计聚合（`API-90`） | `DashboardStatsQuery`（`range` 已校验、`workflowId`/`harnessId` 可 null） | `DashboardStats` | 无新增错误码（参数在入口层校验；数据库异常沿用既有错误） | 只读、无事务/无写入；同一请求统一 `now`；固定批量查询（有运行 8 条、无运行 4 条，无 N+1）；资产/调度快照与 `collectedSince` 为全库口径 |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
 | `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；扫描 `queued`/`running`/`waiting_confirm`；补结算已接受任务、保留队列字段并按实例触发选择 |
@@ -351,6 +357,7 @@ type RunService = {
 - `start` 的可运行性校验（按顺序）：工作流存在且图非空 → 恰好一个 `start` 与一个 `end` → 每节点 ≤1 条 seq 入/出边 → `review`/`confirm` 的回退边目标为祖先 → 专家矩阵（`start`/`agent`/`split`/`review`/`fanout`/`end` 必须绑专家且启用，`confirm` 不得绑专家）→ **不含 `split`/`fanout`**（返回 `ValidationError`，`details.field=graph.nodes[<i>].type`，`reason=unsupported_node_type`）。同一工作区可接受多个 run，不再校验单活跃 run。
 - `start` 登记实例：按 `(clientId, workspacePath)` 查已有实例并**复用**（`CMP-instance` 的 `getByBinding`），不存在才 `enroll` 新实例。一个工作区一个实例、可承载多个 run——`CMP-instance` 的「同 client 同 `workspacePath` 唯一」不变量不变；同一实例同时最多一个 `running` run，多个 run 排队/等待人工；工作区级任务失败只结算同一 run 的任务（其他 run 的任务保留，等自己被选中后执行）。复用时若命中 `retired` → 拒绝启动（`ValidationError`，`reason=instance_retired`）；实例保持 `active`，同工作区下一次启动照常派发。
 - `handleTaskResult` 的归属判定：`run_node.task_id = result.taskId` 命中 → 编排结算；未命中 → 委托 `scheduler.acceptResult` 并直接返回（兼容手工注入的临时任务，`jd.ts`）。结果接受时 run 已 `done`（如取消）→ 不再改变节点/run，只触发工作区选择。
+- `handleTaskResult` 的用量持久化：无论命中 run_node 走编排结算还是委托 `scheduler.acceptResult`，结果被接受时调度器都会对 `result.usage` 做规范化并按 `(task_id, attempt)` 幂等写入 `task_usage`（同 task 多 attempt 各自成行；重复/迟到结果在既有校验返回 `accepted=false` 不改写；写入异常被吞掉不改变 `accepted`/任务结算/节点推进；空值/非法/无有效字段不写行，历史不回填）。本组件不写 `task_usage`，只读于 §4.14。
 - 工作区选择：每次节点结算、人工答复、启动或取消后，按 `answered_at` 升序 → `continuation_at` 降序 → `queued_at` 升序选择当前 `queued` run；选中后把优先级事实冻结到 task（`answeredAt`/`continuationAt`），由 `CMP-scheduler` 在 client 容量内派发；已被选中的节点不在中途被打断。
 - `decide` 的幂等：`waiting_confirm` 下同决策重复提交返回当前详情；run 已推进后再提交 → `ValidationError`（`details.reason=invalid_state`）。
 - 错误经 `kernel` 统一类型；`http-gateway` 负责映射（见 [`CMP-http-gateway` §4.5](../http-gateway/spec.md)）。
@@ -631,6 +638,18 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 - **历史限制与 `null`**：requeue/未结算关闭的 attempt、≥2 次已结算前序 attempt（≥2 次超时恢复）、历史 `task.run_id` 缺失且非当前锚点、关键时间戳缺失时对应字段返回 `null`，不估算、不显示 0、不做历史回填。
 - **只读定位**：与 `intentPreview` 同属响应期只读派生，不新增字段落库、不新增事件表；查询次数与页大小无关。
 
+### 4.14 Dashboard 统计聚合（只读）
+
+- **入口与返回**：`RunService.getDashboardStats(query)`（`src/components/run/stats-queries.ts`）按契约 [`dashboard-stats-v1`](../../../../../docs/design/contracts/dashboard-stats-v1.md) §3–§4 返回 `DashboardStats`（`overview/execution/timing/tokens/assets/schedule`）；`http-gateway` `routes/stats.ts` 只负责 GET 校验与参数解析/错误字段，不做聚合。
+- **查询与只读**：同一请求 `clock.now()` 只取一次作为统一 `now`（`window.to`/`generatedAt`/进行中耗时上限）。按窗口与冻结 ref 过滤读取运行（包含 `hidden` 与已归档，不 join 当前工作流/Harness/专家名称），再按 `runIds` 批量读取 `run_node`、归属 `task`（`task.run_id ∈ runIds ∪ run_node.task_id` 锚点）、`task_attempt`、`task_usage`，最后固定读取全库 `collectedSince` 与 `assets`/`schedule` 快照。有运行固定 8 条只读查询、无运行 4 条，与运行/节点/任务数量无关，无逐条详情 N+1；不写任何表。
+- **窗口与分桶**：`24h`/`7d`/`30d` 为 `[now-delta, now]` 闭区间；`all` 仅 `created_at <= now` 且 `window.from` 为选中运行最早 `created_at`（无运行 `null`）。`24h` 用 UTC 小时桶、其余用 UTC 自然日桶，桶起点为 `floor(from)` 至 `floor(to)`（包含边界半桶）；`execution`/`timing`/`tokens` 趋势均按所属运行 `created_at` 归属并零值补齐（`timing` 无样本维度为 `null`、`execution`/`tokens` 为 0）；`all` 无运行时趋势为 `[]`。
+- **状态与成功率**：分布按固定枚举顺序返回全部项（含 0）；`successRate = succeeded / done` 四舍五入 4 位，`done=0` 为 `null`；分组成功率分母为分组内 `state='done'` 运行数，0 为 `null`。节点/任务分布与耗时均按运行归属集合统计（同一 task 只计一次）。
+- **耗时**：运行维度直接对每个运行调用 `computeRunTiming`（§4.13 同一纯函数与同一 `now`），聚合只取非 `null` 样本；`DurationStats.avg` 为四舍五入整数毫秒，`p50`/`p90` 为 nearest-rank（升序第 `ceil(p*samples)` 个，1-based），`samples=0` 三值为 `null`。`nodeDurationMs` 取 `run_node` 行 `dispatched_at` 与 `finished_at` 均非空者 `max(0, finished_at - dispatched_at)`（含全部 visit/状态）；`taskDurationMs` 取归属 `task` 行同规则；缺任一端不计入样本、不估算。`timing.trend`/`byWorkflow`/`byExpert` 使用同一口径。
+- **分组与 Top 10**：工作流按冻结 `(workflow_ref_id, workflow_name)` 分组、Harness 按 `(harness_ref_id, harness_name)` 分组；专家按冻结 `run_node.expert_name` 聚合并保留组内非空 `expert_id`（终态 `finishRun` 清空后同专家运行合并，`expertId` 可为 `null`，`expertName` 保留；`confirm` 无专家不计入）。各区块 `byWorkflow`/`byHarness`/`byExpert` 均最多 10 项，按主计数（运行分组为 `runs`、专家分组为 `nodeExecutions`）降序、名称升序、ID 升序稳定排序，同一分组在 `execution`/`timing`/`tokens` 顺序一致；无数据返回 `[]`。
+- **token 与覆盖率**：读取归属任务的 `task_usage` 行逐行求和（多 `(task_id, attempt)` 行累加）；分量缺失按 0，`total_tokens` 为 0 而分量非 0 时按分量和补齐；`tasksSettled` 为归属 `task` 中 `state='done'` 且 `outcome IS NOT NULL` 的任务数，`tasksWithUsage` 为其中至少有一行 `task_usage` 的任务数（同 task 去重，与 `tasksSettled` 同口径），`ratio = tasksWithUsage/tasksSettled` 四舍五入 4 位、分母 0 为 `null`。`collectedSince` 为全库最早一条有效 token 用量对应任务 `finished_at`（不受窗口/筛选影响，无则 `null`）。`tokens.byWorkflow`/`byHarness`/`byExpert` 同时给出 token 合计与各自 `tasksWithUsage`/`tasksSettled`；按任务所属节点把用量归属到专家，无节点归属的用量不强行分配给专家（总量与专家合计差额体现）。
+- **资产与调度快照**：`assets` 为 `workflow`/`expert`/`skill`/`harness`(含 `health` 闭集)/`tool`(status='available')/`trigger_definition`/`predefined_task`/`workspace` 的 `count(*)`；`schedule` 为 `workflow_run` 当前 `queued/running/waiting_confirm/waiting_resume` 计数（`pendingConfirmRuns=waitingConfirm`）与 `task` 当前 `queued`/`dispatched` 计数；均为全库当前快照，不受窗口/筛选影响。
+- **边界**：不回溯历史 token、不含子代理内部消耗（`REQ-0104-OQ1`）；`task_usage` 由 `CMP-scheduler` 在结果被接受时写入（T3，幂等键 `(task_id, attempt)`，空值不写行、写入失败不影响结算），本方法只读；返回 numeric 聚合已全部转为 JS 非负整数/四舍五入整数毫秒。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -648,7 +667,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 禁止依赖：
 
 - `CMP-http-gateway`、`CMP-catalog`、`CMP-skill` 的写服务；
-- 直接读写 `task`/`instance`/`harness`/`expert`/`workflow` 表（§4.13 耗时只读派生按页批量只读 `task`/`task_attempt` 除外，不修改其写入语义）；
+- 直接读写 `task`/`instance`/`harness`/`expert`/`workflow` 表（§4.13/§4.14 只读耗时派生与统计聚合只读查询 `task`/`task_attempt`/`task_usage` 与资产快照表除外，不修改其写入语义）；
 - 在组件内拼 HTTP 响应、DTO、状态码；发起对 client 的网络请求；
 - 使用 Bun 文件 API（字节一律经 `FileStore`）。
 
@@ -684,6 +703,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
 | 列表检索/时间段/发起方 | `q` 大小写不敏感字面子串、转义 `%`/`_`/`\`、trim 空视为未提供、200/201 码点边界与 `details.field="q"`；`createdFrom`/`createdTo` 格式/日期/时刻/时区校验、偏移等价、闭区间端点、单边、反向 `details.field="createdTo"`、与其它条件 AND、分页/`total`/默认排序与 `sort=queue` 不变；发起方 manual（`X-Actor`/默认 actor）、unknown（`created_by` null）、trigger（定时触发关联给出触发器/预定义任务名与 ID、重命名取当前名、关联缺失/级联删除回退 null）、手动触发执行按 manual、多 `trigger_execution` 行不放大行数；列表与详情同源；列表额外查询数与页大小无关（无 N+1） |
 | 列表耗时派生 | `durationMs` 进行中按统一 `now` 动态、终态按 `finished_at`；`agentRunMs` 按 `task_attempt` 累计（进行中当前 attempt、确认点续跑新 task、超时续跑多 attempt、回退重入新 visit；`confirm` 不计）；`humanWaitMs` 含 confirm 节点等待/`auto_confirm` 不计/回退重入 `wait_start` 修正、执行中确认点等待与取消、超时等待继续、≥2 次恢复 `null`；`otherWaitMs` 差额并下限 0；requeue 未结算/历史 task 归属缺失 → `null`，无执行证据 → 0；列表/详情同源且查询次数与页大小无关 |
+| 结果用量持久化 | `handleTaskResult` 经 `scheduler.acceptResult` 接受成功/失败/取消/超时结果时按 `(task_id, attempt)` 幂等写入 `result.usage` 到 `task_usage`；同 task 多 attempt 各自记录、重复上报不重复累计、缺失/部分/非法安全、空值不写行、写入失败不影响接受/节点结算/运行推进；断言见 `TC-RUN-USAGE-001`–`005` 与 `TC-EXU-001`–`004` |
+| Dashboard 统计聚合 | `API-90` 空库/空聚合、窗口闭区间（24h/7d/30d/all）、UTC 小时/日桶零值补齐、隐藏/归档纳入与冻结分组、专家冻结名/`expertId=null`、四类运行耗时与节点/任务耗时（均值/nearest-rank p50/p90/`null`）、token 多 attempt/部分字段/覆盖率/`collectedSince`/趋势/排行、Top 10 稳定排序、资产与调度全库快照、参数校验/非 GET 404/未知 UUID 200 空聚合、只读与固定查询数（无 N+1）、既有 API 回归；`TC-STA-001`～`TC-STA-030`、`TC-STA-040` 与场景 `SCN-0320` |
 | prompt | 组成顺序固定；首轮含专家块，默认回退/确认续跑不含，开启重置的回退重入含专家块与 `[本次进入]`；`includeExpertBlock` 缺省行为不变；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行

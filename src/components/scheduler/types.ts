@@ -124,6 +124,15 @@ export type TaskError = {
   message: string;
 };
 
+/** 执行面结果里的 token 用量：字段均可选，出现时必须是非负整数；旧 client 可只带 input/output。 */
+export type TaskUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
+};
+
 export type TaskResult = {
   taskId: string;
   attempt: number;
@@ -132,7 +141,7 @@ export type TaskResult = {
   message: string;
   truncated: boolean;
   stopReason: string | null;
-  usage: { inputTokens?: number; outputTokens?: number } | null;
+  usage: TaskUsage | null;
   error: TaskError | null;
   signals?: TaskSignal[];
   startedAt?: string;

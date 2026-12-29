@@ -131,7 +131,7 @@ updated: 2026-12-29
 
 ## 4 端点总表
 
-95 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 21 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17），`openapi.yaml` 的 `x-api-count` 为 95。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+96 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 21 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17 + Dashboard 统计 1），`openapi.yaml` 的 `x-api-count` 为 96。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -286,6 +286,20 @@ updated: 2026-12-29
 - `API-87` 只返回该绑定的自动触发记录，按预定触发时间倒序；记录含 `runId`、启动状态、尝试次数与错误，不复制运行状态或结果；最终结果通过 `API-43` 读取。手动执行不产生记录。
 - 工作流与 Harness 的删除保护看预定义任务引用（`type=predefined_task`，含未绑定与已绑定的任务）；触发器删除看该触发器内的任务绑定（引用项为 `type=predefined_task`）；预定义任务删除看绑定它的触发器（引用项为 `type=trigger`）；停用绑定仍算引用。删除仍被引用的任何来源返回 409 `referenced`，`details.references` 含这些引用项。
 - 周期、时区、每两周锚点、每月缺日与宏语义以两个组件规格为准；`API-87` 的正式 schema 见 §5.11。
+
+### 4.1.4 Dashboard 统计端点
+
+> 新增于 2026-12-29（`REQ-0104` / [`dashboard-stats-v1`](../../../../../docs/design/contracts/dashboard-stats-v1.md)）；领域口径与只读查询见 [`CMP-run-orchestrator`](../run-orchestrator/spec.md) §4.14。
+
+| ID | 方法 | 路径 | 用途 | 成功 |
+|---|---|---|---|---|
+| `API-90` | GET | `/stats/dashboard` | 只读 Dashboard 统计聚合：运行窗口内执行情况、四类运行耗时与节点/任务耗时、token 用量与覆盖率、全库当前资产与调度快照 | 200 `DashboardStats` |
+
+- `API-90` 只接受 GET；非 GET 按网关既有约定返回 `404 not_found`。无鉴权，BFF 透明转发，响应 `application/json; charset=utf-8`。
+- 查询参数：`range` 缺省 `7d`，只允许 `24h`/`7d`/`30d`/`all`，重复传取最后值，非法或空串 → `400 validation_error`（`details.field="range"`）；`workflowId`/`harnessId` 缺省或空串表示不筛选，重复传取最后值，非空必须合法 UUID，非法 → `400 validation_error`（`details.field` 指向字段）。未知查询参数忽略。
+- 窗口为闭区间 `created_at >= from AND created_at <= to`（`to` 为服务端统一 `now`；`all` 仅上界且 `from` 为选中运行最早 `created_at`，无运行为 `null`）；运行集合包含 `hidden=true` 与已归档运行，分组使用冻结 `workflow_ref_id`/`workflow_name`、`harness_ref_id`/`harness_name` 与 `run_node.expert_name`/`expert_id`。`assets`/`schedule` 为全库当前快照，不受窗口与筛选影响。合法 UUID 无匹配数据返回 `200` 空聚合（固定枚举数组/`by*` 空数组/`null` 语义完整）。
+- 趋势按所属运行 `created_at` 归属：`24h` 用 UTC 小时桶，其余用 UTC 自然日桶；非 `all` 窗口即使无数据也零值补全覆盖窗口（桶起点从 `floor(from)` 到 `floor(to)`，含边界半桶），`all` 窗口无运行时趋势为空数组；有数据桶必须齐全。`byWorkflow`/`byHarness`/`byExpert` 最多 10 项，按主计数（`runs`/`nodeExecutions`）降序、名称升序、ID 升序稳定排序，同一分组在 `execution`/`timing`/`tokens` 各区块顺序一致。
+- 数据库/服务异常沿用既有 `500 internal` / `503 service_unavailable`；不新增错误码。只读、不写任何业务表；只读与查询次数约束见 [`CMP-run-orchestrator`](../run-orchestrator/spec.md) §4.14。
 
 ### 4.2 健康检查
 
@@ -806,6 +820,7 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `API-87` | `predefinedTask.listTriggerExecutions` |
 | `API-88` | `run.listNodeSubagents` |
 | `API-89` | `run.getNodeSubagent` |
+| `API-90` | `run.getDashboardStats` |
 | `API-H` | `platform.Health.check` |
 | `EXE-01` | `scheduler.poll` |
 | `EXE-02` | `scheduler.acceptResult` |
@@ -834,7 +849,7 @@ type PollRequest = {
 
 **`TaskRequest`**（下发项）：`{taskId, instanceId, nodeId, attempt, prompt, workspacePath, timeoutMs, skillSet, taskSpacePath, resultSignal?, confirmation?, resumeSessionId?}`；`skillSet` 为 `{digest, packages: SkillPackage[]}`；`downloadUrl` 由服务端拼为 `/api/v1/executor/skill-packages/{packageId}`；启动诉求已并入 `prompt`（v3）；`resultSignal` 与 `confirmation` 为 opaque JSON（review 同时带两者，后者 `required=false`），`resumeSessionId` 用于确认点续跑。
 
-**`TaskResult`**（`EXE-02` 请求）：`{taskId, attempt, status, sessionId?, message, truncated, stopReason, usage, error, startedAt?, finishedAt?}`；`status` 闭集 `succeeded/failed/cancelled/timeout`；`error.class` 闭集见契约 §5。
+**`TaskResult`**（`EXE-02` 请求）：`{taskId, attempt, status, sessionId?, message, truncated, stopReason, usage, error, signals?, startedAt?, finishedAt?}`；`status` 闭集 `succeeded/failed/cancelled/timeout`；`error.class` 闭集见契约 §5；`signals` 只在 `succeeded` 且采集到合法信号时出现（`TaskSignal` 见契约 §4.2）；`usage: TaskUsage | null`，`TaskUsage` 为 `{inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, totalTokens?}`（`dashboard-stats-v1` §2.1 加法可选字段；缺失/非法字段不返回 400，由调度器结果接受路径规范化/忽略并幂等写入 `task_usage`；旧 client 只发 `inputTokens`/`outputTokens` 或 `null` 兼容）。
 
 **`ResultAck`**（`EXE-02` 响应）：`{taskId, accepted}`；`accepted=false` 表示任务已结算或结果不被接受，client 丢弃本地副本。
 
@@ -880,7 +895,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`、`API-88`、`API-89`）；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 95。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`、`API-88`、`API-89`）；Dashboard 统计 DTO 见 §5.12；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 96。
 
 ### 5.10 客户端工作区 DTO
 
@@ -897,7 +912,7 @@ type PollRequest = {
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
-- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 95，当前 96 个 operation、70 个 path。
+- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 96，当前 97 个 operation、71 个 path。
 
 ### 5.11 预定义任务与触发器任务 DTO
 
@@ -928,8 +943,18 @@ type PollRequest = {
 **创建/更新/启停结果**：`{id,revision}`（`ResourceMutationResult`）；创建 `201` + Location。`API-86` 返回 `{runId}` + 运行 Location。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；列表分页沿用 `{items,total,limit,offset}`。
-- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 96 个 operation、70 个 path、140 个 schema，`x-api-count=95`。
+- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 97 个 operation、71 个 path、168 个 schema，`x-api-count=96`。
 - `ReferenceItem.type` 新增 `predefined_task` 与 `trigger`，移除旧的 `scheduled_task`。`trigger` 类型只用于删除预定义任务时展示引用它的触发器。
+
+### 5.12 Dashboard 统计 DTO
+
+**`DashboardStats`**（`API-90` 响应）：冻结字段与嵌套形状见 [`dashboard-stats-v1`](../../../../../docs/design/contracts/dashboard-stats-v1.md) §4.2；OpenAPI schema `DashboardStats` 及其嵌套 schema 与响应一致，所有字段均为白名单；补充字段才允许兼容追加。顶层分组：`generatedAt`、`window:{range,from,to,bucket}`、`filters:{workflowId,harnessId}`、`overview:{runs,timing}`、`execution:{runsByState,runsByOutcome,nodeStates,taskOutcomes,trend,byWorkflow,byHarness,byExpert}`、`timing:{nodeDurationMs,taskDurationMs,trend,byWorkflow,byExpert}`、`tokens:{inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,totalTokens,coverage,collectedSince,trend,byWorkflow,byHarness,byExpert}`、`assets`、`schedule`。
+
+- `DurationStats` 为 `{avg,p50,p90,samples}`（整数毫秒、`samples=0` 时三值为 `null`，nearest-rank 分位）；`successRate`/`coverage.ratio` 为 0..1 四位小数、分母 0 为 `null`；计数用 0、聚合值无样本用 `null`，无 `null` 混入数字。
+- 分布数组固定枚举顺序（§3.2）：`runsByState` 6 项、`runsByOutcome` 3 项、`nodeStates` 7 项、`taskOutcomes` 4 项；`byWorkflow`/`byHarness`/`byExpert` 在 `execution`/`timing`/`tokens` 中最多 10 项且稳定排序；无数据返回 `[]`。
+- `assets` 为 `workflows`、`experts{total,enabled}`、`skills{total,enabled}`、`harnesses{total,enabled,health{online,offline,overloaded,unknown}}`、`tools{total,available}`、`triggers{total,enabled}`、`predefinedTasks`、`workspaces`；`schedule` 为 `activeRuns{queued,running,waitingConfirm,waitingResume}`、`pendingConfirmRuns`、`queuedTasks`、`runningTasks`。
+- `tokens.byWorkflow`/`byHarness`/`byExpert` 行含 `inputTokens`/`outputTokens`/`cacheReadTokens`/`totalTokens`/`tasksWithUsage`/`tasksSettled`；`tokens.trend` 含 `cacheWriteTokens`，顶层 `tokens` 含五分量合计与 `collectedSince`（全库最早有效 token 任务的完成时间，可为 `null`）。
+- OpenAPI：`DashboardStats`、`DashboardWindow`、`DashboardFilters`、`DashboardOverview`、`DashboardExecution`、`DashboardTiming`、`DashboardTokens`、`DashboardAssets`、`DashboardSchedule`、`StatsDuration`、`StatsRunSummary`、`StatsTimingSummary`、`StatsRunStateCount`、`StatsRunOutcomeCount`、`StatsNodeStateCount`、`StatsTaskOutcomeCount`、`StatsExecutionTrendPoint`、`StatsWorkflowExecutionRow`、`StatsHarnessExecutionRow`、`StatsExpertExecutionRow`、`StatsTimingTrendPoint`、`StatsWorkflowTimingRow`、`StatsExpertTimingRow`、`StatsTokenCoverage`、`StatsTokenTrendPoint`、`StatsWorkflowTokensRow`、`StatsHarnessTokensRow`、`StatsExpertTokensRow`；操作 `getDashboardStats`（`API-90`）于 2026-12-29 进入；当前共 97 个 operation、71 个 path、168 个 schema，`x-api-count=96`，包/契约版本递增为 `0.6.11`。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -942,7 +967,8 @@ type PollRequest = {
 | 工作流定义页 | `API-31`～`API-40` | 列表、创建、详情、编辑、删除、复制、图保存/校验、DSL 导入导出 |
 | 客户端工作区（新入口） | `API-63`～`API-70` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表、图片原始字节；UI 入口由独立项目接入 |
 | 预定义任务与触发器绑定（新入口） | `API-71`～`API-87` | 触发器、预定义任务与触发器任务绑定管理、手动立即执行、自动触发执行记录；结果通过运行详情读取 |
-| 其他页面 | 无端点 | Key、看板不在本仓库 |
+| Dashboard 统计页（新入口） | `API-90` | 只读 Dashboard 统计聚合（执行情况/耗时/token/资产调度快照）；与 mock 效能看板无关 |
+| 其他页面 | 无端点 | Key、mock 效能看板不在本仓库 |
 
 外部 UI 夹具与契约字段不同（如 `k`→`key`、`desc`→`description`、`harness`→`harnessId`/`harnessName`、`usedBy`→`usedByCount`、`CLI/MCP/脚本`→`cli/mcp/script`、中文状态→英文代码）；若接入，由该项目适配层映射，不把 `MOCK` 形状带进契约。
 
@@ -981,12 +1007,13 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - 客户端工作区（`API-63`–`API-68`）：列目录/读文本、建目录、登记/解除登记、非法路径/重复冲突、client 未连接/无能力、client 4xx 透传；断言见 `TC-CWS-001`～`TC-CWS-004` 与场景 `SCN-0310`。
 - 文件图片原始读取（`API-69`/`API-70`）：能力门禁（`file-preview-images`）、原始字节与响应头、路径校验、413/415 映射、client 4xx 透传；断言见 `TC-IMG-001`～`TC-IMG-004`、`TC-PREVIEW-001`、`TC-CWS-005` 与场景 `SCN-0313`。
 - 节点子代理观测（`API-88`/`API-89`）：列表/详情 DTO 白名单与内部键递归剥离、visit 窗口隔离、无 session/未派发空态、旧 client 能力门禁（409 `client_unsupported`）、client 4xx 透传与 401/5xx/超时/非法响应映射、参数校验（visit/limit/cursor/subagentRef/nodeId）与非 GET 404；断言见 `TC-RUN-059`～`TC-RUN-065` 与场景 `SCN-0317`。
+- Dashboard 统计（`API-90`）：只读聚合空库/空数据、窗口闭区间（24h/7d/30d/all、统一 `now`）、UTC 小时/日桶零值补齐、筛选与隐藏/归档冻结分组、专家冻结名与 `expertId=null`、四类运行耗时与节点/任务耗时（`DurationStats` nearest-rank）、token 多 attempt/部分字段/覆盖率/`collectedSince`/趋势/排行、Top 10 稳定排序、资产与调度全库快照、参数校验/重复取最后/非 GET 404/未知 UUID 200 空聚合、只读与固定批量查询（无 N+1）、既有 API 回归；断言见 `TC-STA-001`～`TC-STA-030`、`TC-STA-040` 与场景 `SCN-0320`。
 - 预定义任务与触发器绑定（`API-71`–`API-87`）：触发器/预定义任务创建与查询、跨触发器复用、任务绑定与启停、周期与下一次时间、启停与 `If-Match`、引用保护、名称冲突、非法周期/路径/模板、手动执行与宏时间、自动触发执行记录与 `runId`；断言见 `TC-SCH-001`～`TC-SCH-011` 与场景 `SCN-0314`、`SCN-0315`。
 - 外部 UI 若接入，可用同一份端点/DTO 表做适配层契约测试；不共享代码。
 
 ## 8 依赖与边界
 
-- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档方法；`client-workspace` 的工作区登记/浏览方法；`trigger` 的触发器读写方法；`predefined-task` 的预定义任务、触发器任务绑定、手动执行与执行记录方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
+- 允许：`catalog` 读契约；四类资产写服务；工作流写服务；`bundle` 的 `exportBundle`/`importBundle`；`scheduler` 的 `poll`/`acceptResult`；`run` 的启动/推进/结果/日志/归档/统计聚合方法；`client-workspace` 的工作区登记/浏览方法；`trigger` 的触发器读写方法；`predefined-task` 的预定义任务、触发器任务绑定、手动执行与执行记录方法；`kernel` 的 `SkillPackageSource` 端口；`platform` 的 `Health`；`kernel` 的错误、分页、ID/时钟类型；Bun 的 multipart/流读取；文档子模块的 Bun 文件读取与本地静态资源。
 - 禁止：导入任何 store；执行 SQL；直接使用 `FileStore` 或 Bun 文件 API 读写包/草稿；在路由层实现名称唯一、引用保护、版本递增、路径校验等业务规则；直接序列化领域实体；文档子模块接触数据库或领域服务。
 - 执行面路由分工：`poll` 直连 `scheduler` 并合并 `run` 的归档电平；`result` 先经 `run`（无 run 归属时委托调度器）；`session-log`/`archive` 直接经 `run` 透传流；网关不做 verdict/task.db/解包等业务解析。
 - 校验分工：HTTP 校验 multipart/JSON 形状、必填、类型、简单范围、未知字段、请求体大小；领域校验路径、文件数/总量、唯一性、引用、状态与事务不变量。
@@ -996,12 +1023,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 95 个产品业务 operation 与 `/healthz`（共 96 个 operation、70 个 path），`x-api-count=95`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 96 个产品业务 operation 与 `/healthz`（共 97 个 operation、71 个 path），`x-api-count=96`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理端点均已实现，运行时 OpenAPI 为 70 个 path、96 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理端点均已实现，运行时 OpenAPI 为 71 个 path、97 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力；Dashboard 只读统计聚合 `API-90` 于 2026-12-29 实现，版本 `0.6.11`（`x-api-count=96`、97 operation、71 path）。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 

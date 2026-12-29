@@ -57,6 +57,7 @@ const BUSINESS_TABLES = [
   "run_node",
   "workflow_run",
   "task_attempt",
+  "task_usage",
   "task",
   "instance",
   "workflow_expert_ref",

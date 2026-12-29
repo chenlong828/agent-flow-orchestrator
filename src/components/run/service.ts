@@ -7,6 +7,7 @@ import { createQueries } from "./queries.ts";
 import { createResultHandler } from "./results.ts";
 import { createRuntime } from "./runtime.ts";
 import { createClientObservabilityQueries } from "./client-observability.ts";
+import { createStatsQueries } from "./stats-queries.ts";
 
 /** `CMP-run-orchestrator` 服务门面：推进、结算、命令、查询与制品。 */
 export function createRunService(deps: RunDeps): RunService {
@@ -15,6 +16,7 @@ export function createRunService(deps: RunDeps): RunService {
   const commands = createCommands(runtime, queries);
   const artifacts = createArtifacts(runtime);
   const clientObservability = createClientObservabilityQueries(runtime);
+  const statsQueries = createStatsQueries(runtime);
 
   return {
     start: commands.start,
@@ -49,5 +51,6 @@ export function createRunService(deps: RunDeps): RunService {
     listNodeSubagents: clientObservability.listNodeSubagents,
     getNodeSubagent: clientObservability.getNodeSubagent,
     runIdForTask: clientObservability.runIdForTask,
+    getDashboardStats: statsQueries.getDashboardStats,
   };
 }

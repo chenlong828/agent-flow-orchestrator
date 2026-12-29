@@ -3,18 +3,18 @@ layer: design
 module: scheduler
 status: active
 component: CMP-scheduler
-updated: 2026-12-21
+updated: 2026-12-29
 ---
 
 # `CMP-scheduler` 组件规格
 
 > 范围：执行面任务列表与派发裁决，即 [`executor-http-v3`](../../contracts/executor-http-v3.md) 的 `S-01`–`S-08` 在调度器侧的落点。
 > 不包含：任务来源与 prompt 组成（[`CMP-run-orchestrator`](../run-orchestrator/spec.md) 负责）、HTTP 传输（`CMP-http-gateway`）、实例登记与可用性（`CMP-instance`）、技能包字节与摘要计算（`CMP-skill`）。
-> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）；2026-12-21 增加任务调度优先级、按实例 run 串行、按实例 digest 与任务级取消（`REQ-0011`）。
+> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）；2026-12-21 增加任务调度优先级、按实例 run 串行、按实例 digest 与任务级取消（`REQ-0011`）；2026-12-29 增加结果 token 用量持久化 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，迁移 `0007_task_usage.sql`）。
 
 ## 1 主目标
 
-维护一张任务列表，回答两件事：**这条任务现在该发给谁**、**这条任务是否已经结算**，并在多个工作区的任务竞争 client 容量时按调度优先级排序。它是任务列表的唯一写入口，也是 `S-01`–`S-08` 判定的唯一落点。
+维护一张任务列表，回答两件事：**这条任务现在该发给谁**、**这条任务是否已经结算**，并在多个工作区的任务竞争 client 容量时按调度优先级排序；同时在结果被接受时把该任务的 token 用量按 `(task_id, attempt)` 幂等持久化，供只读统计聚合。它是任务列表与 `task_usage` 的唯一写入口，也是 `S-01`–`S-08` 判定的唯一落点。
 
 **不负责**：
 
@@ -34,6 +34,7 @@ updated: 2026-12-21
 |---|---|
 | `Task` | 任务列表条目：`taskId`、`instanceId`、`runId`（可空，opaque）、`nodeId`、`attempt`、`state`、不可变快照（`prompt`/`workspacePath`/`taskSpacePath`/`timeoutMs`/`skillSet`/`resultSignal`/`confirmation`）、`resumeSessionId`、调度事实 `answeredAt`/`continuationAt`、`outcome`、`error`、`notBefore`、`dispatchedAt`、`cancelRequestedAt`、`finishedAt`、审计字段 |
 | `TaskAttempt` | 每次下发与结算的事实流水（追加写）：`taskId`、`attempt`、`clientId`、`dispatchedAt`、`settledAt`、`result` 摘要。用于对账、排障与「未确认重发」判定，不作为第二真相 |
+| `TaskUsage`（表 `task_usage`，迁移 `0007_task_usage.sql`） | 被接受任务结果的 token 用量：主键/唯一键 `(task_id, attempt)`；`input_tokens`/`output_tokens`/`cache_read_tokens`/`cache_write_tokens`/`total_tokens`（`bigint`，非负、缺失规范化 0）；`created_at`/`updated_at`；外键 `(task_id, attempt) → task_attempt ON DELETE CASCADE`；不冗余存 `run`/`node`，归属经 `task`/`run_node` 关联；不回溯存量，无记录表示未采集 |
 | `ClientPresence` | 判活与电平控制：`clientId`、`lastPollAt`、`free`、`running`、`capabilities`（最近 poll 头声明）、`stopRequested`、`cancelRequestedAt`（按实例去重）。进程内状态可重建，落库仅为重启后对账 |
 
 不变量：
@@ -52,6 +53,9 @@ updated: 2026-12-21
 - 同一实例的 run 节点任务互斥：有任一下发中的任务时不下发新的 `runId` 任务；`runId` 任务下发后，该实例在其结算前不接收其他任务。无 `runId` 的手工任务保持同 digest 并发，但与 run 节点任务不重叠。
 - `S-06` 的 digest 校验按 `instanceId`，不同实例互不影响；不再按 client 全局 digest 串行。
 - `cancelTasks` 只取消列出的任务；`queued` 直接 `done(cancelled)`，`dispatched` 只置取消标记。`cancelInstances` 仍用于实例级回收。
+- `task_usage` 写入语义：仅在 `acceptResult` 接受结果（既有归属/attempt 校验通过，`accepted=true`，含 `succeeded`/`failed`/`cancelled`/`timeout`）且 `normalizeTaskUsage(result.usage)` 非空时写入；按 `(task_id, attempt)` 做 `insert ... on conflict do update`（键取自被接受结果的 `attempt`，并发/重入不产生重复行）；先经既有事务 `settle` 结算 `task`/`task_attempt`，再在独立事务写 `task_usage`，写入包在 `try/catch` 中失败吞掉（不影响 `accepted` 返回、任务结算、run/node 推进与错误语义）；重复/迟到结果在既有校验返回 `accepted=false`，不改写已有行。
+- `TaskUsage` 规范化（`normalizeTaskUsage`）：只读取 `inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`/`totalTokens`，值必须为有限非负安全整数（`Number.isSafeInteger && >= 0`，负数/小数/字符串/NaN/Infinity 忽略）；未知字段忽略；缺失/非法分量按 0 落库；`totalTokens` 有效则用其值，缺失/非法则由四分量求和补齐；`usage=null`/非对象/空对象/没有任何有效 token 字段 → 不写行（未采集）。
+- `TaskUsage` 类型（`src/components/scheduler/types.ts` 导出，`TaskResult.usage: TaskUsage | null`）：`{inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; totalTokens?: number}`；旧 `inputTokens`/`outputTokens`/`null` 语义不变。网关执行面 `ExecutorTaskUsage` 同步可选字段并原样透传（非法字段不返回 400）。
 
 ## 3 公共契约
 
@@ -126,6 +130,15 @@ type DispatchDecision = {
   nextPollAfterMs: number;    // 0 = 立即再拉
 };
 
+/** 结果 token 用量（`dashboard-stats-v1` §2.1 加法可选字段）；旧 client 可只带 input/output。 */
+type TaskUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
+};
+
 type TaskResult = {
   taskId: string;
   attempt: number;
@@ -134,8 +147,9 @@ type TaskResult = {
   message: string;
   truncated: boolean;
   stopReason: string | null;
-  usage: { inputTokens?: number; outputTokens?: number } | null;
+  usage: TaskUsage | null;
   error: TaskError | null;
+  signals?: TaskSignal[];
   startedAt?: string;
   finishedAt?: string;
 };
@@ -245,7 +259,7 @@ type SchedulerPromptRead = {
 | `enqueue` | 冻结快照并入队 | `EnqueueInput`、可选 `EnqueueOptions.tx` | `EnqueueResult`（含 `clientIds`） | `ValidationError`、`PayloadTooLargeError`、`NotFoundError`（实例未登记）、`DatabaseUnavailableError` | 一批一个事务；同批同实例的 `skillIds` 投影不一致、或与该实例已下发未结算任务的 digest 不一致 → 整批拒绝。传 `tx` 时插入加入调用方事务且**不唤醒**，由调用方提交后 `notifyClient` |
 | `notifyClient` | 唤醒指定 client 的长轮询 | `clientId` | `void` | `ValidationError`（clientId 非法） | 进程内唤醒，无持久化 |
 | `poll` | 派发与对账 | `clientId`、`ClientReport`、`PollOptions`（含 `capabilities?`） | `DispatchDecision` | `ValidationError`、`DatabaseUnavailableError` | 同 `clientId` 串行（单飞）；派发预留与任务状态同事务；把能力头记入 presence |
-| `acceptResult` | 接受结果并结算 | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError`、`DatabaseUnavailableError` | 单事务；首份为准，后到只回 `accepted=false`；已结算 attempt 的迟到结果同样 `accepted=false` |
+| `acceptResult` | 接受结果并结算（含 `task_usage` 持久化） | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError`、`DatabaseUnavailableError` | 结算事务后经独立事务 upsert `task_usage`（异常吞掉、不影响接受/结算）；首份为准，后到只回 `accepted=false`；已结算 attempt 的迟到结果同样 `accepted=false` |
 | `resumeTask` | 人工重开超时任务 | `clientId`、`taskId`、`resumeSessionId`、可选 `ResumeTaskOptions`（`answeredAt`/`runId`/`tx`） | `TaskSnapshot` | `TaskNotFoundError`、`InvalidStateError`（非 done(timeout) 或非本 client）、`ValidationError`（sessionId 长度） | 单事务；同一任务 `attempt+1`、`resume_session_id`、`answered_at` 写入、`continuation_at` 清空；幂等：已 queued/dispatched 且 session 相同直接返回；传 `tx` 时不唤醒 |
 | `requestStop` | 置位停止电平 | `clientId` | `void` | 无 | 幂等 |
 | `cancelInstances` | 取消实例任务 | `instanceIds` | `{requested}` | `ValidationError` | 幂等；按实例去重 |
@@ -350,6 +364,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 - **人工续跑不是自动重派**：`resumeTask` 只由上游在 `waiting_resume` 时显式调用；重开 `done(timeout)` 为下一 attempt，写 `resume_session_id`，不改快照的 prompt/taskSpace/workspace/timeout/skillSet。重开会递增 `attempt`，因此也会消耗 `taskMaxAttempts` 的未回报回队预算；client 正常回报的超时结果不受影响。
 - 「调度器误判重派、被 client 拒绝」不计入尝试次数：`failed(scheduler)` 直接结算。
 - 重派不改变快照；`attempt` 单调递增。
+- **结果 token 用量持久化**：接受结果后（结算事务已提交）按 `normalizeTaskUsage(result.usage)` 写入 `task_usage`；至少一个有效 token 字段才写，否则不写行（未采集）；按 `(task_id, attempt)` upsert（同 task 多 attempt 各自成行，重复/并发不重复累计）；写入失败被吞掉、不改变 `accepted`/任务结算/推进语义（`REQ-0104` / `dashboard-stats-v1` §5/§8）。
 
 ### 4.6 停止与取消（`S-07`）
 
@@ -401,6 +416,8 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 - 直接读写 `instance` 表、`harness` 表、`skill` 表或存储根；调用 client（调度器不发起任何执行面 HTTP 请求）；
 - 编排/工作流组件；fan-out 规划与 prompt 组装。
 
+数据所有权补充：`task_usage` 归本组件唯一写入（`acceptResult` 结果接受路径），`CMP-run-orchestrator` 的统计聚合只读；其他组件不写该表。`execute`/`run` 不直接读写 `task_usage`。
+
 组合根注入：`SchedulerService` 由入口创建，注入 `Db`、`InstanceService`、`SkillPackageSource` 实现与 `Config` 的执行面参数；`http-gateway` 只调用公开方法。
 
 ## 6 验证计划
@@ -417,6 +434,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | `S-08` | 首份 `accepted=true`、第二份 `accepted=false`；未知 `taskId` → `TaskNotFoundError`；旧副本先到结果被接受；已结算 attempt 的迟到结果被拒绝 |
 | 人工续跑 | `done(timeout)` 经 `resumeTask` 变 `queued`、`attempt+1`、`resumeSessionId`；非 timeout 不可重开；重复调用幂等；重开后旧 attempt 结果被拒绝 |
 | 结算策略 | 上表每类 `status`/`class` 各一例，均直接 `done` 且不再派发；未回报回队用尽 `taskMaxAttempts` 后 `done(failed)`；退避期不派发 |
+| 用量持久化 | 完整/旧格式/仅 total 的 `usage` 按 `(task_id, attempt)` 落库、缺 total 由分量求和；空值/缺失/非法/未知/部分合法安全；同 task 多 attempt 各自成行；失败/取消/超时带 usage 同样落库；重复上报不重复累计；写入失败不影响接受/结算/推进；断言见 `TC-EXU-001`–`004`、`TC-RUN-USAGE-001`–`005` |
 | 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等；`cancelTasks` 只取消目标任务 |
 | 调度 | 已答复 > 当前 run 连续（新结算优先）> 就绪 FIFO；带 `runId` 的任务同实例串行；同实例不同 digest 被门禁；跨实例不同 digest 可并发；workspace 失败只结算同一 run 的其他任务 |
 | 节点门禁 | 节点未绑定/停用 → 不派发且 `attempt` 不变；节点恢复后继续派发；在跑任务在停用后仍完成 |
@@ -429,7 +447,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 12 KB。
 - 单独验证入口：`src/components/scheduler/service.ts` 的 `createScheduler`；命令 `bun test tests/components/scheduler`。
-- 当前状态：`active`。契约冻结在前（[`executor-http-v3`](../../contracts/executor-http-v3.md)）；实现在 [`2026-11-11-scheduler-layer-implementation`](../../../history/works/2026-11-11-scheduler-layer-implementation/result.md) 落盘，失败结果不自动重派按 2026-11-11 裁决；调度优先级、按实例 run 串行与任务级取消见 [`2026-12-21-workspace-run-scheduling`](../../../works/2026-12-21-workspace-run-scheduling/result.md)。
+- 当前状态：`active`。契约冻结在前（[`executor-http-v3`](../../contracts/executor-http-v3.md)）；实现在 [`2026-11-11-scheduler-layer-implementation`](../../../history/works/2026-11-11-scheduler-layer-implementation/result.md) 落盘，失败结果不自动重派按 2026-11-11 裁决；调度优先级、按实例 run 串行与任务级取消见 [`2026-12-21-workspace-run-scheduling`](../../../works/2026-12-21-workspace-run-scheduling/result.md)；结果 token 用量持久化 `task_usage` 于 2026-12-29 增加（`REQ-0104` / `dashboard-stats-v1`，迁移 `0007_task_usage.sql`）。
 
 ## 8 待定
 
