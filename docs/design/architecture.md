@@ -11,7 +11,7 @@ updated: 2026-12-29
 
 ## 1 系统形态
 
-- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**7** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`）。
+- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**8** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据）。
 - **对外契约**：产品 API 以 `/api/v1` 为基础路径，另有 `/healthz`；执行面端点位于 `/api/v1/executor/*`（7 个）；开发者文档为 `/docs`（Swagger UI）与 `/openapi.yaml`。本仓库不提供 CLI、SDK/库或产品 UI。
 - **协作项目**：`agent-flow-ui` 消费产品 API；`agent-flow-client` 通过执行面协议执行节点任务并回传结果、会话日志与归档。两者都是独立项目，只按 REST 契约交互。
 - **安全边界**：产品 API 无登录/鉴权，默认只监听 `127.0.0.1`，`X-Actor` 只用于显示、不是身份。执行面使用 Bearer 凭据；`EXECUTOR_AUTH=off` 的开发期身份旁路仅限本机开发，对外暴露前必须开启。
@@ -20,7 +20,7 @@ updated: 2026-12-29
 
 1. **能力资产**：登记 Harness（执行节点目录）、工具、Skill（zip 包与草稿发布）与专家（人设 + 有序 Skill 装配）。
 2. **工作流定义**：保存并校验图（阶段、节点、边、布局与视口）；可导出/导入 DSL，或以整体包迁移工作流、专家与 Skill 原包。
-3. **启动运行**：以工作流、Harness、client 工作区绝对路径、启动诉求与可选图片初始资料创建 run，启动时冻结图快照；按工作区登记/复用实例并进入运行队列。
+3. **启动运行**：以工作流、Harness、client 工作区绝对路径、启动诉求与可选初始资料（图片与通用附件）创建 run，启动时冻结图快照；按工作区登记/复用实例并进入运行队列。
 4. **节点推进**：run 取得工作区执行位后，把当前节点交给调度器；执行端通过 `P-01` 轮询取任务，在 client 工作区执行，经 `P-04` 上传会话日志后再经 `P-02` 交结果。
 5. **结果语义**：`review` 判定失败或 `confirm` 驳回时，沿回退边重跑祖先节点；`confirm` 等待外部决策；超时可续跑；终态 run 下发归档指令，执行端经 `P-05` 上传 task-space 归档。
 6. **定时执行**：触发器按周期产生触发事实，预定义任务按触发器内的绑定启动运行，并记录启动执行结果。
@@ -33,7 +33,7 @@ updated: 2026-12-29
 - 启动后图快照与名称不再改变；run 进入终态时清空活跃引用，历史读取 `*_ref_id` / `*_name` / `graph_snapshot`。
 - 执行面采用 at-least-once 语义：只有“未回报”的任务会重派；执行端上报的失败、超时与技能包摘要不匹配直接结算，不自动重派。
 - `CMP-scheduler` 拥有 `task` / `task_attempt` / `task_usage`（结果被接受时幂等写入 token 用量）；`CMP-run-orchestrator` 拥有 `workflow_run` / `run_node` / `run_artifact` / `run_input`。二者不直接写对方的表；`CMP-run-orchestrator` 的耗时派生与 Dashboard 统计聚合（§4.13/§4.14）可按只读方式批量查询 `task`/`task_attempt`/`task_usage` 与资产快照表。
-- Skill 包、运行日志、归档与图片初始资料的字节经 `FileStore` 存取；其他组件不直接读写存储根。
+- Skill 包、运行日志、归档与初始资料（图片与通用附件）的字节经 `FileStore` 存取；其他组件不直接读写存储根。
 
 ## 2 契约边界原则
 

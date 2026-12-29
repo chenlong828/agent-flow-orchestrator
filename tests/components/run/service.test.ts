@@ -7,6 +7,7 @@ import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { createTestContext, type TestContext } from "../../helpers/app.ts";
 import { createFileStore, systemClock, uuidv7Ids } from "../../../src/core/platform/index.ts";
 import { createRunService } from "../../../src/components/run/index.ts";
+import { sanitizeInputName } from "../../../src/components/run/inputs.ts";
 import type { SchedulerHandle } from "../../../src/components/scheduler/index.ts";
 import type { EnqueueInput, TaskResult, TaskSnapshot } from "../../../src/components/scheduler/types.ts";
 import type { WorkflowGraph } from "../../../src/components/workflow/index.ts";
@@ -1409,7 +1410,7 @@ describe("CMP-run-orchestrator 归档电平（取消与超时）", () => {
   });
 });
 
-describe("CMP-run-orchestrator 初始资料（图片）", () => {
+describe("CMP-run-orchestrator 初始资料（图片与通用附件）", () => {
   const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
     "base64",
@@ -1445,10 +1446,14 @@ describe("CMP-run-orchestrator 初始资料（图片）", () => {
 
     const inputs = await h.runService.listInputs(run.runId);
     expect(inputs.map((item) => item.name)).toEqual(["界面 截图.png", "界面 截图-2.png"]);
+    expect(inputs.map((item) => item.mediaType)).toEqual(["image/png", "image/png"]);
     expect(inputs.map((item) => item.sizeBytes)).toEqual([PNG.byteLength, PNG.byteLength + 1]);
     const prompt = h.scheduler.enqueued[0]!.tasks[0]!.prompt;
     expect(prompt).toContain("[初始资料]");
+    expect(prompt).toContain("本次启动带 2 个初始资料（图片 2 个、附件 0 个）");
     expect(prompt).toContain("界面 截图.png");
+    expect(prompt).toContain("图片需要用 read_image 读取上面的绝对路径");
+    expect(prompt).not.toContain("附件按上面的绝对路径读取");
     expect(prompt).toContain("把这份清单写入 intent.md");
 
     const executorInputs = await h.runService.listExecutorInputs(h.clientId, run.runId);
@@ -1457,6 +1462,7 @@ describe("CMP-run-orchestrator 初始资料（图片）", () => {
       `/runs/${run.runId}/inputs/${second.inputId}`,
     ]);
     const content = await h.runService.readExecutorInput(h.clientId, run.runId, first.inputId);
+    expect(content.mediaType).toBe("image/png");
     const bytes = new Uint8Array(await new Response(content.stream).arrayBuffer());
     expect(bytes).toEqual(new Uint8Array(PNG));
 
@@ -1526,11 +1532,240 @@ describe("CMP-run-orchestrator 初始资料（图片）", () => {
     expect((await h.runService.list({ page: { limit: 10, offset: 0 } })).items).toHaveLength(0);
   });
 
-  test("非图片字节被拒", async () => {
+  test("TC-RUN-026 非图片附件映射：md/zip/octet-stream 与图片魔数优先", async () => {
     const h = await makeHarness(graphLinear);
-    await expect(
-      h.runService.stageInput({ name: "x.txt", mediaType: "text/plain", bytes: Buffer.from("hello") }),
-    ).rejects.toThrow();
+    const mdBytes = new TextEncoder().encode("# 附件说明");
+    const md = await h.runService.stageInput({ name: "docs/说明.MD", mediaType: "image/png", bytes: mdBytes });
+    expect(md.mediaType).toBe("text/markdown");
+    expect(md.name).toBe("说明.MD");
+
+    const markdown = await h.runService.stageInput({
+      name: "notes.markdown",
+      mediaType: "text/plain",
+      bytes: new TextEncoder().encode("- item"),
+    });
+    expect(markdown.mediaType).toBe("text/markdown");
+    expect(markdown.name).toBe("notes.markdown");
+
+    const zip = await h.runService.stageInput({
+      name: "archive.ZIP",
+      mediaType: "text/plain",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]),
+    });
+    expect(zip.mediaType).toBe("application/zip");
+    expect(zip.name).toBe("archive.ZIP");
+    for (const [name, signature] of [
+      ["empty.zip", [0x50, 0x4b, 0x05, 0x06]],
+      ["spanned.zip", [0x50, 0x4b, 0x07, 0x08]],
+    ] as const) {
+      const staged = await h.runService.stageInput({ name, bytes: new Uint8Array([...signature, 0, 0]) });
+      expect(staged.mediaType).toBe("application/zip");
+    }
+
+    const other = await h.runService.stageInput({
+      name: "data/custom.xyz",
+      mediaType: "application/json",
+      bytes: new TextEncoder().encode("plain"),
+    });
+    expect(other.mediaType).toBe("application/octet-stream");
+    expect(other.name).toBe("custom.xyz");
+
+    const noExt = await h.runService.stageInput({ name: "README", bytes: new TextEncoder().encode("readme") });
+    expect(noExt.mediaType).toBe("application/octet-stream");
+    expect(noExt.name).toBe("README");
+
+    const image = await h.runService.stageInput({ name: "截图.jpeg", mediaType: "text/markdown", bytes: PNG });
+    expect(image.mediaType).toBe("image/png");
+    expect(image.name).toBe("截图.png");
+  });
+
+  test("TC-RUN-027 空文件、超限与 ZIP 魔数不匹配被拒且不建行", async () => {
+    const h = await makeHarness(graphLinear);
+    const empty = await h.runService
+      .stageInput({ name: "empty.md", bytes: new Uint8Array(0) })
+      .catch((error) => error);
+    expect(empty.code).toBe("validation_error");
+    expect(empty.details).toEqual({ field: "file", reason: "文件不能为空" });
+
+    const badZip = await h.runService
+      .stageInput({ name: "bad.zip", bytes: new TextEncoder().encode("not zip") })
+      .catch((error) => error);
+    expect(badZip.code).toBe("validation_error");
+    expect(badZip.details).toEqual({ field: "file", reason: "ZIP 文件内容与扩展名不匹配" });
+
+    const big = new Uint8Array(8 * 1024 * 1024 + 1);
+    const oversized = await h.runService
+      .stageInput({ name: "big.md", bytes: big })
+      .catch((error) => error);
+    expect(oversized.code).toBe("payload_too_large");
+    expect(oversized.details).toEqual({
+      limit: "run_input_file_bytes",
+      limitValue: 8 * 1024 * 1024,
+      actualValue: big.byteLength,
+    });
+
+    const rows = await ctx.db.query<{ count: string }>("select count(*) as count from run_input");
+    expect(Number(rows[0]?.count)).toBe(0);
+  });
+
+  test("TC-RUN-028 文件名清洗：路径/非法字符/回退/长度/Windows 保留名/去重", () => {
+    expect(sanitizeInputName("../dir\\..\\报告  v1.MD", "text/markdown")).toBe("报告 v1.MD");
+    expect(sanitizeInputName("a<b>.md", "text/markdown")).toBe("a-b-.md");
+    expect(sanitizeInputName("a\u0000\u001fb.md", "text/markdown")).toBe("ab.md");
+    expect(sanitizeInputName("..hidden.md", "text/markdown")).toBe("hidden.md");
+    expect(sanitizeInputName("trailing. ", "application/octet-stream")).toBe("trailing");
+    expect(sanitizeInputName("", "application/octet-stream")).toBe("file");
+    expect(sanitizeInputName("...", "application/octet-stream")).toBe("file");
+    expect(sanitizeInputName("", "image/png")).toBe("image.png");
+    expect(sanitizeInputName("CON.md", "text/markdown")).toBe("_CON.md");
+    expect(sanitizeInputName("con", "application/octet-stream")).toBe("_con");
+    expect(sanitizeInputName("LPT1.ZIP", "application/zip")).toBe("_LPT1.ZIP");
+    expect(sanitizeInputName("CON", "image/png")).toBe("_CON.png");
+
+    const longMd = sanitizeInputName("a".repeat(130) + ".md", "text/markdown");
+    expect(longMd).toBe("a".repeat(117) + ".md");
+    expect(longMd.length).toBe(120);
+    expect(sanitizeInputName("b".repeat(130), "application/octet-stream")).toBe("b".repeat(120));
+    const surrogate = sanitizeInputName("a" + "😀".repeat(60) + ".md", "text/markdown");
+    expect(surrogate.length).toBeLessThanOrEqual(120);
+    expect(surrogate.endsWith(".md")).toBe(true);
+    expect(() => encodeURIComponent(surrogate)).not.toThrow();
+
+    const used = new Set<string>();
+    expect(sanitizeInputName("note.md", "text/markdown", used)).toBe("note.md");
+    expect(sanitizeInputName("note.md", "text/markdown", used)).toBe("note-2.md");
+    expect(sanitizeInputName("note.md", "text/markdown", used)).toBe("note-3.md");
+    const usedNoExt = new Set<string>();
+    expect(sanitizeInputName("README", "application/octet-stream", usedNoExt)).toBe("README");
+    expect(sanitizeInputName("README", "application/octet-stream", usedNoExt)).toBe("README-2");
+    const usedLong = new Set<string>();
+    const firstLong = sanitizeInputName("d".repeat(130) + ".md", "text/markdown", usedLong);
+    const secondLong = sanitizeInputName("d".repeat(130) + ".md", "text/markdown", usedLong);
+    expect(firstLong.length).toBe(120);
+    expect(secondLong.length).toBeLessThanOrEqual(120);
+    expect(secondLong.endsWith("-2.md")).toBe(true);
+  });
+
+  test("TC-RUN-090 附件能力协商：旧 client 拒附件、纯图片可用、缺失引用行仍 400", async () => {
+    const md = new TextEncoder().encode("# 说明");
+    const oldClient = await makeHarness(graphLinear, "/work/inputs-old-client", {
+      capabilities: ["run-inputs"],
+    });
+    const stagedMd = await oldClient.runService.stageInput({ name: "note.md", bytes: md });
+    const rejected = await oldClient.runService
+      .start({
+        workflowId: oldClient.workflowId,
+        harnessId: oldClient.harnessId,
+        workspacePath: "/work/inputs-old-client",
+        intentMarkdown: "x",
+        inputs: [{ inputId: stagedMd.inputId }],
+        actor: null,
+      })
+      .catch((error) => error);
+    expect(rejected.code).toBe("client_unsupported");
+    expect(rejected.message).toBe("执行节点不支持该能力");
+    expect(rejected.details).toEqual({
+      capability: "run-input-attachments",
+      reason: "capability_missing",
+    });
+    expect((await oldClient.runService.list({ page: { limit: 10, offset: 0 } })).items).toHaveLength(0);
+    await oldClient.runService.deleteStagedInput(stagedMd.inputId);
+
+    const stagedPng = await oldClient.runService.stageInput({ name: "only.png", bytes: PNG });
+    const imageRun = await oldClient.runService.start({
+      workflowId: oldClient.workflowId,
+      harnessId: oldClient.harnessId,
+      workspacePath: "/work/inputs-old-image",
+      intentMarkdown: "x",
+      inputs: [{ inputId: stagedPng.inputId }],
+      actor: null,
+    });
+    expect((await oldClient.runService.listInputs(imageRun.runId)).map((item) => item.mediaType)).toEqual([
+      "image/png",
+    ]);
+
+    const unknown = "0191f2f0-9999-7000-8000-000000000099";
+    const missing = await oldClient.runService
+      .start({
+        workflowId: oldClient.workflowId,
+        harnessId: oldClient.harnessId,
+        workspacePath: "/work/inputs-missing",
+        intentMarkdown: "x",
+        inputs: [{ inputId: unknown }],
+        actor: null,
+      })
+      .catch((error) => error);
+    expect(missing.code).toBe("validation_error");
+    expect(missing.details).toEqual({ field: "inputs", reason: "包含不存在的暂存项" });
+  });
+
+  test("TC-RUN-092 附件能力声明后混合启动：绑定顺序、mediaType 与 prompt 文案", async () => {
+    const md = new TextEncoder().encode("# 说明");
+    const capable = await makeHarness(graphLinear, "/work/inputs-capable", {
+      capabilities: ["run-inputs", "run-input-attachments"],
+    });
+    const mixedMd = await capable.runService.stageInput({ name: "note.md", bytes: md });
+    const mixedZip = await capable.runService.stageInput({
+      name: "pack.zip",
+      bytes: new Uint8Array([0x50, 0x4b, 0x05, 0x06, 0, 0]),
+    });
+    const mixedPng = await capable.runService.stageInput({ name: "pic.png", bytes: PNG });
+    const mixed = await capable.runService.start({
+      workflowId: capable.workflowId,
+      harnessId: capable.harnessId,
+      workspacePath: "/work/inputs-capable",
+      intentMarkdown: "混合初始资料",
+      inputs: [
+        { inputId: mixedPng.inputId },
+        { inputId: mixedMd.inputId },
+        { inputId: mixedZip.inputId },
+      ],
+      actor: null,
+    });
+    const bound = await capable.runService.listInputs(mixed.runId);
+    expect(bound.map((item) => `${item.name}:${item.mediaType}`)).toEqual([
+      "pic.png:image/png",
+      "note.md:text/markdown",
+      "pack.zip:application/zip",
+    ]);
+    const prompt = capable.scheduler.enqueued[0]!.tasks[0]!.prompt;
+    expect(prompt).toContain("[初始资料] 本次启动带 3 个初始资料（图片 1 个、附件 2 个）");
+    expect(prompt).toContain("- note.md（text/markdown，");
+    expect(prompt).toContain("图片需要用 read_image 读取上面的绝对路径");
+    expect(prompt).toContain("附件按上面的绝对路径读取");
+    expect(prompt).toContain("把这份清单写入 intent.md 的「初始资料」一节。");
+    const mdContent = await capable.runService.readInput(mixed.runId, mixedMd.inputId);
+    expect(mdContent.mediaType).toBe("text/markdown");
+    expect(new Uint8Array(await new Response(mdContent.stream).arrayBuffer())).toEqual(md);
+  });
+
+  test("TC-RUN-091 附件重名绑定去重保留扩展名且顺序不变", async () => {
+    const h = await makeHarness(graphLinear, "/work/inputs-dedupe", {
+      capabilities: ["run-inputs", "run-input-attachments"],
+    });
+    const first = await h.runService.stageInput({ name: "report.md", bytes: Buffer.from("a") });
+    const second = await h.runService.stageInput({ name: "report.md", bytes: Buffer.from("bb") });
+    const third = await h.runService.stageInput({ name: "pack.zip", bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) });
+    expect(first.name).toBe("report.md");
+    expect(second.name).toBe("report.md");
+    const run = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/inputs-dedupe",
+      intentMarkdown: "附件去重",
+      inputs: [
+        { inputId: second.inputId },
+        { inputId: first.inputId },
+        { inputId: third.inputId },
+      ],
+      actor: null,
+    });
+    const bound = await h.runService.listInputs(run.runId);
+    expect(bound.map((item) => `${item.name}:${item.mediaType}`)).toEqual([
+      "report.md:text/markdown",
+      "report-2.md:text/markdown",
+      "pack.zip:application/zip",
+    ]);
   });
 });
 

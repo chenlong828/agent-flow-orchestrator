@@ -323,14 +323,18 @@ export async function overwriteRunGraph(
   ]);
 }
 
-/** 产品面暂存上传（multipart）；供 UI/网关联调用例。 */
+/** 产品面暂存上传（multipart）；供 UI/网关联调用例。默认客户端类型为 image/png。 */
 export async function uploadRunInput(
   ctx: TestContext,
   bytes: Uint8Array,
   name = "input.png",
+  options: { mediaType?: string } = {},
 ): Promise<{ status: number; body: any }> {
   const form = new FormData();
-  form.append("file", new File([bytes as unknown as BlobPart], name, { type: "image/png" }));
+  form.append(
+    "file",
+    new File([bytes as unknown as BlobPart], name, { type: options.mediaType ?? "image/png" }),
+  );
   const response = await ctx.app(
     new Request("http://127.0.0.1:3000/api/v1/run-inputs", { method: "POST", body: form }),
   );
@@ -338,7 +342,7 @@ export async function uploadRunInput(
   return { status: response.status, body: text === "" ? null : JSON.parse(text) };
 }
 
-/** 带能力头 poll 一次，登记 presence；启动带图前必须先调用。 */
+/** 带能力头 poll 一次，登记 presence；启动带初始资料前必须先调用。 */
 export async function pollWithCapabilities(
   ctx: TestContext,
   token: string,

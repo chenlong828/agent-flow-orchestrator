@@ -1,5 +1,6 @@
 import { MAX_PROMPT_BYTES, PayloadTooLargeError } from "../../core/kernel/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
+import { isImageMediaType } from "./inputs.ts";
 
 /** prompt 只需要的专家字段；`CMP-run-orchestrator` 从 `CMP-expert` 的读模型里裁剪。 */
 export type PromptExpert = {
@@ -91,11 +92,20 @@ function confirmationBlock(confirmation: PromptConfirmation): string[] {
 }
 
 function initialInputsBlock(inputs: PromptInitialInput[], start: boolean): string[] {
-  const lines = [`[初始资料] 本次启动带 ${inputs.length} 个图片文件，位于 <task-space>/inputs/：`];
+  const imageCount = inputs.filter((item) => isImageMediaType(item.mediaType)).length;
+  const attachmentCount = inputs.length - imageCount;
+  const lines = [
+    `[初始资料] 本次启动带 ${inputs.length} 个初始资料（图片 ${imageCount} 个、附件 ${attachmentCount} 个），位于 <task-space>/inputs/：`,
+  ];
   for (const item of inputs) {
     lines.push(`- ${item.name}（${item.mediaType}，${item.sizeBytes} 字节）`);
   }
-  lines.push("需要查看时用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。");
+  if (imageCount > 0) {
+    lines.push("图片需要用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。");
+  }
+  if (attachmentCount > 0) {
+    lines.push("附件按上面的绝对路径读取，不要凭文件名猜测内容，也不要修改原文件。");
+  }
   if (start) lines.push("把这份清单写入 intent.md 的「初始资料」一节。");
   return lines;
 }

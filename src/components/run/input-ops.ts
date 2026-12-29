@@ -9,7 +9,7 @@ import {
 } from "../../core/kernel/index.ts";
 import type { Db } from "../../core/platform/index.ts";
 import type { RunCore } from "./core.ts";
-import { sanitizeInputName, sha256Hex, sniffMediaType } from "./inputs.ts";
+import { resolveInputMediaType, sanitizeInputName, sha256Hex } from "./inputs.ts";
 import type {
   ExecutorRunInputRef,
   RunInputContent,
@@ -41,12 +41,11 @@ function downloadPath(runId: string, inputId: string): string {
 
 async function stageInput(core: RunCore, input: RunInputUpload): Promise<RunInputStaged> {
   const { deps, store } = core;
-  if (input.bytes.byteLength === 0) throw new ValidationError("file", "图片不能为空");
+  if (input.bytes.byteLength === 0) throw new ValidationError("file", "文件不能为空");
   if (input.bytes.byteLength > deps.maxInputFileBytes) {
     throw new PayloadTooLargeError("run_input_file_bytes", deps.maxInputFileBytes, input.bytes.byteLength);
   }
-  const mediaType = sniffMediaType(input.bytes);
-  if (mediaType === null) throw new ValidationError("file", "只支持 PNG/JPEG/WebP/GIF 图片");
+  const mediaType = resolveInputMediaType(input.name, input.bytes);
 
   const inputId = deps.ids.next();
   const storeKey = `inputs/${inputId}`;
@@ -131,13 +130,26 @@ async function readExecutorInput(
   return await readContent(core, row);
 }
 
-async function ensureClientSupports(core: RunCore, clientId: string): Promise<void> {
+/**
+ * 启动含初始资料的 run 前校验目标 client 能力：
+ * - 先校验既有 `run-inputs`（缺失/未见返回该能力，行为与文案不变）；
+ * - 引用中存在非图片附件时再要求 `run-input-attachments`。
+ */
+async function ensureClientSupports(
+  core: RunCore,
+  clientId: string,
+  requireAttachments = false,
+): Promise<void> {
   const [presence] = await core.deps.scheduler.presence([clientId]);
   if (presence === undefined || presence.lastPollAt === null) {
     throw new ClientUnsupportedError("run-inputs", "client_not_seen");
   }
-  if (!(presence.capabilities ?? []).includes("run-inputs")) {
+  const capabilities = presence.capabilities ?? [];
+  if (!capabilities.includes("run-inputs")) {
     throw new ClientUnsupportedError("run-inputs", "capability_missing");
+  }
+  if (requireAttachments && !capabilities.includes("run-input-attachments")) {
+    throw new ClientUnsupportedError("run-input-attachments", "capability_missing");
   }
 }
 
@@ -186,7 +198,8 @@ export function createInputOps(core: RunCore) {
     listExecutorInputs: (clientId: string, runId: string) => listExecutorInputs(core, clientId, runId),
     readExecutorInput: (clientId: string, runId: string, inputId: string) =>
       readExecutorInput(core, clientId, runId, inputId),
-    ensureClientSupports: (clientId: string) => ensureClientSupports(core, clientId),
+    ensureClientSupports: (clientId: string, requireAttachments = false) =>
+      ensureClientSupports(core, clientId, requireAttachments),
     bindForStart: (tx: Db, runId: string, refs: { inputId: string }[], now: Date) =>
       bindForStart(core, tx, runId, refs, now),
   };

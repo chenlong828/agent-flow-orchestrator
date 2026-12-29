@@ -175,6 +175,32 @@ describe("OpenAPI 契约结构", () => {
       .toBe("#/components/schemas/WorkflowMutationResult");
   });
 
+  test("运行初始资料媒体类型闭集为 7 类，内容响应覆盖图片与通用附件", () => {
+    const schema = spec.components.schemas.RunInputView;
+    expect(schema.properties.mediaType.enum).toEqual([
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "text/markdown",
+      "application/zip",
+      "application/octet-stream",
+    ]);
+    const content = spec.paths["/api/v1/runs/{id}/inputs/{inputId}/content"].get.responses["200"].content;
+    expect(Object.keys(content)).toEqual([
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "text/markdown",
+      "application/zip",
+      "application/octet-stream",
+    ]);
+    expect(spec.paths["/api/v1/run-inputs"].post.description).toContain("初始资料");
+    expect(spec.paths["/api/v1/runs/{id}/inputs"].get.description).toContain("初始资料");
+    expect(spec.paths["/api/v1/runs/{id}/inputs/{inputId}/content"].get.description).toContain("初始资料");
+  });
+
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(12);
     expect(Object.keys(spec.components.schemas)).toHaveLength(168);

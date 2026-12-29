@@ -10,7 +10,7 @@ updated: 2026-12-29
 
 > 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13）；2026-12-29 `handleTaskResult` 经 `scheduler.acceptResult` 接受结果时由 `CMP-scheduler` 幂等持久化 `result.usage` 到 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，本组件不另存、不改结算语义）；2026-12-29 增加 Dashboard 只读统计聚合 `getDashboardStats`（`API-90`，见 §4.14））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13）；2026-12-29 `handleTaskResult` 经 `scheduler.acceptResult` 接受结果时由 `CMP-scheduler` 幂等持久化 `result.usage` 到 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，本组件不另存、不改结算语义）；2026-12-29 增加 Dashboard 只读统计聚合 `getDashboardStats`（`API-90`，见 §4.14）；2026-12-29 初始资料支持通用附件（`RunInputMediaType` 7 类闭集、魔数优先与扩展名映射、名称清洗/去重、共用限制、`run-input-attachments` 能力协商、prompt 通用清单与迁移 `0008_run_input_media_types.sql`，见 §2/§3/§4.4/§4.15））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
@@ -49,7 +49,7 @@ updated: 2026-12-29
 | `workflow_run` | `id`、`workflow_id`、`workflow_ref_id`、`workflow_name`、`workflow_revision`、`graph_snapshot`、`intent_markdown`、`harness_id`、`harness_ref_id`、`harness_name`、`client_id`、`instance_id`、`workspace_path`、`task_space_path`、`auto_confirm`、`state`、`outcome`、`queued_at`、`answered_at`、`continuation_at`、`current_node_id`、`result`（`finalMessage`/`error`）、`archive_state`、`hidden`、`finished_at`、`created_at`/`updated_at`/`created_by` | 运行聚合根；`queued_at`/`answered_at`/`continuation_at` 是队列调度事实，不进入产品 DTO；`graph_snapshot` 是启动时冻结的 `WorkflowGraph`；`workflow_id`/`harness_id` 是活跃引用，只在 run 未终态时非空；`workflow_ref_id`/`harness_ref_id`/`*_name` 是历史快照，启动时写入、永不改变；运行创建即开始，`startedAt` 对外取 `created_at`（`0005` 迁移收敛表宽）；`hidden` 只控制默认列表可见性，默认 `false`，不参与状态机、实例占用与归档 |
 | `run_node` | `run_id`、`node_id`、`visit`、`node_type`、`expert_id`、`expert_name`、`state`、`task_id`、`session_id`、`verdict`、`message`、`error`、`enter_reason`、`dispatched_at`、`finished_at` | 追加写为主：同一节点每次重访新增一行，旧行保留；`attempt` 归调度器，不在本表留第二真相；`expert_id` 是活跃引用，run 终态时置空；`expert_name` 是建行时冻结的历史名；`session_id` 是 client 在结果里回传的会话标识，可空且当前不对外暴露；确认点等待时 `verdict` 暂存 question/context/options，`session_id` 用于 `resumeSessionId` 续跑；`pending_answer` 保存拿到执行位前冻结的人工答复 |
 | `run_artifact` | `run_id`、`node_id`（归档为 null）、`visit`、`attempt`（归档为 null）、`kind`（`session_log` / `archive`）、`store_key`、`size_bytes`、`sha256`、`created_at` | 制品元数据；一次尝试一份日志，字节在 `FileStore`，本组件不持有字节 |
-| `run_input` | `id`、`run_id`（staged 为 null）、`position`（staged 为 null）、`name`、`media_type`、`size_bytes`、`sha256`、`store_key`、`state`（`staged` / `bound`）、`created_at`、`bound_at` | run 的图片初始资料；字节在 `FileStore`（`inputs/<inputId>`），本组件只持有元数据；`staged` 不设 TTL，绑定或 DELETE 才消失 |
+| `run_input` | `id`、`run_id`（staged 为 null）、`position`（staged 为 null）、`name`、`media_type`、`size_bytes`、`sha256`、`store_key`、`state`（`staged` / `bound`）、`created_at`、`bound_at` | run 的初始资料（图片与通用附件）；`media_type` 为 7 类闭集（4 种图片 + `text/markdown` + `application/zip` + `application/octet-stream`），数据库 `run_input_media_type_check` 由迁移 `0008_run_input_media_types.sql` 放宽为同 7 值并保留历史图片数据；字节在 `FileStore`（`inputs/<inputId>`），本组件只持有元数据；`staged` 不设 TTL，绑定或 DELETE 才消失 |
 
 不变量：
 
@@ -91,7 +91,9 @@ type ArchiveState = "none" | "pending" | "stored" | "failed";
 type RunArtifactKind = "session_log" | "archive";
 type RunVisibility = "visible" | "hidden" | "all";
 
-type RunInputMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+type RunInputImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+type RunInputAttachmentMediaType = "text/markdown" | "application/zip" | "application/octet-stream";
+type RunInputMediaType = RunInputImageMediaType | RunInputAttachmentMediaType;
 
 type RunInputView = {
   inputId: string;
@@ -229,13 +231,13 @@ type RunService = {
   /** 启动：校验可运行性 → 校验 client 能力 → 绑定暂存资料 → 登记/复用实例 → 冻结快照 → 建首节点 → 推进。 */
   start(input: StartRun): Promise<RunDetail>;
 
-  /** API-57：校验并落盘一张暂存图片，返回 inputId。 */
+  /** API-57：校验并落盘一个暂存初始资料（图片或通用附件），返回 inputId。 */
   stageInput(input: { name: string; mediaType?: string; bytes: Uint8Array }): Promise<RunInputStaged>;
 
   /** API-58：删除尚未绑定的暂存项；已绑定抛 InvalidStateError。 */
   deleteStagedInput(inputId: string): Promise<void>;
 
-  /** API-55/56：只读已绑定到该 run 的初始资料。 */
+  /** API-55/56：只读已绑定到该 run 的初始资料（图片与通用附件）。 */
   listInputs(runId: string): Promise<RunInputView[]>;
   readInput(runId: string, inputId: string): Promise<{
     stream: ReadableStream<Uint8Array>;
@@ -333,8 +335,8 @@ type RunService = {
 
 | 方法 | 目的 | 输入 | 输出 | 错误 | 并发/事务 |
 |---|---|---|---|---|---|
-| `start` | 建 run 并进入工作区队列 | `StartRun` | `RunDetail` | `ValidationError`（图/专家/字段/暂存项）、`NotFoundError`（工作流/Harness/节点；含启动窗口并发删除）、`BindingConflictError`（实例登记）、`ClientUnsupportedError`（client 未声明 `run-inputs`）、`PayloadTooLargeError`（intent/prompt/初始资料） | 校验只读；建 run（`queued`）+ 首节点（`queued`）+ 暂存绑定单事务；提交后触发所属工作区选择；被选中时派发把 `enqueue({ tx })`、`run_node.task_id` 与 `workflow_run` 游标放在同一事务 |
-| `stageInput` | 暂存图片 | `name`/`mediaType?`/`bytes` | `RunInputStaged` | `ValidationError`（类型/空文件）、`PayloadTooLargeError`（单张超限） | 先写 `FileStore` 再插行，行失败补偿删除对象 |
+| `start` | 建 run 并进入工作区队列 | `StartRun` | `RunDetail` | `ValidationError`（图/专家/字段/暂存项）、`NotFoundError`（工作流/Harness/节点；含启动窗口并发删除）、`BindingConflictError`（实例登记）、`ClientUnsupportedError`（client 未声明 `run-inputs`；引用中含非图片附件时还须声明 `run-input-attachments`）、`PayloadTooLargeError`（intent/prompt/初始资料） | 校验只读；建 run（`queued`）+ 首节点（`queued`）+ 暂存绑定单事务；提交后触发所属工作区选择；被选中时派发把 `enqueue({ tx })`、`run_node.task_id` 与 `workflow_run` 游标放在同一事务 |
+| `stageInput` | 校验并暂存单个初始资料（图片或通用附件） | `name`/`mediaType?`/`bytes` | `RunInputStaged` | `ValidationError`（空文件、`file` 字段错误或 ZIP 魔数不匹配）、`PayloadTooLargeError`（单文件超限） | 按 §4.15 判定 `mediaType`/清洗名称；先写 `FileStore` 再插行，行失败补偿删除对象 |
 | `deleteStagedInput` | 删除暂存项 | `inputId` | `void` | `InputNotFoundError`、`InvalidStateError`（已绑定） | 先删行再删对象；对象删除失败只留孤儿 |
 | `listInputs`/`readInput` | 产品面读 | `runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`、`InputNotFoundError` | 只读，只返回 `state='bound'` |
 | `listExecutorInputs`/`readExecutorInput` | 执行面读 | `clientId`/`runId`/`inputId` | 列表 / 字节流 | `RunNotFoundError`（run 不属于 client）、`InputNotFoundError` | 只读；`downloadPath` 相对 executor base |
@@ -500,9 +502,10 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 本次任务执行相关记录的 task-space：<taskSpacePath>
 读取 <task-space>/intent.md 作为本系列任务运行的目标与约束，方便后续其他任务了解情况。
 [输出要求] 无特别要求，跟随Skill执行。   （仅节点专家有绑定技能时）
-[初始资料] 本次启动带 <N> 个图片文件，位于 <task-space>/inputs/：
+[初始资料] 本次启动带 <N> 个初始资料（图片 <I> 个、附件 <A> 个），位于 <task-space>/inputs/：
 - <name>（<mediaType>，<sizeBytes> 字节）
-需要查看时用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。
+（若 I > 0）图片需要用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。
+（若 A > 0）附件按上面的绝对路径读取，不要凭文件名猜测内容，也不要修改原文件。
 （首节点追加：把这份清单写入 intent.md 的「初始资料」一节。）
 [确认通道] ...（仅 agent / review 节点；文案见下方说明）
 [本次进入] 节点「<被驳回节点名>」判定 fail，本节点第 <visit> 次进入（被回退重跑）。
@@ -518,7 +521,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 ```
 
 - start 节点把中间那句换成「把下面的诉求原文写入 `<taskSpacePath>/intent.md`，再开始执行」，并追加 `[启动诉求原文]`（受 `maxPromptBytes` 约束）。
-- `[初始资料]` 只在 run 有绑定图片时出现；所有节点都带同一份清单，首节点额外要求写入 `intent.md`。
+- `[初始资料]` 只在 run 有绑定初始资料（图片或通用附件）时出现；N = 绑定总数，I/A 由 `mediaType` 是否属于 4 种图片闭集区分（未知/旧值按附件处理）；图片-only 时仅输出 `read_image` 提示，附件-only 时不出现 `read_image`，混合时两段都输出；所有节点都带同一份清单，首节点额外要求写入 `intent.md`。
 - 节点专家没有绑定技能（`skillIds` 为空）时，`[输出要求]` 降为 `无特别要求。`，不输出「跟随Skill执行」：DSH 对空技能目录已明确要求「不要从空目录推断技能」，prompt 不能再把模型推向 skill 工具。
 - 不写工作流名、节点名、工作目录与目录规范：工作目录由 DSH 的运行上下文提供，产物归属与判定标准由技能（若有）与专家职责承载。
 - `[确认通道]` 按节点类型输出，两段文案互斥：
@@ -650,6 +653,15 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 - **资产与调度快照**：`assets` 为 `workflow`/`expert`/`skill`/`harness`(含 `health` 闭集)/`tool`(status='available')/`trigger_definition`/`predefined_task`/`workspace` 的 `count(*)`；`schedule` 为 `workflow_run` 当前 `queued/running/waiting_confirm/waiting_resume` 计数（`pendingConfirmRuns=waitingConfirm`）与 `task` 当前 `queued`/`dispatched` 计数；均为全库当前快照，不受窗口/筛选影响。
 - **边界**：不回溯历史 token、不含子代理内部消耗（`REQ-0104-OQ1`）；`task_usage` 由 `CMP-scheduler` 在结果被接受时写入（T3，幂等键 `(task_id, attempt)`，空值不写行、写入失败不影响结算），本方法只读；返回 numeric 聚合已全部转为 JS 非负整数/四舍五入整数毫秒。
 
+### 4.15 初始资料媒体类型、映射、清洗与能力协商（2026-12-29）
+
+- **媒体类型闭集（7 类）**：`image/png`、`image/jpeg`、`image/webp`、`image/gif`、`text/markdown`、`application/zip`、`application/octet-stream`；服务端按魔数优先与扩展名映射判定，不信任客户端声明的 `RunInputUpload.mediaType`/multipart `Content-Type` 或扩展名大小写；`sniffMediaType` 仍只识别 4 种图片魔数。
+- **判定顺序**：空文件 → `ValidationError("file","文件不能为空")`（400）；超过 `maxInputFileBytes` → `PayloadTooLargeError("run_input_file_bytes", max, actual)`（413）；图片魔数优先（命中则图片类型并按既有规则对齐 `.png/.jpg/.webp/.gif` 扩展名）；非图片按清洗后基础名最后一个扩展名（`.` 非首位、非末尾点，ASCII 小写比较）：`md`/`markdown` → `text/markdown`（保留原扩展名/大小写），`zip` → `application/zip` 且要求 ZIP 魔数 `PK\x03\x04`、`PK\x05\x06`、`PK\x07\x08` 任一（不匹配 → 400 `validation_error`，`details.field="file"`，reason「ZIP 文件内容与扩展名不匹配」），其他/无扩展名 → `application/octet-stream`（保留原扩展名/无扩展名，不追加 `.bin`）。不执行、不解压、不展开 zip 内容。
+- **名称清洗/长度/保留名/回退/去重**：路径取最后一段、去控制字符与 `<>:"|?*`（替换 `-`）、连续空白折叠、去首尾空格与开头连续点/末尾点；空/`.`/`..` 回退图片 `image`+扩展名、附件 `file`；附件保留清洗后名称/扩展名/大小写；长度 ≤120（有扩展名时截断 stem 保留扩展名、stem 不得为空；无扩展名直接截断，不拆代理对；扩展名本身 ≥120 的极端输入按整名安全截断）；Windows 保留名（`CON/PRN/AUX/NUL/COM1–9/LPT1–9` 按不含扩展名 stem 大写）加 `_` 前缀；`bindForStart` 传入 `used` 去重为 `stem-2.ext`/`stem-3.ext`（无扩展名 `stem-2`），截断后仍 ≤120 且保留扩展名，顺序按绑定顺序；`stageInput` 不传 `used`；名称不安全不抛错（清洗后仍安全即可），仅空文件/超限/ZIP 魔数不匹配/接口字段错误返回 400/413/415。
+- **限制与接口语义不变**：图片/附件/混合列表共用 `runMaxInputFiles=8`、`runMaxInputFileBytes=8 MiB`、`runMaxInputBytes=20 MiB`（默认值未改）；错误码/`details.limit` 不变（`run_input_count`/`run_input_file_bytes`/`run_input_bytes`）；`POST /run-inputs` 201 `RunInputView`、`DELETE /run-inputs/{inputId}` 已绑定 409/未知 404、`GET /runs/{id}/inputs`、`/content` 返回原始字节 + `Content-Type: mediaType` + `X-Checksum-Sha256` + `no-store` 形状不变；绑定仍只校验数量/重复/暂存态/总量（缺失行沿用 `bindForStart` 400 `validation_error` `details.field="inputs"`，不因附件能力检查绕过）。
+- **能力协商与旧 client 兼容**：能力 token `run-input-attachments`（新 `af-client` 在 poll 能力头固定声明 `run-inputs,run-input-attachments[,extra...]`，纯图片流程旧 client 不变）。`start` 先校验 `inputs` 形状（数量 ≤8、UUID、不重复），`refs.length>0` 时确保目标 client 已 poll 且声明 `run-inputs`（未见 → `client_unsupported`, `details={capability:"run-inputs", reason:"client_not_seen"}`；缺少 → `capability_missing`）；若引用暂存行中存在至少一个非图片 `media_type`，再校验 presence 声明 `run-input-attachments`，缺失/未见 → `409 client_unsupported`、`message="执行节点不支持该能力"`、`details={capability:"run-input-attachments", reason:"client_not_seen"|"capability_missing"}`，不建 run、不绑定、暂存行保持 `staged`；校验在事务之前，校验顺序固定 `run-inputs` 先于 `run-input-attachments`；纯图片启动只要求 `run-inputs`，不带 `inputs` 不检查能力；引用行不存在时不触发附件能力检查，交由 `bindForStart` 返回既有 400。
+- **迁移与存储**：`db/migrations/0008_run_input_media_types.sql` 只向前删除并重建 `run_input_media_type_check` 为 7 值 CHECK，保留既有 4 类图片数据、不改表结构/索引/其他约束；迁移验证使用隔离临时数据库（不写共享库）。`stageInput` 写 `FileStore` 后插行，行失败补偿删除对象；绑定/读取/派发形状不变。详见根验证用例 `WS-TC-0123` 与 `T2-result.md`。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -705,7 +717,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 列表耗时派生 | `durationMs` 进行中按统一 `now` 动态、终态按 `finished_at`；`agentRunMs` 按 `task_attempt` 累计（进行中当前 attempt、确认点续跑新 task、超时续跑多 attempt、回退重入新 visit；`confirm` 不计）；`humanWaitMs` 含 confirm 节点等待/`auto_confirm` 不计/回退重入 `wait_start` 修正、执行中确认点等待与取消、超时等待继续、≥2 次恢复 `null`；`otherWaitMs` 差额并下限 0；requeue 未结算/历史 task 归属缺失 → `null`，无执行证据 → 0；列表/详情同源且查询次数与页大小无关 |
 | 结果用量持久化 | `handleTaskResult` 经 `scheduler.acceptResult` 接受成功/失败/取消/超时结果时按 `(task_id, attempt)` 幂等写入 `result.usage` 到 `task_usage`；同 task 多 attempt 各自记录、重复上报不重复累计、缺失/部分/非法安全、空值不写行、写入失败不影响接受/节点结算/运行推进；断言见 `TC-RUN-USAGE-001`–`005` 与 `TC-EXU-001`–`004` |
 | Dashboard 统计聚合 | `API-90` 空库/空聚合、窗口闭区间（24h/7d/30d/all）、UTC 小时/日桶零值补齐、隐藏/归档纳入与冻结分组、专家冻结名/`expertId=null`、四类运行耗时与节点/任务耗时（均值/nearest-rank p50/p90/`null`）、token 多 attempt/部分字段/覆盖率/`collectedSince`/趋势/排行、Top 10 稳定排序、资产与调度全库快照、参数校验/非 GET 404/未知 UUID 200 空聚合、只读与固定查询数（无 N+1）、既有 API 回归；`TC-STA-001`～`TC-STA-030`、`TC-STA-040` 与场景 `SCN-0320` |
-| prompt | 组成顺序固定；首轮含专家块，默认回退/确认续跑不含，开启重置的回退重入含专家块与 `[本次进入]`；`includeExpertBlock` 缺省行为不变；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
+| prompt | 组成顺序固定；首轮含专家块，默认回退/确认续跑不含，开启重置的回退重入含专家块与 `[本次进入]`；`includeExpertBlock` 缺省行为不变；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥；初始资料通用清单（图片/附件计数、`read_image` 图片提示、附件路径提示、start 写 `intent.md`） |
+| 初始资料通用附件 | `TC-RUN-021`–`028`/`090`–`092`：图片回归、附件映射（md/zip/octet-stream、图片魔数优先、忽略客户端声明）、空文件/超限/ZIP 魔数不匹配、名称清洗/回退/长度/Windows 保留名/去重、能力协商（旧 client 拒附件/纯图片可用/未 poll/缺失行不绕过 400）、混合绑定顺序与 prompt、迁移 `0008` 与 OpenAPI 7 类闭集；断言见 `tests/components/run/service.test.ts`/`tests/components/run/prompt.test.ts`/`tests/components/http-gateway/run-inputs.test.ts`/`openapi.test.ts`/`tests/db/run-input-media-migration.test.ts` |
 
 ## 7 预算与运行
 

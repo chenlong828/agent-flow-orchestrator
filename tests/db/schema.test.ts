@@ -53,7 +53,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("7 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("8 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -65,6 +65,7 @@ describe("数据库结构", () => {
       "0005_drop_active_run_index.sql",
       "0006_predefined_tasks.sql",
       "0007_task_usage.sql",
+      "0008_run_input_media_types.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(

@@ -79,7 +79,15 @@ export type ExecutorStored = "created" | "replaced" | "unchanged";
 export type ExecutorRunInput = {
   inputId: string;
   name: string;
-  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  /** 与 `CMP-run-orchestrator`/client wire 一致的 7 类闭集：4 种图片 + md、zip 与通用二进制附件。 */
+  mediaType:
+    | "image/png"
+    | "image/jpeg"
+    | "image/webp"
+    | "image/gif"
+    | "text/markdown"
+    | "application/zip"
+    | "application/octet-stream";
   sizeBytes: number;
   sha256: string;
   downloadPath: string;

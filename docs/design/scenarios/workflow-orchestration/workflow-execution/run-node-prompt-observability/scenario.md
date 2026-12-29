@@ -47,7 +47,7 @@ externalRefs: []
 
 研发人员排查一次运行时，在运行详情的节点弹层「专家」Tab 里看到本次运行的**最初请求原文**，并展开「调试 · 节点提示词」按轮次看到该节点**每次实际下发的 prompt 原文**。人工确认续跑会在同一轮产生第二次下发；回退重跑会产生新的轮次；更早的 task 即使被替换也要能看到。
 
-结果：模型有没有收到诉求原文、人工意见有没有进 prompt、回退时进入原因写了什么，都有服务端原文可查，不依赖被改写过的 `intent.md`、被截断的实时事件或下载的会话日志。
+结果：模型有没有收到诉求原文、人工意见有没有进 prompt、回退时进入原因写了什么，都有服务端原文可查，不依赖被改写过的 `intent.md`、被截断的实时事件或下载的会话日志。2026-12-29 补充：节点 prompt 组成可包含 `[初始资料]` 通用清单（图片 `read_image` 提示/附件路径提示，见 `CMP-run-orchestrator` §4.4/§4.15）；本场景只验证查询返回的下发原文，不改变 prompt 组成规则或附件/图片流程（见 `SCN-0307`）。
 
 前置：运行已创建；要查的节点在启动时冻结的图快照里。查询只读，不改变运行状态。
 
@@ -65,7 +65,7 @@ externalRefs: []
 1. 启动运行：`POST /workflows/{id}/runs` 带 `intentMarkdown`；服务端把它写入 `workflow_run.intent_markdown`，并拼进 start 节点的 `[启动诉求原文]`。
 2. 观察者打开详情：`GET /runs/{id}` 返回 `RunDetail`，其中 `intentMarkdown` 与启动入参逐字一致；列表 `GET /runs` 的摘要项不带该字段。
 3. 观察者展开某节点的调试区：`GET /runs/{id}/nodes/{nodeId}/prompts`，服务端按 `task.run_id = runId` 取该 run 该节点的 task，再按 `run_node` 每轮当前 `task_id` 锚点归到 `visit`。
-4. 普通节点：每个 `visit` 一条，`prompt` 与 `task.prompt` 原文一致；start 节点含 `[启动诉求原文]`，其余节点不含。
+4. 普通节点：每个 `visit` 一条，`prompt` 与 `task.prompt` 原文一致；start 节点含 `[启动诉求原文]`，其余节点不含；带初始资料（图片或通用附件）的 run 各节点 `prompt` 含与启动绑定一致的 `[初始资料]` 通用清单原文（无初始资料时不出现）。
 5. 确认点续跑：模型返回 `confirmation_request` → 节点 `waiting_confirm`；人工 `decide` 后续跑同一 session，服务端新建 task 并替换 `run_node.task_id`。查询返回**同一 `visit` 两条**：第 1 条是初始下发，第 2 条含 `[人工确认]`、问题与人的回答。
 6. 回退重跑：review 判定 fail 后目标节点以 `visit+1` 重跑；查询返回 `visit` 升序的多条，新轮次 prompt 含 `[本次进入]`。节点 `resetContextOnReentry` 未开启时新轮次不含 `[专家]`；开启重置时新轮次同时含 `[专家]` 块（位于进入块之后、前有空行），两条 prompt 保留各自下发原文，差异可观察。
 7. 超时续跑：同一 task `attempt` 递增、`prompt` 不变，仍只有一条 item，时间戳显示当前 attempt。

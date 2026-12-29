@@ -151,6 +151,59 @@ describe("节点 prompt 组成", () => {
     expect(prompt).not.toContain("[专家]");
   });
 
+  test("初始资料图片-only：保留 read_image 提示与 start 写 intent.md，不出现附件提示", () => {
+    const prompt = composeNodePrompt({
+      node: node("start"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      intentMarkdown: "按图实现",
+      inputs: [{ name: "a.png", mediaType: "image/png", sizeBytes: 128 }],
+    });
+    expect(prompt).toContain("[初始资料] 本次启动带 1 个初始资料（图片 1 个、附件 0 个），位于 <task-space>/inputs/：");
+    expect(prompt).toContain("- a.png（image/png，128 字节）");
+    expect(prompt).toContain("图片需要用 read_image 读取上面的绝对路径；同一张图只读一次，不要凭文件名猜测内容。");
+    expect(prompt).not.toContain("附件按上面的绝对路径读取");
+    expect(prompt).toContain("把这份清单写入 intent.md 的「初始资料」一节。");
+  });
+
+  test("初始资料附件-only：不出现 read_image，出现附件路径提示", () => {
+    const prompt = composeNodePrompt({
+      node: node("agent"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      inputs: [{ name: "note.md", mediaType: "text/markdown", sizeBytes: 12 }],
+    });
+    expect(prompt).toContain("[初始资料] 本次启动带 1 个初始资料（图片 0 个、附件 1 个）");
+    expect(prompt).toContain("- note.md（text/markdown，12 字节）");
+    expect(prompt).not.toContain("read_image");
+    expect(prompt).toContain("附件按上面的绝对路径读取，不要凭文件名猜测内容，也不要修改原文件。");
+    expect(prompt).not.toContain("把这份清单写入 intent.md");
+  });
+
+  test("初始资料图片与附件混合：两类提示都输出，未知 mediaType 按附件计数", () => {
+    const prompt = composeNodePrompt({
+      node: node("start"),
+      expert,
+      taskSpacePath: "/work/task-space",
+      hasSkills: false,
+      intentMarkdown: "混合",
+      inputs: [
+        { name: "a.png", mediaType: "image/png", sizeBytes: 10 },
+        { name: "b.zip", mediaType: "application/zip", sizeBytes: 20 },
+        { name: "c.bin", mediaType: "application/x-custom", sizeBytes: 30 },
+      ],
+    });
+    expect(prompt).toContain("[初始资料] 本次启动带 3 个初始资料（图片 1 个、附件 2 个）");
+    expect(prompt).toContain("- a.png（image/png，10 字节）");
+    expect(prompt).toContain("- b.zip（application/zip，20 字节）");
+    expect(prompt).toContain("- c.bin（application/x-custom，30 字节）");
+    expect(prompt).toContain("图片需要用 read_image 读取上面的绝对路径");
+    expect(prompt).toContain("附件按上面的绝对路径读取");
+    expect(prompt).toContain("把这份清单写入 intent.md 的「初始资料」一节。");
+  });
+
   test("prompt 超过 maxPromptBytes 仍抛 PayloadTooLargeError（含显式专家块）", () => {
     expect(() =>
       composeNodePrompt({

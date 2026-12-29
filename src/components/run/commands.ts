@@ -26,7 +26,7 @@ import { confirmationFromVerdict } from "./signals.ts";
 import { markRunReady, scheduleInstance } from "./run-queue.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 import { ensureAbsolutePath, taskSpaceFor } from "./validate.ts";
-import { ensureInputId } from "./inputs.ts";
+import { ensureInputId, isImageMediaType } from "./inputs.ts";
 
 type CommandsDeps = {
   get(runId: string): Promise<RunDetail>;
@@ -98,7 +98,17 @@ async function resolveStartInputs(
   if (new Set(refs.map((ref) => ref.inputId)).size !== refs.length) {
     throw new ValidationError("inputs", "inputId 不能重复");
   }
-  if (refs.length > 0) await runtime.ensureClientSupports(clientId);
+  if (refs.length > 0) {
+    // 读取引用暂存行判断是否需要附件能力；缺失行不触发附件检查，交由 bindForStart 事务内返回既有 400。
+    const rows = [];
+    for (const ref of refs) {
+      rows.push(await runtime.store.findInput(runtime.deps.db, ref.inputId));
+    }
+    const hasAttachment = rows.some(
+      (row) => row !== null && !isImageMediaType(row.media_type),
+    );
+    await runtime.ensureClientSupports(clientId, hasAttachment);
+  }
   return refs;
 }
 

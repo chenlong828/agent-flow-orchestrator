@@ -7,7 +7,7 @@ export class RunNotFoundError extends AppError {
   }
 }
 
-/** 启动带初始资料，但 client 未声明 `run-inputs` 能力；不建 run。 */
+/** 启动带初始资料，但 client 未声明 `run-inputs`（或含附件时未声明 `run-input-attachments`）能力；不建 run。 */
 export class ClientUnsupportedError extends AppError {
   constructor(capability: string, reason: "client_not_seen" | "capability_missing") {
     super("client_unsupported", "执行节点不支持该能力", {

@@ -68,6 +68,7 @@ describe("迁移 0007_task_usage", () => {
         "0005_drop_active_run_index.sql",
         "0006_predefined_tasks.sql",
         "0007_task_usage.sql",
+        "0008_run_input_media_types.sql",
       ]);
       expect(result.skipped).toEqual([]);
       const rows = await db.query<{ count: string }>("select count(*) as count from task_usage");
@@ -75,11 +76,11 @@ describe("迁移 0007_task_usage", () => {
     });
   });
 
-  test("存量库（0001–0006 + 既有数据）应用 0007 不破坏数据，重复执行幂等跳过", async () => {
+  test("存量库（0001–0006 + 既有数据）应用 0007/0008 不破坏数据，重复执行幂等跳过", async () => {
     const legacyDirectory = await mkdtemp(join(tmpdir(), "agentflow-legacy-migrations-"));
     try {
       for (const file of await readdir(MIGRATIONS)) {
-        if (!file.endsWith(".sql") || file === "0007_task_usage.sql") continue;
+        if (!file.endsWith(".sql") || file >= "0007") continue;
         await copyFile(join(MIGRATIONS, file), join(legacyDirectory, file));
       }
       await withTemporaryDatabase("stock", async (db) => {
@@ -99,7 +100,7 @@ describe("迁移 0007_task_usage", () => {
 
         const full = createMigrator({ db, directory: MIGRATIONS });
         const upgraded = await full.up();
-        expect(upgraded.applied).toEqual(["0007_task_usage.sql"]);
+        expect(upgraded.applied).toEqual(["0007_task_usage.sql", "0008_run_input_media_types.sql"]);
         expect(upgraded.skipped).toHaveLength(6);
 
         const preserved = await db.query<{ name: string }>(
@@ -113,7 +114,7 @@ describe("迁移 0007_task_usage", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(7);
+        expect(again.skipped).toHaveLength(8);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

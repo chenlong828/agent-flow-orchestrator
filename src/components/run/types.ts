@@ -17,7 +17,17 @@ export type RunNodeState =
   | "failed";
 export type ArchiveState = "none" | "pending" | "stored" | "failed";
 export type RunArtifactKind = "session_log" | "archive";
-export type RunInputMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+export type RunInputImageMediaType =
+  | "image/png"
+  | "image/jpeg"
+  | "image/webp"
+  | "image/gif";
+export type RunInputAttachmentMediaType =
+  | "text/markdown"
+  | "application/zip"
+  | "application/octet-stream";
+/** 初始资料媒体类型闭集：4 种图片 + md、zip 与通用二进制附件。 */
+export type RunInputMediaType = RunInputImageMediaType | RunInputAttachmentMediaType;
 export type RunInputState = "staged" | "bound";
 
 /** 回退进入原因指针：只记「哪一行的驳回」，理由正文仍以被驳回行的 verdict 为准。 */
@@ -31,7 +41,7 @@ export type StartRun = {
   workspacePath: string;
   intentMarkdown: string;
   autoConfirm?: boolean;
-  /** 暂存初始资料；缺省/空数组等价于不带图片。顺序即 position。 */
+  /** 暂存初始资料（图片或通用附件）；缺省/空数组等价于不带初始资料。顺序即 position。 */
   inputs?: { inputId: string }[];
   actor: string | null;
 };
@@ -413,7 +423,7 @@ export type RunSubagentDetail = {
 
 export type RunService = {
   start(input: StartRun): Promise<RunDetail>;
-  /** 暂存一张图片；返回 inputId。 */
+  /** 暂存一个初始资料（图片或通用附件）；返回 inputId。 */
   stageInput(input: RunInputUpload): Promise<RunInputStaged>;
   /** 删除尚未绑定的暂存项；已绑定抛 InvalidStateError。 */
   deleteStagedInput(inputId: string): Promise<void>;

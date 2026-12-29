@@ -1854,7 +1854,7 @@ paths:
       operationId: startWorkflowRun
       x-api-id: API-42
       x-component-method: run.start
-      description: 按当前工作流定义冻结图快照并登记运行，进入所属工作区队列；有空闲执行位时按选择规则推进首节点，否则保持 `queued`。图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404。
+      description: 按当前工作流定义冻结图快照并登记运行，进入所属工作区队列；有空闲执行位时按选择规则推进首节点，否则保持 `queued`。图非法、含 `split`/`fanout`、字段不合法返回 400，工作流/节点/专家不存在返回 404。引用初始资料时要求目标 client 已声明 `run-inputs`；含非图片附件时还要求声明 `run-input-attachments`，否则返回 409 `client_unsupported` 且不建 run、暂存项保持 `staged`。
       requestBody:
         required: true
         content:
@@ -2207,7 +2207,7 @@ paths:
       operationId: uploadRunInput
       x-api-id: API-57
       x-component-method: run.stageInput
-      description: 上传单张图片为暂存初始资料；启动时用 inputId 绑定到 run。只支持 PNG/JPEG/WebP/GIF。
+      description: 上传单个初始资料（图片或通用附件）为暂存初始资料；启动时用 inputId 绑定到 run。图片按魔数优先判定；非图片按清洗后的文件扩展名映射：md/markdown → text/markdown、zip → application/zip（要求 ZIP 魔数匹配）、其他或无扩展名 → application/octet-stream；不信任客户端声明的 Content-Type。
       requestBody:
         required: true
         content:
@@ -2220,7 +2220,7 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: 单个图片文件；服务端按魔数校验类型。
+                  description: 单个初始资料文件（图片或通用附件）；服务端按魔数与扩展名校验并映射类型，不信任客户端声明的 Content-Type。
       responses:
         '201':
           description: 暂存成功。
@@ -2279,7 +2279,7 @@ paths:
       operationId: listRunInputs
       x-api-id: API-55
       x-component-method: run.listInputs
-      description: 列出已绑定到该 run 的图片；无图片返回空数组。
+      description: 列出已绑定到该 run 的初始资料（图片与通用附件）；无初始资料返回空数组。
       responses:
         '200':
           description: 初始资料列表。
@@ -2311,10 +2311,10 @@ paths:
       operationId: getRunInputContent
       x-api-id: API-56
       x-component-method: run.readInput
-      description: 返回图片原图；响应头带校验摘要与 no-store。
+      description: 返回初始资料原始字节（图片或通用附件）；响应头 Content-Type 为 mediaType，带校验摘要与 no-store。
       responses:
         '200':
-          description: 图片字节。
+          description: 初始资料原始字节（图片或通用附件）。
           headers:
             X-Checksum-Sha256:
               schema:
@@ -2333,6 +2333,18 @@ paths:
                 type: string
                 format: binary
             image/gif:
+              schema:
+                type: string
+                format: binary
+            text/markdown:
+              schema:
+                type: string
+                format: binary
+            application/zip:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
               schema:
                 type: string
                 format: binary
@@ -5786,11 +5798,15 @@ components:
           description: 服务端清洗后的 task-space 文件名。
         mediaType:
           type: string
+          description: 服务端判定的初始资料媒体类型闭集（4 种图片 + md/markdown、zip、通用二进制附件）。
           enum:
           - image/png
           - image/jpeg
           - image/webp
           - image/gif
+          - text/markdown
+          - application/zip
+          - application/octet-stream
         sizeBytes:
           type: integer
           minimum: 1
@@ -5800,7 +5816,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      description: 已绑定的运行初始资料。
+      description: 已绑定或暂存的运行初始资料（图片或通用附件）。
     RunInputList:
       type: object
       required:

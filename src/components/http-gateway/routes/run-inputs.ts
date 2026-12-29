@@ -42,6 +42,7 @@ async function upload(ctx: RouteContext, service: RunService): Promise<Response>
   return json(
     await service.stageInput({
       name: file.name,
+      // 客户端声明的 mediaType 仅保留形状，服务端按魔数与扩展名判定，不信任该值。
       ...(file.type === "" ? {} : { mediaType: file.type }),
       bytes,
     }),
