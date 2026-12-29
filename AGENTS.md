@@ -14,7 +14,7 @@ AgentFlow 研发智能体工作流编排服务的编排侧：只提供 HTTP API�
 
 ## 技能（已安装于 `.agents/skills/`）
 
-来源：`~/skills/af-dev-skill` v0.1（2026-10-23 整目录复制）。默认不手改正文，升级 = 覆盖同名目录，并在 `docs/history/decisions/` 记一条；2026-10-29 起本地试行「评审四档裁决」改动，与上游 v0.1 分叉，记录见 [`docs/history/decisions/2026-10-29-review-verdict-pilot.md`](docs/history/decisions/2026-10-29-review-verdict-pilot.md)，试点收口后决定回灌上游或回滚。2026-11-11 起另有「人工评审确认」术语统一，记录见 [`docs/history/decisions/2026-11-11-review-confirmation-terminology.md`](docs/history/decisions/2026-11-11-review-confirmation-terminology.md)。
+来源：`~/skills/af-dev-skill` v0.1；默认不手改正文，升级 = 覆盖同名目录，并在 `docs/history/decisions/` 记一条。本地已分叉两处并记录于 `docs/history/decisions/`：[`2026-10-29-review-verdict-pilot.md`](docs/history/decisions/2026-10-29-review-verdict-pilot.md)（评审四档裁决，试点收口后决定回灌上游或回滚）、[`2026-11-11-review-confirmation-terminology.md`](docs/history/decisions/2026-11-11-review-confirmation-terminology.md)（人工评审确认术语）。
 
 | 技能 | 何时加载 |
 |---|---|
@@ -28,7 +28,7 @@ AgentFlow 研发智能体工作流编排服务的编排侧：只提供 HTTP API�
 
 ## 本地工具链
 
-- Bun 随项目放在 `.local/bun/bun`（2026-11-03 实测 1.4.4，arm64）；`.local/` 已在 `.gitignore`，不入库。
+- Bun 随项目放在 `.local/bun/bun`（1.4.4）；`.local/` 已在 `.gitignore`，不入库。
 - 直接调用：`./.local/bun/bun --version`、`./.local/bun/bun run docs:check`。
 - `package.json` 脚本内部会再调 `bun`（如 `docs:check`、`quality:report`），需先 `export PATH="$PWD/.local/bun:$PATH"`，再执行 `bun run <script>`。
 
