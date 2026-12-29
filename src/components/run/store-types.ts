@@ -13,7 +13,7 @@ export const RUN_COLUMNS = `
   intent_markdown, harness_id, harness_ref_id, harness_name,
   client_id, instance_id, workspace_path, task_space_path, auto_confirm, state,
   outcome, queued_at, answered_at, continuation_at, current_node_id, result->>'finalMessage' as final_message,
-  result->'error' as error, archive_state, hidden, created_at as started_at,
+  result->'error' as error, archive_state, hidden, created_by, created_at as started_at,
   finished_at, created_at, updated_at`;
 
 export const NODE_COLUMNS = `
@@ -86,6 +86,9 @@ export type RunListQuery = {
   states?: RunState[];
   clientId?: string;
   workspacePath?: string;
+  q?: string;
+  createdFrom?: string;
+  createdTo?: string;
   sort?: RunListSort;
   hidden?: RunVisibility;
   limit: number;

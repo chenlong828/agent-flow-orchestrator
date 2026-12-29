@@ -1,5 +1,5 @@
 import type { Page, PageQuery, PreviewImageMediaType } from "../../core/kernel/index.ts";
-import type { TaskResult } from "../scheduler/index.ts";
+import type { TaskResult, TaskState } from "../scheduler/index.ts";
 import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
 
 export type RunState = "created" | "queued" | "running" | "waiting_confirm" | "waiting_resume" | "done";
@@ -80,6 +80,9 @@ export type RunNodeView = {
   finishedAt: string | null;
 };
 
+/** 发起方类型：created_by 与 trigger_execution 关联的只读判定结果。 */
+export type RunInitiatorType = "manual" | "trigger" | "unknown";
+
 export type RunSummary = {
   runId: string;
   /** 启动时工作流 ID；工作流可被删除，此 ID 仍保留用于筛选与追溯。 */
@@ -102,6 +105,34 @@ export type RunSummary = {
   finishedAt: string | null;
   /** 列表展示用单行预览，由 intent_markdown 清洗截断生成；完整原文只在 RunDetail.intentMarkdown。 */
   intentPreview: string;
+  /** 发起方类型：存在 trigger_execution 关联或 created_by='trigger' 为 trigger；非空 actor 为 manual；否则 unknown。 */
+  initiatorType: RunInitiatorType;
+  /** 原始 workflow_run.created_by；历史未记录为 null。 */
+  initiatorActor: string | null;
+  /** trigger_execution 关联命中的触发器 ID；无关联为 null。 */
+  triggerId: string | null;
+  /** 触发器当前名称；无关联或定义不存在为 null。 */
+  triggerName: string | null;
+  /** trigger_execution 关联命中的预定义任务 ID；无关联为 null。 */
+  predefinedTaskId: string | null;
+  /** 预定义任务当前名称；无关联或定义不存在为 null。 */
+  predefinedTaskName: string | null;
+  /** 总耗时毫秒（整数 ≥0）：终态取 finished_at - created_at，否则响应时刻 now - created_at。 */
+  durationMs: number;
+  /** 智能体运行耗时毫秒（整数 ≥0）；证据不足（如 requeue 未结算 attempt、历史 task 归属缺失）为 null。 */
+  agentRunMs: number | null;
+  /** 人工确认/等待耗时毫秒（整数 ≥0，含等待）；证据不足或早期恢复决策不可还原时为 null。 */
+  humanWaitMs: number | null;
+  /** 其余等待毫秒（整数 ≥0，差额）；agentRunMs/humanWaitMs 任一为 null 时为 null。 */
+  otherWaitMs: number | null;
+};
+
+/** RunSummary 的耗时只读派生结果（列表与详情同源）。 */
+export type RunTiming = {
+  durationMs: number;
+  agentRunMs: number | null;
+  humanWaitMs: number | null;
+  otherWaitMs: number | null;
 };
 
 export type RunDetail = RunSummary & {
@@ -147,6 +178,12 @@ export type RunQuery = {
   clientId?: string;
   /** 只返回规范化后等于该绝对路径的工作区运行；可单独使用。 */
   workspacePath?: string;
+  /** 提示词原文子串检索（已 trim、≤200 个 Unicode 码点）；按 intent_markdown 字面匹配。 */
+  q?: string;
+  /** 创建时间下界（入口层已校验的带时区 ISO-8601）；闭区间 created_at >= createdFrom。 */
+  createdFrom?: string;
+  /** 创建时间上界（入口层已校验的带时区 ISO-8601）；闭区间 created_at <= createdTo。 */
+  createdTo?: string;
   /** 缺省 created（created_at desc）；queue 表示当前工作区真实执行顺序。 */
   sort?: RunListSort;
   /** 缺省 visible，只返回未隐藏的运行。 */
@@ -484,6 +521,38 @@ export type RunRow = {
   finished_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  created_by: string | null;
+};
+
+/** 发起方关联行：trigger_execution 按 run_id 命中一条（防御多行时取最近一条）并取当前名称。 */
+export type RunInitiatorRow = {
+  run_id: string;
+  trigger_id: string;
+  trigger_name: string | null;
+  predefined_task_id: string;
+  predefined_task_name: string | null;
+};
+
+export type RunInitiatorLink = Omit<RunInitiatorRow, "run_id">;
+
+/** 耗时派生读取的 task 行（task 表的只读投影）。 */
+export type RunTimingTaskRow = {
+  id: string;
+  run_id: string | null;
+  node_id: string;
+  state: TaskState;
+  attempt: number;
+  created_at: Date | string;
+  finished_at: Date | string | null;
+  answered_at: Date | string | null;
+};
+
+/** 耗时派生读取的 task_attempt 行（task_attempt 表的只读投影）。 */
+export type RunTimingAttemptRow = {
+  task_id: string;
+  attempt: number;
+  dispatched_at: Date | string;
+  settled_at: Date | string | null;
 };
 
 export type RunNodeRow = {

@@ -5,6 +5,7 @@ import { graphOf, nodeById } from "./graph-checks.ts";
 import type { ErrorView } from "./internal.ts";
 import type {
   RunDetail,
+  RunInitiatorLink,
   RunNodePromptList,
   RunNodePromptView,
   RunNodeRow,
@@ -12,12 +13,14 @@ import type {
   RunRow,
   RunSummary,
   RunListSort,
+  RunTiming,
 } from "./types.ts";
 import type { RunRuntime } from "./runtime.ts";
 import { advanceAfterResult, applyResult } from "./results.ts";
 import { ensureAbsolutePath } from "./validate.ts";
 import { scheduleInstance } from "./run-queue.ts";
 import { toNodeView, toRunSummary } from "./store.ts";
+import { computeRunTiming } from "./run-timing.ts";
 
 function errorView(value: unknown): ErrorView {
   if (value === null || value === undefined) return null;
@@ -31,9 +34,14 @@ function errorView(value: unknown): ErrorView {
   };
 }
 
-function detailOf(run: RunRow, nodes: Parameters<typeof toNodeView>[0][]): RunDetail {
+function detailOf(
+  run: RunRow,
+  nodes: Parameters<typeof toNodeView>[0][],
+  initiator: RunInitiatorLink | undefined,
+  timing: RunTiming,
+): RunDetail {
   return {
-    ...toRunSummary(run),
+    ...toRunSummary(run, initiator, timing),
     graph: graphOf(run.graph_snapshot),
     workspacePath: run.workspace_path,
     taskSpacePath: run.task_space_path,
@@ -43,6 +51,82 @@ function detailOf(run: RunRow, nodes: Parameters<typeof toNodeView>[0][]): RunDe
     error: errorView(run.error),
     nodes: nodes.map(toNodeView),
   };
+}
+
+/** 一次批量读取本页 run 的触发来源关联，查询次数与页大小无关。 */
+async function initiatorsOf(
+  runtime: RunRuntime,
+  runIds: string[],
+): Promise<Map<string, RunInitiatorLink>> {
+  if (runIds.length === 0) return new Map();
+  const rows = await runtime.store.listRunInitiators(runtime.deps.db, runIds);
+  return new Map(rows.map((row) => [row.run_id, row]));
+}
+
+/**
+ * 一次批量读取本页 run 的 run_node/task/task_attempt 并派生耗时 4 字段：
+ * 查询次数固定（列表 +3 条批量查询；详情复用已加载 nodes，仅 +2 条），与页大小无关，无逐条 N+1。
+ * 同一响应内所有 run 共用同一个 now。详情传入已加载的 nodes 以避免重复查询。
+ */
+async function timingsOf(
+  runtime: RunRuntime,
+  rows: RunRow[],
+  now: Date,
+  preloadedNodes?: RunNodeRow[],
+): Promise<Map<string, RunTiming>> {
+  if (rows.length === 0) return new Map();
+  const runIds = rows.map((row) => row.id);
+  const nodes = preloadedNodes
+    ?? (await runtime.store.listRunTimingNodes(runtime.deps.db, runIds));
+  const anchorsByRun = new Map<string, Set<string>>();
+  const anchorTaskIds: string[] = [];
+  for (const node of nodes) {
+    if (node.task_id === null) continue;
+    const anchors = anchorsByRun.get(node.run_id) ?? new Set<string>();
+    anchors.add(node.task_id);
+    anchorsByRun.set(node.run_id, anchors);
+    anchorTaskIds.push(node.task_id);
+  }
+  const tasks = await runtime.store.listRunTimingTasks(
+    runtime.deps.db,
+    runIds,
+    [...new Set(anchorTaskIds)],
+  );
+  const attempts = await runtime.store.listRunTimingAttempts(
+    runtime.deps.db,
+    tasks.map((task) => task.id),
+  );
+  const nodesByRun = new Map<string, RunNodeRow[]>();
+  for (const node of nodes) {
+    const bucket = nodesByRun.get(node.run_id);
+    if (bucket === undefined) nodesByRun.set(node.run_id, [node]);
+    else bucket.push(node);
+  }
+  const tasksByRun = new Map<string, typeof tasks>();
+  for (const row of rows) {
+    const anchors = anchorsByRun.get(row.id) ?? new Set<string>();
+    tasksByRun.set(
+      row.id,
+      tasks.filter((task) => task.run_id === row.id || anchors.has(task.id)),
+    );
+  }
+  const timings = new Map<string, RunTiming>();
+  for (const row of rows) {
+    const runTasks = tasksByRun.get(row.id) ?? [];
+    const taskIds = new Set(runTasks.map((task) => task.id));
+    const runAttempts = attempts.filter((attempt) => taskIds.has(attempt.task_id));
+    timings.set(
+      row.id,
+      computeRunTiming({
+        run: row,
+        nodes: nodesByRun.get(row.id) ?? [],
+        tasks: runTasks,
+        attempts: runAttempts,
+        now,
+      }),
+    );
+  }
+  return timings;
 }
 
 /**
@@ -140,12 +224,16 @@ async function reconcileRun(runtime: RunRuntime, run: RunRow): Promise<boolean> 
 function normalizeListQuery(query: RunQuery): {
   clientId?: string;
   workspacePath?: string;
+  q?: string;
+  createdFrom?: string;
+  createdTo?: string;
   sort: RunListSort;
 } {
   const clientId = query.clientId === undefined ? undefined : ensureClientId(query.clientId);
   const workspacePath = query.workspacePath === undefined
     ? undefined
     : ensureAbsolutePath("workspacePath", query.workspacePath);
+  const q = query.q?.trim();
   const sort = query.sort ?? "created";
   if (sort === "queue") {
     if (clientId === undefined || workspacePath === undefined) {
@@ -163,6 +251,9 @@ function normalizeListQuery(query: RunQuery): {
   return {
     ...(clientId === undefined ? {} : { clientId }),
     ...(workspacePath === undefined ? {} : { workspacePath }),
+    ...(q === undefined || q === "" ? {} : { q }),
+    ...(query.createdFrom === undefined ? {} : { createdFrom: query.createdFrom }),
+    ...(query.createdTo === undefined ? {} : { createdTo: query.createdTo }),
     sort,
   };
 }
@@ -184,7 +275,11 @@ export function createQueries(runtime: RunRuntime) {
   return {
     async get(runId: string): Promise<RunDetail> {
       const run = await runtime.loadRun(runId);
-      return detailOf(run, await runtime.store.listNodes(runtime.deps.db, run.id));
+      const nodes = await runtime.store.listNodes(runtime.deps.db, run.id);
+      const initiators = await initiatorsOf(runtime, [run.id]);
+      const now = runtime.deps.clock.now();
+      const timings = await timingsOf(runtime, [run], now, nodes);
+      return detailOf(run, nodes, initiators.get(run.id), timings.get(run.id)!);
     },
 
     async listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList> {
@@ -215,12 +310,21 @@ export function createQueries(runtime: RunRuntime) {
         ...(normalized.workspacePath === undefined
           ? {}
           : { workspacePath: normalized.workspacePath }),
+        ...(normalized.q === undefined ? {} : { q: normalized.q }),
+        ...(normalized.createdFrom === undefined ? {} : { createdFrom: normalized.createdFrom }),
+        ...(normalized.createdTo === undefined ? {} : { createdTo: normalized.createdTo }),
         sort: normalized.sort,
         hidden: query.hidden ?? "visible",
         limit: page.limit,
         offset: page.offset,
       });
-      return { items: rows.map(toRunSummary), total, limit: page.limit, offset: page.offset };
+      const now = runtime.deps.clock.now();
+      const initiators = await initiatorsOf(runtime, rows.map((row) => row.id));
+      const timings = await timingsOf(runtime, rows, now);
+      const items = rows.map((row) =>
+        toRunSummary(row, initiators.get(row.id), timings.get(row.id)!),
+      );
+      return { items, total, limit: page.limit, offset: page.offset };
     },
 
     resumePending: () => resumePending(runtime),

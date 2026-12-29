@@ -3,14 +3,14 @@ layer: design
 module: run-orchestrator
 status: active
 component: CMP-run-orchestrator
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # `CMP-run-orchestrator` 组件规格
 
 > 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
@@ -68,6 +68,8 @@ updated: 2026-12-27
 - `run_node.session_id` 只来自被接受的 `P-02` 结果里的可选 `sessionId`，在节点结算的同一事务写入；结果未带、历史行与重启补结算保持 `null`，不回填、不推导。它只在运行期供排查/对接使用；session 代理通过 `run_node.session_id` 内部读取，**不进入 `RunNodeView` 或产品响应字段**。回退重跑默认取同节点上一轮行的 `session_id`、人工确认续跑取当前等待行的 `session_id` 作为 `TaskRequest.resumeSessionId`；来源为空视为不变量破坏，run 以 `session_missing` 失败，不新建 session。例外：回退重入节点快照中 `resetContextOnReentry === true` 时不读取/不携带上一轮 `resumeSessionId`，以新 session 派发且不因上一轮缺 session 失败（见 §4.4、§4.5）；确认点续跑与超时续跑不受该字段影响。
 - 文本上限：`intent_markdown` ≤ 256 KiB；组装后的 `prompt` 必须 ≤ `maxPromptBytes`（1 MiB），超限启动失败。
 - 列表预览 `intentPreview` 是 `intent_markdown` 的只读派生，不落库、不是第二真相；生成规则见 §4.11。
+- 列表提示词检索 `q`（`intent_markdown` 大小写不敏感字面子串，转义 `\`/`%`/`_`）、创建时间段 `createdFrom`/`createdTo`（`workflow_run.created_at` 按 UTC 闭区间）与发起方字段都是只读派生/过滤，不落库、不改写入路径、不新增索引或迁移；口径与校验见 §4.12。
+- 列表/详情耗时 4 字段（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`）由既有 `workflow_run`/`run_node`/`task`/`task_attempt` 时间戳只读派生，不落库、不迁移、不改写入路径；证据不足返回 `null`（不估算），列表按页批量查询固定 O(1) 额外查询；口径与边界见 §4.13。
 - **同一 `instance_id` 同一时刻最多一个 `running` run**（部分唯一索引兜底）；可以有多个 `queued` / `waiting_confirm` / `waiting_resume` run。`running` 表示该 run 已取得工作区执行位并把当前节点任务交给调度器，不等于 client 已经开跑。
 - `queued` 表示当前节点已就绪、等待工作区执行位；新启动 run、被答复后等待执行位的 run、因更高优先级让出的 run 都在其中。节点结算后选择顺序：`answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序），同类按 `queued_at`、run ID 兜底。节点一旦取得执行位就执行到结算，不因新答复中途让出。
 - `answered_at` 是人工答复（`decide`/`resumeNode`）生效时间；`continuation_at` 是当前 run 在节点结算后继续执行的时间；进入 `running` / 人工等待 / `done` 时清空三个队列字段。
@@ -174,9 +176,19 @@ type RunSummary = {
   archiveState: ArchiveState;
   hidden: boolean;             // 是否已从默认列表隐藏；不改变运行状态与产物
   createdAt: string;
-  startedAt: string | null;
+  startedAt: string | null;    // 创建时间别名（同 created_at）
   finishedAt: string | null;
   intentPreview: string;       // 列表展示用单行预览；≤160 个 Unicode 码点，空诉求为 ""
+  initiatorType: "manual" | "trigger" | "unknown"; // 发起方类型；必返非空
+  initiatorActor: string | null;       // 原始 created_by；历史未记录为 null
+  triggerId: string | null;            // trigger_execution 关联命中的触发器 ID
+  triggerName: string | null;          // 触发器当前名称；关联/定义缺失为 null
+  predefinedTaskId: string | null;     // trigger_execution 关联命中的预定义任务 ID
+  predefinedTaskName: string | null;   // 预定义任务当前名称；关联/定义缺失为 null
+  durationMs: number;                  // 总耗时毫秒（整数 ≥0）；终态 finished_at，进行中用 now
+  agentRunMs: number | null;           // 智能体运行毫秒；证据不足为 null
+  humanWaitMs: number | null;          // 人工确认/等待毫秒（含等待）；证据不足为 null
+  otherWaitMs: number | null;          // 其余等待毫秒 = max(0, durationMs - agentRunMs - humanWaitMs)；任一为 null 时 null
 };
 
 type RunListSort = "created" | "queue";
@@ -186,6 +198,9 @@ type RunQuery = {
   states?: RunState[];         // 多个状态取并集；缺省不按状态过滤
   clientId?: string;           // 只返回该执行节点 client 的运行
   workspacePath?: string;      // 只返回规范化后等于该绝对路径的工作区运行
+  q?: string;                  // 提示词子串（已 trim、≤200 码点）；匹配 intent_markdown
+  createdFrom?: string;        // 创建时间下界（入口层已校验带时区 ISO-8601）
+  createdTo?: string;          // 创建时间上界（入口层已校验带时区 ISO-8601）
   sort?: RunListSort;          // 缺省 created；queue 为当前工作区真实执行顺序
   hidden?: RunVisibility;      // 缺省 visible
   page: PageQuery;
@@ -326,13 +341,13 @@ type RunService = {
 | `decide` | confirm 决策 | `runId`、`nodeId`、`decision`、`comment`、`actor` | `RunDetail` | `NotFoundError`、`ValidationError`（状态不符/节点不是 confirm） | 同一 run 单飞；确认点冻结答复后进入 `queued`（`answered_at=now`），等待工作区执行位；`confirm` 节点按决策结算/推进；幂等：同决策重复提交返回当前详情 |
 | `resumeNode` | 超时节点续跑 | `runId`、`nodeId`、`actor` | `RunDetail` | `NotFoundError`、`InvalidStateError`（非 waiting_resume / 缺 task 或 session / 实例不可派发 / task 不可重开） | 同一 run 单飞；先校验 task 为 done(timeout)，节点进入 `queued`、run 进入 `queued`（`answered_at=now`）；取得执行位后再由 `scheduler.resumeTask` 重开同一 task；已 `dispatched` 或已排队幂等 |
 | `cancel` | 取消 run | `runId`、`actor` | `RunDetail` | `NotFoundError` | 幂等；节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，否则无任务取消；随后置 run 终态并触发工作区选择 |
-| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError`、`ValidationError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；支持 `clientId`/`workspacePath` 精确过滤；`sort=queue` 仅与两项过滤和 `running`/`queued` 状态一起使用，按真实执行顺序返回；`intentMarkdown` 只在详情返回，列表返回 `intentPreview` |
+| `get` / `list` | 读 run | `runId` / `RunQuery` | `RunDetail` / `Page<RunSummary>` | `NotFoundError`、`ValidationError` | 只读；`nodes` 按 `dispatchedAt`、`nodeId`、`visit` 排序；`list` 缺省 `hidden=visible`，多个 `state` 取并集；支持 `clientId`/`workspacePath` 精确过滤、`q` 提示词子串与 `createdFrom`/`createdTo` 创建时间段闭区间过滤；`sort=queue` 仅与 `clientId`/`workspacePath` 和 `running`/`queued` 状态一起使用，按真实执行顺序返回；`intentMarkdown` 只在详情返回，列表返回 `intentPreview`；列表/详情均返回发起方 6 字段与耗时 4 字段（按页批量查询，详情与列表同源） |
 | `listNodePrompts` | 读节点历次提示词 | `runId`、`nodeId` | `RunNodePromptList` | `RunNotFoundError`、`NotFoundError`（节点不在图快照） | 只读，不取 run 锁；经 `SchedulerPromptRead.listTaskPrompts({runId, nodeId})` 按 task 的 run 归属取 task，再按 `run_node` 当前 `task_id` 锚点归到 `visit` |
 | `setVisibility` | 批量隐藏/取消隐藏 | `RunVisibilityPatch` | `RunVisibilityResult` | `NotFoundError`（任一 runId 缺失）、`InvalidStateError`（隐藏含非 `done` 运行） | 单事务：`select ... for update` 全部目标行 → 校验缺失与状态 → 统一更新；任一不满足整批不写；重复设置幂等 |
 | `readSessionLog` | 读日志 | `runId`、`nodeId`、`visit`、`attempt` | 流 + 大小 或 `null` | 无 | 只读；`visit` 缺省取该节点最大 `visit`，`attempt` 缺省取该行最大 `attempt` |
 | `resumePending` | 重启对账 | 无 | `{resumed}` | 无 | 启动一次；扫描 `queued`/`running`/`waiting_confirm`；补结算已接受任务、保留队列字段并按实例触发选择 |
 
-- `list` 的过滤与排序：`clientId` 按内核 clientId 规则校验；`workspacePath` 复用启动时的绝对路径规范化（去尾斜杠、必须绝对、≤1024）；`clientId`/`workspacePath` 可与 `workflowId`/`state`/`hidden` 按 AND 叠加。`sort=queue` 要求同时存在 `clientId` 与 `workspacePath`，且 `state` 非空并只包含 `running`/`queued`；返回顺序为 `running` 在前，`queued` 按 `answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序）；不传 `sort` 保持 `created_at desc`。列表 DTO 不增加位置或工作区字段，位置由返回顺序推导。
+- `list` 的过滤与排序：`clientId` 按内核 clientId 规则校验；`workspacePath` 复用启动时的绝对路径规范化（去尾斜杠、必须绝对、≤1024）；`clientId`/`workspacePath` 可与 `workflowId`/`state`/`hidden`/`q`/`createdFrom`/`createdTo` 按 AND 叠加。`sort=queue` 要求同时存在 `clientId` 与 `workspacePath`，且 `state` 非空并只包含 `running`/`queued`；返回顺序为 `running` 在前，`queued` 按 `answered_at`（升序）→ `continuation_at`（降序）→ `queued_at`（升序）；不传 `sort` 保持 `created_at desc`。列表 DTO 不增加位置或工作区字段，位置由返回顺序推导。`q`/`createdFrom`/`createdTo` 的入口校验与 SQL 过滤见 §4.12。
 - `start` 的可运行性校验（按顺序）：工作流存在且图非空 → 恰好一个 `start` 与一个 `end` → 每节点 ≤1 条 seq 入/出边 → `review`/`confirm` 的回退边目标为祖先 → 专家矩阵（`start`/`agent`/`split`/`review`/`fanout`/`end` 必须绑专家且启用，`confirm` 不得绑专家）→ **不含 `split`/`fanout`**（返回 `ValidationError`，`details.field=graph.nodes[<i>].type`，`reason=unsupported_node_type`）。同一工作区可接受多个 run，不再校验单活跃 run。
 - `start` 登记实例：按 `(clientId, workspacePath)` 查已有实例并**复用**（`CMP-instance` 的 `getByBinding`），不存在才 `enroll` 新实例。一个工作区一个实例、可承载多个 run——`CMP-instance` 的「同 client 同 `workspacePath` 唯一」不变量不变；同一实例同时最多一个 `running` run，多个 run 排队/等待人工；工作区级任务失败只结算同一 run 的任务（其他 run 的任务保留，等自己被选中后执行）。复用时若命中 `retired` → 拒绝启动（`ValidationError`，`reason=instance_retired`）；实例保持 `active`，同工作区下一次启动照常派发。
 - `handleTaskResult` 的归属判定：`run_node.task_id = result.taskId` 命中 → 编排结算；未命中 → 委托 `scheduler.acceptResult` 并直接返回（兼容手工注入的临时任务，`jd.ts`）。结果接受时 run 已 `done`（如取消）→ 不再改变节点/run，只触发工作区选择。
@@ -595,6 +610,27 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 - 长度与格式是展示约束，不改变 `intentMarkdown` 的完整原文语义，也不新增错误码；过滤、分页、排序与 `total` 均不受影响。旧客户端忽略该字段；字段缺失时由 UI 显示占位，不回调详情做 N+1。
 - 生成函数是纯函数，位于 `src/components/run/intent-preview.ts`；预算是列表每条最多 160 个字符（最坏约 480 B UTF-8），不增加请求数。
 
+### 4.12 列表提示词检索、创建时间段与发起方派生（只读）
+
+- **入口校验**（`http-gateway` `API-44`）：`q` 重复传取最后值，`trim()` 后空串视为未提供；trim 后按 Unicode 码点计数超过 200 → `400 validation_error`（`details.field="q"`）。`createdFrom`/`createdTo` 重复传取最后值；必须匹配带显式时区（`Z` 或 `±HH:mm`）的 ISO-8601/RFC 3339 日期时间，并做有效日期（含闰年）、时刻（00–23/00–59/00–59）与合法时区偏移（最大 `+14:00`）校验；空串或任一非法 → `400 validation_error`（`details.field` 为对应参数）；两侧均合法且按纳秒精度比较 `createdFrom > createdTo` → `400 validation_error`（`details.field="createdTo"`）。校验在 `routes/run.ts#listRuns` 完成，`RunQuery` 携带已校验值；既有 `state`/`workflowId`/`clientId`/`workspacePath`/`sort`/`hidden`/`limit`/`offset` 语义与错误不变。
+- **SQL 过滤**（`store-run-read.ts#listRuns`）：`q` 使用 `intent_markdown ilike $n escape '\'`，参数 `%${escapeLike(q)}%`（复用 `core/kernel/sql.ts#escapeLike` 转义 `\`、`%`、`_`，参数化防注入）；`createdFrom` 为 `created_at >= $n::timestamptz`、`createdTo` 为 `created_at <= $n::timestamptz`（按 UTC 闭区间，数据库原生处理偏移与微秒）。与既有条件在同一 WHERE 按 AND 组合；`count(*)` 与分页查询共用条件与参数，`total` 为过滤后总数；默认排序 `created_at desc, id desc` 与 `sort=queue` 分支不变。不新增索引或迁移（`REQ-0105-OQ4`）。
+- **发起方派生**（`store-run-read.ts#listRunInitiators` + `store-view.ts#toRunSummary`）：`RUN_COLUMNS` 增加 `created_by`。触发器来源按当前页 `runIds` 一次批量查询 `trigger_execution`（`select distinct on (run_id)`，`order by run_id, started_at desc nulls last, id desc` 每 run 取 1 条）并 `left join trigger_definition`/`predefined_task` 取当前名称；查询次数固定为 1（与页大小无关），不放大行数、不修改 `count(*)`/分页，也不逐条查询或回调详情。
+- **判定**：存在 `trigger_execution.run_id = run.id` 关联或 `created_by='trigger'` → `initiatorType="trigger"`；否则 `created_by` 非空白 → `"manual"`；否则 `"unknown"`。`initiatorActor` 为原始 `created_by`（可 null，不做归一化）；`triggerId`/`predefinedTaskId` 仅在关联命中时返回；`triggerName`/`predefinedTaskName` 取当前名称，定义缺失或关联被级联删除时为 null（空字符串归一为 null；`created_by='trigger'` 仍判为 `trigger`）。重命名触发器/预定义任务后返回新名称（非启动快照）。触发器手动「立即执行」不写 `trigger_execution` 并以调用方 actor 发起，按 `manual` 展示且不伪造触发器名（已知限制）。
+- **详情与列表同源**：`queries.ts#get` 对 `runId` 调用同一批量查询（1 条），`detailOf` 复用 `toRunSummary(row, initiator, timing)`；`RunDetail` 继承同一组 6 字段。`GET /runs/{id}` 与 `API-44` 列表对同一 run 的发起方字段一致。
+
+### 4.13 列表/详情耗时派生（只读）
+
+- **字段与类型**：`RunSummary` 新增 `durationMs`（number，必返）、`agentRunMs`/`humanWaitMs`/`otherWaitMs`（number|null）；均为整数毫秒、非负并四舍五入；`RunDetail` 继承同字段。旧客户端忽略新字段，不回退旧语义。
+- **数据来源**：`workflow_run.created_at`/`finished_at`/`state`/`auto_confirm`/`answered_at`（仅 queued 窗口读取）、`run_node.node_type`/`state`/`task_id`/`error`/`pending_answer`/`dispatched_at`/`created_at`/`finished_at`、`task.run_id`/`node_id`/`state`/`attempt`/`created_at`/`finished_at`/`answered_at`、`task_attempt.task_id`/`attempt`/`dispatched_at`/`settled_at`；全部只读，不落库、不迁移、不改写入路径。
+- **派生模块与查询**：纯函数在 `src/components/run/run-timing.ts#computeRunTiming`，映射在 `store-view.ts#toRunSummary(row, initiator, timing)`；只读查询在 `store-run-read.ts#listRunTimingNodes`/`listRunTimingTasks`/`listRunTimingAttempts`。列表在一次 `count(*)` + 分页查询 + 发起方批量查询之后，按当前页 `runIds` 固定追加 3 条批量查询（`run_node`、`task`（`run_id ∈ runIds ∪ 锚点 task_id`）、`task_attempt`）；详情复用已加载的 `nodes`，固定追加 2 条（`task`、`task_attempt`）。查询次数与页大小/行数无关，不逐条调用详情（无 N+1）。同一响应只取一次 `now` 并传给所有 run。
+- **公式**：
+  - `durationMs = round(max(0, (state='done' ? finished_at : now) - created_at))`。
+  - `agentRunMs`：归属 task 集合 = `task.run_id = run.id` ∪ 该 run `run_node.task_id` 锚点；对每个 task 按 attempt 升序累计：已结算（`dispatched_at`/`settled_at` 均非空）加 `max(0, settled_at - dispatched_at)`；当前 attempt 且 `task.state='dispatched'` 且 `settled_at` 为空加 `max(0, now - dispatched_at)`；非当前 attempt 未结算（如 requeue 关闭）或 `dispatched` 却无当前 attempt 行 → 证据不完整，整字段 `null`。非 `confirm` 节点显示执行过（`state ∈ dispatched/waiting_confirm/waiting_resume/succeeded/rejected/failed` 或 `dispatched_at`/`task_id` 非空）但无任何可归属 task（含锚点缺失）→ `null`；无任何执行证据（如刚创建/排队）计 0；`confirm` 节点不派发 task，不计入。
+  - `humanWaitMs`：按 visit 聚合，任一区间证据缺失 → 整字段 `null`。① `confirm` 节点：忽略 `queued` 预建未到达行；`auto_confirm=true` 自动通过不计；否则 `wait_end = finished_at ?? (state='waiting_confirm' ? now : null)`，`wait_start = max(node.created_at, 该 run 其它节点中 finished_at ≤ wait_end 的最晚 finished_at)`，加 `max(0, wait_end - wait_start)`（修正回退重入预建 `created_at` 过早）。② 非 `confirm` 节点：同一 visit 按 `(created_at, id)` 排序的相邻 task `(prev, next)` 加 `max(0, next.answered_at - prev.finished_at)`；`waiting_confirm` 取最后 task 加 `max(0, now - last.finished_at)`；等待期间取消（节点 `failed` 且 `error.code='cancelled'`）加 `max(0, node.finished_at - last.finished_at)`。③ 超时等待继续：`k = task.attempt`，`settledPrior = attempt < k 且已结算`；`settledPrior.length ≥ 2` → `null`（早期恢复决策不可还原）；`k ≥ 2` 且 `settledPrior.length === 1` 加 `max(0, task.answered_at - settledPrior[0].settled_at)`；节点仍 `waiting_resume` 时取最后已结算 attempt 加 `max(0, now - lastSettled.settled_at)`（若同 task 有一次前序恢复，则两段累计）。④ 决策后等待工作区执行位窗口（节点 `queued` 且 run `queued`）：确认点答复冻结（`pending_answer` 非空）加 `max(0, run.answered_at - last.finished_at)`；超时续跑已决策未 reopen（`task_id` 非空、`pending_answer` 空）加 `max(0, run.answered_at - 最后已结算 attempt.settled_at)`，避免把决策后的排队误计入人工或丢失已截止的等待。
+  - `otherWaitMs`：`agentRunMs` 与 `humanWaitMs` 均非 null 时 `round(max(0, durationMs - agentRunMs - humanWaitMs))`（工作区排队、调度/派发、客户端取任务等待等），否则 `null`；所有区间下限 0，不出现负值。
+- **历史限制与 `null`**：requeue/未结算关闭的 attempt、≥2 次已结算前序 attempt（≥2 次超时恢复）、历史 `task.run_id` 缺失且非当前锚点、关键时间戳缺失时对应字段返回 `null`，不估算、不显示 0、不做历史回填。
+- **只读定位**：与 `intentPreview` 同属响应期只读派生，不新增字段落库、不新增事件表；查询次数与页大小无关。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -612,7 +648,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 禁止依赖：
 
 - `CMP-http-gateway`、`CMP-catalog`、`CMP-skill` 的写服务；
-- 直接读写 `task`/`instance`/`harness`/`expert`/`workflow` 表；
+- 直接读写 `task`/`instance`/`harness`/`expert`/`workflow` 表（§4.13 耗时只读派生按页批量只读 `task`/`task_attempt` 除外，不修改其写入语义）；
 - 在组件内拼 HTTP 响应、DTO、状态码；发起对 client 的网络请求；
 - 使用 Bun 文件 API（字节一律经 `FileStore`）。
 
@@ -646,6 +682,8 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 列表过滤/队列顺序 | `clientId`/`workspacePath` 组合与单条件、尾斜杠规范化、AND 过滤；`sort=queue` running 置顶、queued 按答复/延续/FIFO；非法组合 400；默认排序不变 |
 | 提示词历史 | `RunDetail.intentMarkdown` 与启动入参一致、列表不带；`listNodePrompts` 按 visit 与 createdAt 升序；确认点同一 visit 两条且初始下发不丢；回退 `visit+1`；同一 instance 重叠 run 按 `task.run_id` 不串；`confirm`/未派发节点空列表；图外节点 404；只读不写状态 |
 | 列表预览 | 列表每项 `intentPreview` 为单行纯文本且 ≤160 码点、不带完整 `intentMarkdown`；详情仍回完整原文且预览同源；Markdown 清洗、空/空白、超长截断、代理对/组合字符；多运行过滤/分页各自的预览与顺序、`total` 不变 |
+| 列表检索/时间段/发起方 | `q` 大小写不敏感字面子串、转义 `%`/`_`/`\`、trim 空视为未提供、200/201 码点边界与 `details.field="q"`；`createdFrom`/`createdTo` 格式/日期/时刻/时区校验、偏移等价、闭区间端点、单边、反向 `details.field="createdTo"`、与其它条件 AND、分页/`total`/默认排序与 `sort=queue` 不变；发起方 manual（`X-Actor`/默认 actor）、unknown（`created_by` null）、trigger（定时触发关联给出触发器/预定义任务名与 ID、重命名取当前名、关联缺失/级联删除回退 null）、手动触发执行按 manual、多 `trigger_execution` 行不放大行数；列表与详情同源；列表额外查询数与页大小无关（无 N+1） |
+| 列表耗时派生 | `durationMs` 进行中按统一 `now` 动态、终态按 `finished_at`；`agentRunMs` 按 `task_attempt` 累计（进行中当前 attempt、确认点续跑新 task、超时续跑多 attempt、回退重入新 visit；`confirm` 不计）；`humanWaitMs` 含 confirm 节点等待/`auto_confirm` 不计/回退重入 `wait_start` 修正、执行中确认点等待与取消、超时等待继续、≥2 次恢复 `null`；`otherWaitMs` 差额并下限 0；requeue 未结算/历史 task 归属缺失 → `null`，无执行证据 → 0；列表/详情同源且查询次数与页大小无关 |
 | prompt | 组成顺序固定；首轮含专家块，默认回退/确认续跑不含，开启重置的回退重入含专家块与 `[本次进入]`；`includeExpertBlock` 缺省行为不变；超 `maxPromptBytes` 不截断直接失败；`confirm` 不组装；agent/review 两段确认通道文案互斥 |
 
 ## 7 预算与运行

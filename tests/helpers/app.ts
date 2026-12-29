@@ -7,6 +7,7 @@ import {
   createHealth,
   systemClock,
   uuidv7Ids,
+  type DbHandle,
 } from "../../src/core/platform/index.ts";
 import {
   createHarnessAuthenticator,
@@ -73,12 +74,14 @@ export type TestContextOptions = {
   executorAuth?: "on" | "off";
   /** 测试时钟；缺省系统时钟。预定义任务/触发器用例可传入可推进的时钟。 */
   clock?: Clock;
+  /** 可选数据库包装器（如统计查询次数）；缺省使用测试基座库。 */
+  db?: DbHandle;
 };
 
 export async function createTestContext(
   options: TestContextOptions = {},
 ): Promise<TestContext> {
-  const db = await getTestDb();
+  const db = options.db ?? await getTestDb();
   const clock = options.clock ?? systemClock;
   const harnessRead = createHarnessRead({ db });
   const toolRead = createToolRead({ db });

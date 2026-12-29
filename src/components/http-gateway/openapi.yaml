@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.8
+  version: 0.6.10
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
     工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
@@ -1892,7 +1892,7 @@ paths:
       operationId: listRuns
       x-api-id: API-44
       x-component-method: run.list
-      description: 按工作流、运行状态、执行节点、工作区与可见性筛选；返回分页摘要（含提交内容单行预览 intentPreview），不含节点明细与完整诉求原文。缺省只返回未隐藏的运行；默认按 `created_at desc` 排序，`sort=queue` 可返回当前工作区的真实执行顺序。
+      description: 按工作流、运行状态、执行节点、工作区、可见性、提示词与创建时间段筛选；返回分页摘要（含提交内容单行预览 intentPreview、发起方 6 字段与耗时 4 字段），不含节点明细与完整诉求原文。缺省只返回未隐藏的运行；默认按 `created_at desc` 排序，`sort=queue` 可返回当前工作区的真实执行顺序；所有生效过滤条件按 AND 组合。
       parameters:
       - name: workflowId
         in: query
@@ -1928,6 +1928,33 @@ paths:
           minLength: 1
           maxLength: 1024
           example: /Users/example/project
+      - name: q
+        in: query
+        required: false
+        description: |
+          提示词（提交内容）检索：对 workflow_run.intent_markdown 原文做大小写不敏感的字面子串包含匹配（不解释 Markdown、不匹配清洗后的 intentPreview），转义 `\`、`%`、`_`；重复传取最后值，trim 后为空串视为未提供；trim 后最多 200 个 Unicode 码点，超限返回 400 validation_error（details.field="q"）。与其它过滤条件按 AND 组合。
+        schema:
+          type: string
+          maxLength: 200
+          example: 登录页
+      - name: createdFrom
+        in: query
+        required: false
+        description: |
+          运行创建时间下界（闭区间 created_at >= createdFrom）。必须是带显式时区（Z 或 ±HH:mm）的 ISO-8601/RFC 3339 日期时间并按 UTC 比较，例如 2026-12-28T07:20:00.000Z 或 2026-12-28T15:20:00+08:00；重复传取最后值；空串、缺时区、仅日期、无效日期/时刻/时区返回 400 validation_error（details.field="createdFrom"）。可与 createdTo 同时或单边使用，与其它过滤条件按 AND 组合。
+        schema:
+          type: string
+          format: date-time
+          example: "2026-12-28T00:00:00.000Z"
+      - name: createdTo
+        in: query
+        required: false
+        description: |
+          运行创建时间上界（闭区间 created_at <= createdTo）。格式与时区要求同 createdFrom，按 UTC 比较；重复传取最后值；空串或格式/日期/时区非法返回 400 validation_error（details.field="createdTo"）；两侧都合法且 createdFrom 晚于 createdTo 时返回 400 validation_error（details.field="createdTo"）。可与 createdFrom 同时或单边使用，与其它过滤条件按 AND 组合。
+        schema:
+          type: string
+          format: date-time
+          example: "2026-12-28T23:59:59.999Z"
       - name: sort
         in: query
         required: false
@@ -2007,7 +2034,7 @@ paths:
       operationId: getRun
       x-api-id: API-43
       x-component-method: run.get
-      description: 返回运行状态、当前节点、节点进度与归档状态。
+      description: 返回运行状态、当前节点、节点进度与归档状态；RunDetail 继承 RunSummary 的 intentPreview、发起方 6 字段与耗时 4 字段，并返回完整 intentMarkdown 等详情字段。
       responses:
         '200':
           description: 运行详情。
@@ -5921,6 +5948,16 @@ components:
       - startedAt
       - finishedAt
       - intentPreview
+      - initiatorType
+      - initiatorActor
+      - triggerId
+      - triggerName
+      - predefinedTaskId
+      - predefinedTaskName
+      - durationMs
+      - agentRunMs
+      - humanWaitMs
+      - otherWaitMs
       properties:
         runId:
           type: string
@@ -5975,7 +6012,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: 首节点派发时间。
+          description: 运行创建时间别名（与 createdAt 同值）；运行创建即开始。
         finishedAt:
           type: string
           format: date-time
@@ -5985,6 +6022,54 @@ components:
           type: string
           maxLength: 160
           description: 列表展示用单行预览，由 intent_markdown 清洗并截断生成；不保证是完整句子，完整原文见 RunDetail.intentMarkdown。最多 160 个 Unicode 码点（含末尾省略号）。
+        initiatorType:
+          type: string
+          enum:
+          - manual
+          - trigger
+          - unknown
+          description: 发起方类型：存在 trigger_execution 关联（按 run_id）或 created_by='trigger' 时为 trigger；否则 created_by 非空白为 manual；历史未记录（created_by 为 null/空白且无触发器关联）为 unknown。
+        initiatorActor:
+          type: string
+          nullable: true
+          description: 原始 workflow_run.created_by（不做归一化，可由 X-Actor 写入或被配置默认 actor 填充）；历史未记录为 null。
+        triggerId:
+          type: string
+          format: uuid
+          nullable: true
+          description: trigger_execution 关联命中的触发器 ID；无关联为 null。
+        triggerName:
+          type: string
+          nullable: true
+          description: 触发器当前名称（非启动时快照，重命名后随当前名称）；无关联或触发器定义不存在时为 null。
+        predefinedTaskId:
+          type: string
+          format: uuid
+          nullable: true
+          description: trigger_execution 关联命中的预定义任务 ID；无关联为 null。
+        predefinedTaskName:
+          type: string
+          nullable: true
+          description: 预定义任务当前名称（非启动时快照，重命名后随当前名称）；无关联或预定义任务不存在时为 null。
+        durationMs:
+          type: integer
+          minimum: 0
+          description: 总耗时（整数毫秒，非负）：终态按 finished_at - created_at，进行中按响应时刻 now - created_at 动态计算并四舍五入；列表与详情同源。
+        agentRunMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 智能体运行耗时（整数毫秒，非负，可 null）：归属该 run 的 task 的全部 task_attempt 派发到结算区间累计，进行中当前 attempt 计到响应时刻 now；多轮确认续跑的新 task、超时续跑各 attempt、回退重入各 visit 均计入，confirm 节点不计入。证据不足（如 requeue 未结算 attempt、历史 task 归属缺失或时间戳缺失）时为 null，不估算。
+        humanWaitMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 人工确认/等待耗时（整数毫秒，非负，可 null）：含 confirm 节点人工等待（auto_confirm=true 自动通过不计，回退重入按其它已完成节点 finished_at 修正起点）、执行中确认点等待（上次 task 结束到续跑 task.answered_at）、超时等待继续（上次 attempt 结算到 task.answered_at，进行中以响应时刻 now 计时）与进行中等待；证据不足或 ≥2 次已结算前序 attempt 不可还原时为 null。
+        otherWaitMs:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 其余等待耗时（整数毫秒，非负，可 null）：agentRunMs 与 humanWaitMs 均非 null 时按 max(0, durationMs - agentRunMs - humanWaitMs) 计算（工作区排队、调度/派发、客户端取任务等待等）；任一为 null 时为 null。
       description: 运行摘要，用于列表。
     RunDetail:
       allOf:

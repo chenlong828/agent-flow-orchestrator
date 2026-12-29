@@ -206,6 +206,93 @@ function parseRunVisibility(url: URL): RunVisibility {
   throw new ValidationError("hidden", "必须是 true、false 或 all");
 }
 
+const MAX_RUN_SEARCH_CODE_POINTS = 200;
+const ISO_DATETIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+type ParsedRunInstant = { iso: string; epochNanos: bigint };
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return leap ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/** 严格校验带时区的 ISO-8601/RFC 3339 日期时间，并按纳秒精度比较先后。 */
+function parseRunInstant(raw: string, field: string): ParsedRunInstant {
+  const match = ISO_DATETIME_PATTERN.exec(raw);
+  if (match === null) {
+    throw new ValidationError(
+      field,
+      "必须是带时区的 ISO-8601 日期时间（如 2026-12-28T07:20:00.000Z）",
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fraction = match[7] ?? "";
+  const zone = match[8]!;
+  const validDate = year >= 1
+    && month >= 1
+    && month <= 12
+    && day >= 1
+    && day <= daysInMonth(year, month)
+    && hour <= 23
+    && minute <= 59
+    && second <= 59;
+  if (!validDate) throw new ValidationError(field, "不是有效的日期时间");
+  let offsetSeconds = 0;
+  if (zone !== "Z") {
+    const sign = match[9] === "-" ? -1 : 1;
+    const offsetHour = Number(match[10]);
+    const offsetMinute = Number(match[11]);
+    const validOffset = offsetHour <= 14
+      && offsetMinute <= 59
+      && (offsetHour < 14 || offsetMinute === 0);
+    if (!validOffset) throw new ValidationError(field, "不是有效的时区偏移");
+    offsetSeconds = sign * (offsetHour * 3600 + offsetMinute * 60);
+  }
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day);
+  utc.setUTCHours(hour, minute, second, 0);
+  const epochSeconds = Math.floor(utc.getTime() / 1000) - offsetSeconds;
+  const fractionNanos = BigInt((fraction + "000000000").slice(0, 9));
+  return {
+    iso: raw,
+    epochNanos: BigInt(epochSeconds) * 1_000_000_000n + fractionNanos,
+  };
+}
+
+function parseRunSearch(url: URL): string | undefined {
+  const raw = queryValue(url, "q");
+  if (raw === undefined) return undefined;
+  const value = raw.trim();
+  if (value === "") return undefined;
+  if (Array.from(value).length > MAX_RUN_SEARCH_CODE_POINTS) {
+    throw new ValidationError("q", `不能超过 ${MAX_RUN_SEARCH_CODE_POINTS} 个字符`);
+  }
+  return value;
+}
+
+function parseRunCreatedRange(url: URL): { createdFrom?: string; createdTo?: string } {
+  const rawFrom = queryValue(url, "createdFrom");
+  const rawTo = queryValue(url, "createdTo");
+  const from = rawFrom === undefined ? undefined : parseRunInstant(rawFrom, "createdFrom");
+  const to = rawTo === undefined ? undefined : parseRunInstant(rawTo, "createdTo");
+  if (from !== undefined && to !== undefined && from.epochNanos > to.epochNanos) {
+    throw new ValidationError("createdTo", "createdTo 不能早于 createdFrom");
+  }
+  return {
+    ...(from === undefined ? {} : { createdFrom: from.iso }),
+    ...(to === undefined ? {} : { createdTo: to.iso }),
+  };
+}
+
 function parseVisibilityRunIds(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new ValidationError("runIds", "必须是非空数组");
@@ -229,12 +316,16 @@ async function listRuns(ctx: RouteContext, runService: RunService): Promise<Resp
   if (workflowId !== undefined) assertUuid(workflowId, "workflowId");
   const clientId = queryValue(ctx.url, "clientId");
   const workspacePath = queryValue(ctx.url, "workspacePath");
+  const q = parseRunSearch(ctx.url);
+  const createdRange = parseRunCreatedRange(ctx.url);
   const sort = parseRunSort(ctx.url);
   const page = await runService.list({
     ...(workflowId === undefined ? {} : { workflowId }),
     ...(states === undefined ? {} : { states }),
     ...(clientId === undefined ? {} : { clientId }),
     ...(workspacePath === undefined ? {} : { workspacePath }),
+    ...(q === undefined ? {} : { q }),
+    ...createdRange,
     ...(sort === undefined ? {} : { sort }),
     hidden: parseRunVisibility(ctx.url),
     page: parsePageQuery(ctx.url),

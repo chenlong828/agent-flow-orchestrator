@@ -1,14 +1,38 @@
 import { toIso, toIsoOrNull } from "../../core/kernel/index.ts";
 import { intentPreviewOf } from "./intent-preview.ts";
-import type { RunNodeRow, RunNodeView, RunRow, RunSummary } from "./types.ts";
+import type {
+  RunInitiatorLink,
+  RunInitiatorType,
+  RunNodeRow,
+  RunNodeView,
+  RunRow,
+  RunSummary,
+  RunTiming,
+} from "./types.ts";
 
 function parseJson<T>(value: T | string | null): T | null {
   if (value === null) return null;
   return typeof value === "string" ? (JSON.parse(value) as T) : value;
 }
 
+function nameOrNull(value: string | null | undefined): string | null {
+  return value === undefined || value === null || value === "" ? null : value;
+}
+
+/** 发起方只读判定：trigger_execution 关联或 created_by='trigger' → trigger；非空 actor → manual；否则 unknown。 */
+function initiatorTypeOf(actor: string | null, linked: boolean): RunInitiatorType {
+  if (linked || actor === "trigger") return "trigger";
+  if (actor !== null && actor.trim() !== "") return "manual";
+  return "unknown";
+}
+
 /** 列表摘要只含契约字段；workspace/task-space 等详情字段在详情响应里补。 */
-export function toRunSummary(row: RunRow): RunSummary {
+export function toRunSummary(
+  row: RunRow,
+  initiator: RunInitiatorLink | undefined,
+  timing: RunTiming,
+): RunSummary {
+  const actor = row.created_by ?? null;
   return {
     runId: row.id,
     workflowId: row.workflow_ref_id,
@@ -27,6 +51,16 @@ export function toRunSummary(row: RunRow): RunSummary {
     startedAt: toIsoOrNull(row.started_at),
     finishedAt: toIsoOrNull(row.finished_at),
     intentPreview: intentPreviewOf(row.intent_markdown),
+    initiatorType: initiatorTypeOf(actor, initiator !== undefined),
+    initiatorActor: actor,
+    triggerId: initiator?.trigger_id ?? null,
+    triggerName: nameOrNull(initiator?.trigger_name),
+    predefinedTaskId: initiator?.predefined_task_id ?? null,
+    predefinedTaskName: nameOrNull(initiator?.predefined_task_name),
+    durationMs: timing.durationMs,
+    agentRunMs: timing.agentRunMs,
+    humanWaitMs: timing.humanWaitMs,
+    otherWaitMs: timing.otherWaitMs,
   };
 }
 

@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -194,8 +194,8 @@ updated: 2026-12-27
 | ID | 方法 | 路径 | 用途 | 成功 |
 |---|---|---|---|---|
 | `API-42` | POST | `/workflows/{id}/runs` | 启动 run：校验可运行、校验 client 能力、绑定暂存初始资料、登记/复用实例、冻结图快照、进入工作区队列；空闲时选中并派发首节点 | 201 `{runId}` + Location |
-| `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态） | 200 `RunDetail` |
-| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`clientId`、`workspacePath`、`hidden` 过滤，`sort=queue` 可按当前工作区真实顺序排序，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview` | 200 `Page<RunSummary>` |
+| `API-43` | GET | `/runs/{id}` | run 详情（状态、当前节点、节点列表、归档状态；含 `RunSummary` 继承的发起方 6 字段与耗时 4 字段） | 200 `RunDetail` |
+| `API-44` | GET | `/runs` | run 列表；按 `workflowId`、可重复 `state`、`clientId`、`workspacePath`、`hidden`、提示词 `q`、创建时间段 `createdFrom`/`createdTo` 过滤，`sort=queue` 可按当前工作区真实顺序排序，`limit/offset` 分页；每项含提交内容单行预览 `intentPreview`、发起方 6 字段与耗时 4 字段 | 200 `Page<RunSummary>` |
 | `API-45` | POST | `/runs/{id}/cancel` | 取消 run；只取消目标 run 的任务；幂等 | 200 `RunDetail` |
 | `API-46` | POST | `/runs/{id}/nodes/{nodeId}/decision` | `confirm` 或 `confirmation_request` 确认点决策 `pass` / `reject` | 200 `RunDetail` |
 | `API-47` | GET | `/runs/{id}/nodes/{nodeId}/session-log` | 下载会话日志（gzip JSONL） | 200 + `Content-Encoding: gzip` |
@@ -221,6 +221,10 @@ updated: 2026-12-27
 - `API-44` 的 `hidden` 取 `true`/`false`/`all`，缺省 `false`（只返回未隐藏）；`state` 可重复传入取并集，单值写法保持兼容；`queued` 可作为状态过滤值。
 - `API-44` 新增可选 `clientId`/`workspacePath` 过滤：`workspacePath` 沿用启动时的绝对路径规范化（去尾斜杠、必须为绝对路径、≤1024），二者可单独或组合使用，并与 `workflowId`/`state`/`hidden` 按 AND 叠加。`sort=queue` 仅在同时提供 `clientId`、`workspacePath` 且 `state` 非空、只含 `running`/`queued` 时可用；先返回 `running`，`queued` 按已答复 → 当前运行延续 → 就绪 FIFO 排列。不新增 `RunSummary` 字段，UI 可按返回顺序显示位置；不传 `sort` 时保持 `created_at desc`。`API-61` 的 `hidden=true` 遇到任一非 `done` 运行返回 `409 invalid_state`（`details.reason=run_not_done`），任一 runId 不存在返回 `404`，两者都不部分写入；`runIds` 为空/超 200/重复/非 UUID 返回 `400`。
 - `API-44` 每项返回 `intentPreview`（单行纯文本、≤160 个 Unicode 码点，含末尾省略号），由 `workflow_run.intent_markdown` 清洗截断生成，不缓存、不落库；列表仍不带完整 `intentMarkdown`。详情的 `RunDetail` 因继承 `RunSummary` 同时带 `intentPreview` 与完整 `intentMarkdown`，两者同源；旧客户端可忽略新字段，新 UI 在字段缺失时显示占位，不回调详情做 N+1。
+- `API-44` 新增可选 `q`：对 `workflow_run.intent_markdown` 原文做大小写不敏感的字面子串包含匹配（`ILIKE '%…%' ESCAPE '\'`，转义 `\`、`%`、`_`；不解释 Markdown、不匹配清洗后的 `intentPreview`）。重复传取最后值，trim 后空串视为未提供；trim 后超过 200 个 Unicode 码点返回 `400 validation_error`（`details.field="q"`）。与其它过滤按 AND 组合，不改变默认排序、`limit/offset` 分页与 `total` 语义。
+- `API-44` 新增可选 `createdFrom`/`createdTo`：必须是带显式时区（`Z` 或 `±HH:mm`）的 ISO-8601/RFC 3339 日期时间（需有效日期、时刻与时区偏移），按 UTC 比较并以闭区间过滤 `workflow_run.created_at`（`created_at >= createdFrom`、`created_at <= createdTo`）；重复传取最后值，单边可独立生效。空串、缺时区、仅日期、无效日期/时刻/时区返回 `400 validation_error`（`details.field` 为对应参数）；两侧都合法且 `createdFrom > createdTo` 返回 `400 validation_error`（`details.field="createdTo"`，message 说明 `createdTo` 不能早于 `createdFrom`）。与其它过滤按 AND 组合；不按 `finishedAt`/`updatedAt` 过滤，不新增错误码、索引或迁移。
+- `API-44`/`API-43` 返回耗时只读派生 4 字段（整数毫秒、非负；`RunDetail` 继承）：`durationMs`（必返 number）、`agentRunMs`（number|null）、`humanWaitMs`（number|null）、`otherWaitMs`（number|null）。`durationMs = max(0, (state='done' ? finished_at : now) - created_at)`；`agentRunMs` 累计归属该 run 的 `task` 的全部 `task_attempt` 派发→结算区间（进行中当前 attempt 以响应时刻 `now` 计时；多轮确认续跑的新 task、超时续跑各 attempt、回退重入各 visit 均计入；`confirm` 节点不计入）；`humanWaitMs` 累计 confirm 节点人工等待（`auto_confirm=true` 自动通过不计、回退重入以其它已完成节点 `finished_at` 修正等待起点）、执行中确认点等待（上次 task 结束 → 续跑 task `answered_at`）、超时等待继续（上次 attempt 结算 → `task.answered_at`，进行中按 `now`）与进行中等待；`otherWaitMs` 仅在 `agentRunMs`/`humanWaitMs` 均非 null 时按 `max(0, durationMs - agentRunMs - humanWaitMs)` 计算（含工作区排队、调度/派发、客户端取任务等待等），否则 null。`confirm` 节点外的证据缺失（requeue 未结算 attempt、≥2 次超时恢复、历史 task 归属缺失、时间戳缺失）返回对应字段 `null`，不估算、不显示 0；同一响应所有 run 共用同一个 `now`；列表按当前页 `runIds` 批量读取 `run_node`/`task`/`task_attempt`（固定 O(1) 额外查询，无逐条详情 N+1），详情复用同一派生函数并返回一致字段；不落库、不迁移、不新增写入路径。
+- `API-44`/`API-43` 返回发起方只读派生 6 字段：`initiatorType`（`manual`/`trigger`/`unknown`，必返非空）、`initiatorActor`（原始 `workflow_run.created_by`，可 null）、`triggerId`/`triggerName`、`predefinedTaskId`/`predefinedTaskName`（可 null）。存在 `trigger_execution.run_id = workflow_run.id` 关联或 `created_by='trigger'` → `trigger`；否则 `created_by` 为非空白字符串 → `manual`；否则 `unknown`。`triggerName`/`predefinedTaskName` 经关联取触发器/预定义任务当前名称（非启动快照，重命名后随当前名称；绑定被级联删除或定义不存在时为 null，但 `created_by='trigger'` 仍判为 `trigger`）；同一 run 多个 `trigger_execution` 行按 `started_at desc nulls last, id desc` 取 1 条，列表页按 `runId` 批量映射，不放大行数、不产生逐条查询 N+1。触发器手动「立即执行」不写 `trigger_execution` 且写入调用方 actor，按 `manual` 展示（已知限制，不伪造触发器名）。
 - `API-42` 的 `intentMarkdown` 上限 256 KiB，超出 `400 validation_error`（`details.field=intent`）；`inputs` 0–8 项，引用 `staged` 且未过期的 `inputId`。
 - `API-57` 只接受 multipart 单文件，按魔数校验 PNG/JPEG/WebP/GIF；暂存不设 TTL，`API-58` 或启动绑定才消失。`API-58` 对已绑定项返回 `409 invalid_state`。`API-55/56` 只返回 `state=bound` 的项。
 - `API-47` 的 `visit`、`attempt` 为可选查询参数，缺省分别取该节点最大 `visit` 与该行最大 `attempt`；响应头带 `Content-Length` 与 `X-Checksum-Sha256`。
@@ -853,7 +857,7 @@ type PollRequest = {
 
 **`RunInputView`**（`API-55`/`API-57`）：`{inputId, name, mediaType, sizeBytes, sha256, createdAt}`；`API-56` 返回二进制原图。
 
-**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, hidden, createdAt, startedAt, finishedAt, intentPreview}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名；`hidden` 表示已从默认列表隐藏，不改变运行状态与产物；`intentPreview` 是启动诉求原文的单行纯文本预览（≤160 个 Unicode 码点，含省略号；空/空白诉求为 `""`），完整原文仍在 `RunDetail.intentMarkdown`。
+**`RunSummary`**（`API-44` 列表项）：`{runId, workflowId, workflowName, workflowRevision, harnessId, harnessName, clientId, instanceId, state, outcome, currentNodeId, archiveState, hidden, createdAt, startedAt, finishedAt, intentPreview, initiatorType, initiatorActor, triggerId, triggerName, predefinedTaskId, predefinedTaskName, durationMs, agentRunMs, humanWaitMs, otherWaitMs}`；`workflowId`/`harnessId` 是启动时历史 ID，资产删除后仍保留，`workflowName`/`harnessName` 是启动时冻结名；`hidden` 表示已从默认列表隐藏，不改变运行状态与产物；`createdAt` 是运行创建时间，`startedAt` 是 `created_at` 的创建时间别名（同值）；`intentPreview` 是启动诉求原文的单行纯文本预览（≤160 个 Unicode 码点，含省略号；空/空白诉求为 `""`），完整原文仍在 `RunDetail.intentMarkdown`；`initiatorType`/`initiatorActor` 与 `triggerId`/`triggerName`/`predefinedTaskId`/`predefinedTaskName` 是发起方只读派生字段（判定与关联口径见 §4.1.1，`initiatorType` 必返非空，其余可 null；触发器/预定义任务名称为当前名称，关联缺失为 null）；`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs` 是耗时只读派生字段（整数毫秒非负；`durationMs` 必返 number，其余 number|null；公式、边界与 `null` 语义见 §4.1.1，证据不足返回 `null` 不估算，`otherWaitMs` 为差额并下限 0）；`RunDetail` 经继承同时返回这些字段。
 
 **`RunDetail`**（`API-42`/`API-43`/`API-45`/`API-46`/`API-54` 响应）：`RunSummary` + `{graph, workspacePath, taskSpacePath, intentMarkdown, autoConfirm, finalMessage, error, nodes: RunNodeView[]}`；`graph` 是启动时冻结的 `WorkflowGraph`，工作流删除后仍可展示；`intentMarkdown` 是启动诉求原文（≤ 256 KiB），只在详情返回，列表不带；`intentPreview` 由 `RunSummary` 继承，与 `intentMarkdown` 同源。
 
