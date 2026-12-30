@@ -218,18 +218,19 @@ const workflowService = createWorkflowService({
   expertStatus: expertRead,
   guard,
 });
+const skillImportService = createSkillImportService({
+  db,
+  store: skillStore,
+  clock: systemClock,
+  ids: uuidv7Ids,
+  actor: config.actor,
+});
 const bundleService = createWorkflowBundleService({
   workflow: workflowService,
   experts: expertRead,
   expertService,
   skills: skillRead,
-  skillImport: createSkillImportService({
-    db,
-    store: skillStore,
-    clock: systemClock,
-    ids: uuidv7Ids,
-    actor: config.actor,
-  }),
+  skillImport: skillImportService,
   clock: systemClock,
   actor: config.actor,
 });
@@ -263,6 +264,7 @@ const app = createHttpApp({
   harnessService,
   toolService,
   skillDraftService,
+  skillImportService,
   expertService,
   workflowService,
   bundleService,

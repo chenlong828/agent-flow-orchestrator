@@ -18,7 +18,7 @@ updated: 2026-12-29
 
 ### 1.1 能力链与主流程
 
-1. **能力资产**：登记 Harness（执行节点目录）、工具、Skill（zip 包与草稿发布）与专家（人设 + 有序 Skill 装配）。
+1. **能力资产**：登记 Harness（执行节点目录）、工具、Skill（zip 包、草稿发布与单文件导入）与专家（人设 + 有序 Skill 装配）。
 2. **工作流定义**：保存并校验图（阶段、节点、边、布局与视口）；可导出/导入 DSL，或以整体包迁移工作流、专家与 Skill 原包。
 3. **启动运行**：以工作流、Harness、client 工作区绝对路径、启动诉求与可选初始资料（图片与通用附件）创建 run，启动时冻结图快照；按工作区登记/复用实例并进入运行队列。
 4. **节点推进**：run 取得工作区执行位后，把当前节点交给调度器；执行端通过 `P-01` 轮询取任务，在 client 工作区执行，经 `P-04` 上传会话日志后再经 `P-02` 交结果。
@@ -70,7 +70,7 @@ updated: 2026-12-29
 | `CMP-platform` | 提供数据库连接/事务、迁移、ID/时钟实现、健康检查、测试库与文件存储适配 | `schema_migrations`；存储根适配（无业务语义） | `kernel`、Bun、PostgreSQL |
 | `CMP-harness` | 维护 Harness 聚合的生命周期、标签与不变量；作为执行节点目录（`client_id` 绑定、`client_token` 凭据、`NodeDirectory` 与 `ExecutorAuthenticator` 端口实现） | `harness`、`harness_tag` | `platform`、`kernel` |
 | `CMP-tool` | 维护工具聚合、参数与 Harness 归属 | `tool`、`tool_param` | `platform`、`kernel` |
-| `CMP-skill` | 维护 Skill brief、包指针、草稿生命周期、`SKILL.md` 与整包读取；实现 `SkillPackageSource` 与 `SkillSlugReader` 端口 | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | `platform`、`kernel` |
+| `CMP-skill` | 维护 Skill brief、包指针、草稿生命周期、`SKILL.md` 与整包读取，并提供单文件 `SKILL.md` 导入 `importMarkdown`（`SKP-16`）；实现 `SkillPackageSource` 与 `SkillSlugReader` 端口 | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | `platform`、`kernel` |
 | `CMP-expert` | 维护专家聚合、职责范围、人设与有序 Skill 装配 | `expert`、`expert_persona`、`expert_skill` | `platform`、`kernel`（`SkillSlugReader` 端口） |
 | `CMP-workflow` | 维护工作流聚合、唯一当前定义、图校验与专家引用投影 | `workflow`、`workflow_definition`、`workflow_expert_ref` | `platform`、`kernel` |
 | `CMP-bundle` | 把工作流图、节点绑定专家与专家装配的 Skill 原包打成整体包，并按包重建资产 | 无 | `workflow`、`expert`、`skill`、`kernel`、`fflate` |
@@ -82,7 +82,7 @@ updated: 2026-12-29
 | `CMP-predefined-task` | 维护可复用预定义任务、触发器任务绑定、触发执行记录与运行启动；提供预定义任务引用读取 | `predefined_task`、`trigger_task`、`trigger_execution` | `platform`、`kernel`、`trigger`、`run`、`workflow`（读）、`harness`（读） |
 | `CMP-run-orchestrator` | 维护工作区运行队列与单次运行的编排：启动快照、节点推进、判定与回退、人工确认、取消、初始资料、制品登记与归档指令、运行文件/session 产品读，以及 Dashboard 只读统计聚合（`API-90`，§4.14） | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志；统计聚合对 `task`/`task_attempt`/`task_usage` 与资产快照表只读 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
 | `CMP-observability-client` | client 入站 HTTP 面的适配器（观测面 + 工作区文件面）：URL/token/SSRF/超时/流式与 DTO 映射 | 无 | `kernel`（端口）、`platform`（内存地址目录）、`harness`（client token 读）、fetch |
-| `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由与 Dashboard 统计端点 `API-90` | 无 | `catalog`、四类资产与工作流写服务、`run`（含统计聚合）、`scheduler`、`client-workspace`、`trigger`、`predefined-task`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
+| `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由、Dashboard 统计端点 `API-90` 与 Skill 单文件导入端点 `SKP-16` | 无 | `catalog`、四类资产与工作流写服务、`run`（含统计聚合）、`scheduler`、`client-workspace`、`trigger`、`predefined-task`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
 
 组件 ID 与目录：`CMP-*` 对应 `docs/design/components/<short-name>/spec.md`；任务表可用去掉 `CMP-` 的简称。`kernel`、`config`、`platform` 是三个独立组件，物理目录在 `src/core/{kernel,config,platform}`，`core` 只是容器，不是组件。组件文档状态见各自 `spec.md` 的 frontmatter；HTTP 端点的传输落点统一在 `CMP-http-gateway`，端点 → 组件方法的映射见 [`http-gateway/spec.md`](components/http-gateway/spec.md) §5.7。
 
@@ -214,7 +214,7 @@ config
 ## 6 外部 REST 契约
 
 - 基础路径：`/api/v1`；健康检查：`/healthz`（不在 `/api/v1` 下）。
-- 96 个产品业务端点（`x-api-count=96`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90`）；OpenAPI 当前 97 个 operation、71 个 path（含 `/healthz`）、版本 `0.6.11`。
+- 97 个产品业务端点（`x-api-count=97`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90` 与 Skill 单文件导入 `SKP-16`）；OpenAPI 当前 98 个 operation、72 个 path（含 `/healthz`）、版本 `0.6.12`。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`）不计入产品业务端点，契约见 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
 - 开发者文档：Swagger UI `/docs`、静态资源 `/docs/*`、OpenAPI `/openapi.yaml`；由 `CMP-http-gateway` 直接提供，不在 `docs/` 维护副本，不计入业务端点。
 - 通用约定：JSON 请求/响应；UUIDv7；ISO-8601 UTC 时间；列表响应 `{items,total,limit,offset}`；按资源 `revision` 的 `If-Match` 并发控制（缺失 428、旧版本 409）。没有登录鉴权与 CORS，只应监听本机或受控网络。

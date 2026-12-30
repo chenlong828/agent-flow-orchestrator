@@ -178,6 +178,96 @@ function requireFrontmatterValue(
   return value;
 }
 
+const IMPORT_SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const FRONTMATTER_DELIMITER = /^---[ \t]*$/;
+
+function unquoteImportScalar(value: string): string {
+  if (value.startsWith('"')) {
+    if (value.length < 2 || !value.endsWith('"')) {
+      throw new ValidationError("frontmatter", "frontmatter 双引号标量未闭合");
+    }
+    return value
+      .slice(1, -1)
+      .replace(/\\(["\\rn])/g, (_match, escaped: string) => {
+        if (escaped === "r") return "\r";
+        if (escaped === "n") return "\n";
+        return escaped;
+      });
+  }
+  if (value.startsWith("'")) {
+    throw new ValidationError(
+      "frontmatter",
+      "frontmatter 值只支持双引号标量或未加引号单行标量",
+    );
+  }
+  return value;
+}
+
+/**
+ * 单文件 SKILL.md 导入的宽容解析：仅用于导入路径；已存包读取仍走严格的 `parseSkillMarkdown`。
+ * 接受 BOM、CRLF、双引号或未加引号单行标量，`version` 缺省 `v1.0`，未知键与重复键拒绝。
+ */
+export function parseSkillMarkdownImport(markdown: string): ParsedSkillMarkdown {
+  const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown;
+  const normalized = withoutBom.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  if (!FRONTMATTER_DELIMITER.test(lines[0] ?? "")) {
+    throw new ValidationError("SKILL.md", "缺少 frontmatter");
+  }
+  let closeIndex = -1;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (FRONTMATTER_DELIMITER.test(lines[index] ?? "")) {
+      closeIndex = index;
+      break;
+    }
+  }
+  if (closeIndex === -1) {
+    throw new ValidationError("SKILL.md", "frontmatter 未闭合");
+  }
+
+  const values = new Map<string, string>();
+  for (const line of lines.slice(1, closeIndex)) {
+    if (line.trim() === "") continue;
+    const separator = line.indexOf(":");
+    if (separator <= 0) {
+      throw new ValidationError("frontmatter", `无法解析行：${line}`);
+    }
+    const key = line.slice(0, separator).trim();
+    if (!["name", "description", "version"].includes(key)) {
+      throw new ValidationError("frontmatter", `不允许的键：${key}`);
+    }
+    if (values.has(key)) {
+      throw new ValidationError("frontmatter", `重复的键：${key}`);
+    }
+    values.set(key, unquoteImportScalar(line.slice(separator + 1).trim()));
+  }
+
+  const name = values.get("name");
+  if (name === undefined) throw new ValidationError("frontmatter", "缺少 name");
+  const description = values.get("description");
+  if (description === undefined) {
+    throw new ValidationError("frontmatter", "缺少 description");
+  }
+  const version = values.get("version") ?? "v1.0";
+  if (!VERSION.test(version)) {
+    throw new ValidationError("version", `版本号不合法：${version}`);
+  }
+  if (name.length < 1 || name.length > 64 || !IMPORT_SLUG_PATTERN.test(name)) {
+    throw new ValidationError("name", "必须是 kebab-case（示例 workflow-init）");
+  }
+  const trimmedDescription = description.trim();
+  if (trimmedDescription.length < 1 || trimmedDescription.length > 400) {
+    throw new ValidationError("description", "长度必须在 1 到 400 之间");
+  }
+
+  const body = lines
+    .slice(closeIndex + 1)
+    .join("\n")
+    .replace(/^\n+/, "")
+    .replace(/\n+$/, "");
+  return { name, description: trimmedDescription, version, body };
+}
+
 export function parseSkillMarkdown(markdown: string): ParsedSkillMarkdown {
   const first = markdown.indexOf("\n");
   if (first === -1 || markdown.slice(0, first) !== "---") {

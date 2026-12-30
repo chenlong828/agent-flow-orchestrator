@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.11
+  version: 0.6.12
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
     工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、Dashboard 只读统计、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
@@ -12,7 +12,7 @@ info:
     `spec.md` 是契约权威版本；若两者冲突，以 `spec.md` 为准。
 
     通用约定：
-    - `x-api-count` 统计产品业务端点（96 个），不含 `/healthz`；本文件共 97 个 operation、71 个 path。
+    - `x-api-count` 统计产品业务端点（97 个），不含 `/healthz`；本文件共 98 个 operation、72 个 path。
     - 请求/响应为 `application/json; charset=utf-8`；ID 为 UUIDv7；时间为 ISO-8601 UTC。
     - 列表响应为 `{items,total,limit,offset}`；`limit` 默认 50、上限 200。
     - 启停、删除、专家装配、工作流保存定义、已有 Skill 草稿保存需带 `If-Match: "<revision>"`；缺少为 428，旧版本为 409。工作流复制/导入/校验不需要 `If-Match`。
@@ -20,7 +20,7 @@ info:
     - 无登录/鉴权；`X-Actor` 仅用于显示，不是身份。请求可带 `X-Request-Id`，响应可回显。无 CORS 配置。
   x-source-spec: docs/design/components/http-gateway/spec.md
   x-contract-status: current
-  x-api-count: 96
+  x-api-count: 97
   license:
     name: Internal use only
   x-runtime-asset: true
@@ -606,6 +606,78 @@ paths:
                 "$ref": "#/components/schemas/SkillList"
         '400':
           "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/InternalError"
+        '503':
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/api/v1/skills/import":
+    parameters:
+    - "$ref": "#/components/parameters/Actor"
+    - "$ref": "#/components/parameters/RequestId"
+    post:
+      tags:
+      - Skill
+      summary: SKP-16 导入单个 SKILL.md 创建 Skill
+      operationId: importSkillMarkdown
+      x-api-id: SKP-16
+      x-component-method: skill.importMarkdown
+      description: |
+        导入单个 `SKILL.md`（multipart/form-data，`file` 字段为原始字节，文件名与扩展名不参与校验）创建新 Skill。
+        文件须为 UTF-8 且原始字节与生成 `SKILL.md` 均不超过 16384 字节；frontmatter 仅允许 `name`/`description`/`version` 三键，接受双引号或未加引号单行标量、CRLF 与 BOM，`version` 缺省 `v1.0`，未知键与重复键拒绝；正文允许为空。
+        必填 `categoryCode` 须为既有分类；可选 `name`/`slug`/`description` 覆盖非空白时优先于 frontmatter，否则回落 frontmatter（展示名默认取 frontmatter `name`）；`tags` 为可重复字段，按序 trim 去重。
+        仅新建：不修改/覆盖已有 Skill、不自动加后缀；名称或系统标识冲突返回 409 `name_conflict`（`details.field` 区分 `name`/`slug`）；默认启用、revision=1，生成仅含 `SKILL.md` 的包；参数/解析/分类/构建失败或落库失败均清理新包，不留下孤儿记录。
+        成功返回 201、`Location: /api/v1/skills/{id}` 与导入结果 DTO；需要详情再 `GET /skills/{id}`。非 POST 方法返回 404。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              - categoryCode
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 单个 SKILL.md 原始字节；文件名与扩展名不参与校验。
+                categoryCode:
+                  type: string
+                  description: 分类代码，必须存在于 skill_category；缺失/空白/超长/不存在返回 400。
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: 标签；以 multipart 同名重复字段提交，按出现顺序 trim 去重；无字段为空数组。
+                name:
+                  type: string
+                  description: 可选展示名覆盖（1–80 字）；缺失或空白回落 frontmatter name。
+                slug:
+                  type: string
+                  description: 可选系统标识覆盖（kebab-case 1–64）；缺失或空白回落 frontmatter name。
+                description:
+                  type: string
+                  description: 可选描述覆盖（1–400 字）；缺失或空白回落 frontmatter description。
+      responses:
+        '201':
+          description: 导入成功；创建新 Skill 与仅含 SKILL.md 的包。
+          headers:
+            Location:
+              description: 新 Skill 地址，形如 /api/v1/skills/{id}。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SkillImportResult"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        '422':
+          "$ref": "#/components/responses/UnprocessableEntity"
         '500':
           "$ref": "#/components/responses/InternalError"
         '503':
@@ -4799,6 +4871,44 @@ components:
           format: date-time
           description: 更新时间，ISO-8601 UTC
       description: Skill 保存结果；需要详情时再 GET /skills/{id}。
+    SkillImportResult:
+      type: object
+      required:
+      - id
+      - revision
+      - name
+      - slug
+      - version
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 新 Skill ID（UUIDv7）
+        revision:
+          type: integer
+          minimum: 1
+          description: 新 Skill 的 revision，恒为 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 有效展示名；覆盖值优先，否则取 frontmatter name
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+          description: 有效系统标识；覆盖值优先，否则取 frontmatter name；同时是生成 SKILL.md 的 frontmatter name
+        version:
+          type: string
+          pattern: "^v[0-9]+\\.[0-9]+$"
+          description: 保留的 frontmatter 版本；缺省 v1.0
+        updatedAt:
+          type: string
+          format: date-time
+          description: 创建时间，ISO-8601 UTC
+      description: 单个 SKILL.md 导入结果；需要详情时再 GET /skills/{id}。
     SkillList:
       type: object
       required:
@@ -8841,13 +8951,13 @@ components:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
     UnsupportedMediaType:
-      description: 草稿附件上传不是 `multipart/form-data`（`unsupported_media_type`），或 client 返回文件类型不受支持（`unsupported_file`）。
+      description: 草稿附件上传或 Skill 导入不是 `multipart/form-data`（`unsupported_media_type`），或 client 返回文件类型不受支持（`unsupported_file`）。
       content:
         application/json:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
     UnprocessableEntity:
-      description: 生成的 `SKILL.md` 超过 16384 字节；`error.code=skill_md_too_large`，带 `limitBytes` 与 `actualBytes`。
+      description: 生成的或导入的 `SKILL.md` 超过 16384 字节；`error.code=skill_md_too_large`，带 `limitBytes` 与 `actualBytes`。
       content:
         application/json:
           schema:

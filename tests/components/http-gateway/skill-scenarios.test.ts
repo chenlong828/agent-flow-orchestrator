@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { call, createTestContext, withRevision, type TestContext } from "../../helpers/app.ts";
 import {
+  buildSkillPackage,
   parseSkillMarkdown,
   readSkillPackage,
 } from "../../../src/components/skill/package.ts";
@@ -79,6 +80,125 @@ async function downloadSkill(id: string, headers: Record<string, string> = {}) {
   return ctx.app(
     new Request(`${basePath()}/api/v1/skills/${id}/download`, { headers }),
   );
+}
+
+type SkillImportOptions = {
+  markdown?: string | Uint8Array;
+  fileName?: string;
+  categoryCode?: string | null;
+  tags?: string[];
+  name?: string;
+  slug?: string;
+  description?: string;
+  omitFile?: boolean;
+  secondFile?: boolean;
+  unknownFields?: Record<string, string>;
+};
+
+const encoder = new TextEncoder();
+
+function toBlobPart(value: string | Uint8Array): BlobPart {
+  if (typeof value === "string") return value;
+  const copy = new Uint8Array(value.byteLength);
+  copy.set(value);
+  return copy.buffer as ArrayBuffer;
+}
+
+function importForm(options: SkillImportOptions = {}): FormData {
+  const form = new FormData();
+  if (!options.omitFile) {
+    const markdown = options.markdown ?? [
+      "---",
+      "name: imported-skill",
+      "description: 从外部单文件导入的技能",
+      "---",
+      "## 适用场景",
+      "",
+      "从单文件导入。",
+    ].join("\n");
+    form.set(
+      "file",
+      new File([toBlobPart(markdown)], options.fileName ?? "SKILL.md", {
+        type: "text/markdown",
+      }),
+    );
+    if (options.secondFile) {
+      form.append(
+        "file",
+        new File(["second"], "second-SKILL.md", { type: "text/markdown" }),
+      );
+    }
+  }
+  if (options.categoryCode !== null) {
+    form.set("categoryCode", options.categoryCode ?? "coding");
+  }
+  for (const tag of options.tags ?? []) form.append("tags", tag);
+  if (options.name !== undefined) form.set("name", options.name);
+  if (options.slug !== undefined) form.set("slug", options.slug);
+  if (options.description !== undefined) form.set("description", options.description);
+  for (const [key, value] of Object.entries(options.unknownFields ?? {})) {
+    form.set(key, value);
+  }
+  return form;
+}
+
+async function postSkillImport(
+  options: SkillImportOptions = {},
+  headers: Record<string, string> = {},
+) {
+  return ctx.app(
+    new Request(`${basePath()}/api/v1/skills/import`, {
+      method: "POST",
+      headers: new Headers(headers),
+      body: importForm(options),
+    }),
+  );
+}
+
+async function importResponse(
+  options: SkillImportOptions = {},
+  headers: Record<string, string> = {},
+) {
+  const response = await postSkillImport(options, headers);
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : (JSON.parse(text) as any),
+    headers: response.headers,
+  };
+}
+
+function expectHttpError(
+  response: { status: number; body: any },
+  status: number,
+  code: string,
+  message: string,
+  details?: unknown,
+): void {
+  expect(response.status).toBe(status);
+  expect(response.body.error.code).toBe(code);
+  expect(response.body.error.message).toBe(message);
+  if (details === undefined) {
+    expect(response.body.error.details).toBeUndefined();
+  } else {
+    expect(response.body.error.details).toEqual(details);
+  }
+}
+
+async function readDocument(id: string): Promise<{ text: string; etag: string | null }> {
+  const response = await ctx.app(
+    new Request(`${basePath()}/api/v1/skills/${id}/document`),
+  );
+  expect(response.status).toBe(200);
+  return { text: await response.text(), etag: response.headers.get("etag") };
+}
+
+async function readDownloadedPackage(id: string) {
+  const response = await downloadSkill(id);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("application/zip");
+  const entries = readSkillPackage(new Uint8Array(await response.arrayBuffer()));
+  return { response, entries };
 }
 
 beforeAll(async () => {
@@ -440,5 +560,638 @@ describe("SCN-0003 Skill 检索与供给", () => {
     const list = await call(ctx.app, "GET", "/api/v1/skills?q=不存在的技能");
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(0);
+  });
+});
+
+describe("Skill 单文件 SKILL.md 导入", () => {
+  test("TC-SKL-005 单文件 SKILL.md 导入：宽容解析新建并生成仅含 SKILL.md 的包与详情/下载", async () => {
+    const markdown = [
+      "---",
+      "name: imported-skill",
+      "description: 从外部单文件导入的技能",
+      "---",
+      "## 适用场景",
+      "",
+      "从单文件导入。",
+    ].join("\n");
+    const response = await importResponse(
+      {
+        markdown,
+        fileName: "upload.bin",
+        tags: ["规范", "导入", "规范"],
+        unknownFields: { enabled: "false" },
+      },
+      { "x-actor": "importer" },
+    );
+    expect(response.status).toBe(201);
+    expect(Object.keys(response.body).sort()).toEqual(
+      ["id", "name", "revision", "slug", "updatedAt", "version"].sort(),
+    );
+    expect(response.body).toMatchObject({
+      revision: 1,
+      name: "imported-skill",
+      slug: "imported-skill",
+      version: "v1.0",
+    });
+    expect(response.body.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.body.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    expect(response.headers.get("location")).toBe(
+      `/api/v1/skills/${response.body.id}`,
+    );
+
+    const actor = await ctx.db.one<{ created_by: string; updated_by: string }>(
+      "select created_by, updated_by from skill where id = $1",
+      [response.body.id],
+    );
+    expect(actor).toEqual({ created_by: "importer", updated_by: "importer" });
+
+    const detail = await call(ctx.app, "GET", `/api/v1/skills/${response.body.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      id: response.body.id,
+      name: "imported-skill",
+      slug: "imported-skill",
+      categoryCode: "coding",
+      categoryLabel: "编码",
+      description: "从外部单文件导入的技能",
+      version: "v1.0",
+      enabled: true,
+      tags: ["规范", "导入"],
+      usedByCount: 0,
+      revision: 1,
+      body: "## 适用场景\n\n从单文件导入。\n",
+    });
+    expect(detail.body.files).toEqual([
+      { path: "SKILL.md", size: expect.any(Number), readOnly: true },
+    ]);
+
+    const document = await readDocument(response.body.id);
+    expect(document.etag).toBe('"1"');
+    expect(document.text).toBe(
+      [
+        "---",
+        'name: "imported-skill"',
+        'description: "从外部单文件导入的技能"',
+        'version: "v1.0"',
+        "---",
+        "## 适用场景",
+        "",
+        "从单文件导入。",
+        "",
+      ].join("\n"),
+    );
+    expect(parseSkillMarkdown(document.text)).toEqual({
+      name: "imported-skill",
+      description: "从外部单文件导入的技能",
+      version: "v1.0",
+      body: "## 适用场景\n\n从单文件导入。\n",
+    });
+
+    const downloaded = await readDownloadedPackage(response.body.id);
+    expect(downloaded.response.headers.get("content-disposition")).toContain(
+      "imported-skill-v1.0.zip",
+    );
+    expect(downloaded.entries.map((entry) => entry.path)).toEqual(["SKILL.md"]);
+    expect(new TextDecoder().decode(downloaded.entries[0]!.data)).toBe(
+      document.text,
+    );
+
+    const draft = await createDraft(response.body.id);
+    expect(draft).toMatchObject({
+      skillId: response.body.id,
+      baseRevision: 1,
+      baseVersion: "v1.0",
+    });
+    expect(draft.files.map((file) => file.path)).toEqual(["SKILL.md"]);
+    const saved = await saveDraft(
+      draft.id,
+      {
+        name: "导入后编辑",
+        description: "编辑后的描述",
+        tags: ["编辑"],
+        body: "## 编辑\n\n新正文\n",
+      },
+      1,
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      id: response.body.id,
+      revision: 2,
+      version: "v1.1",
+    });
+    const edited = await call(ctx.app, "GET", `/api/v1/skills/${response.body.id}`);
+    expect(edited.body).toMatchObject({
+      name: "导入后编辑",
+      slug: "imported-skill",
+      description: "编辑后的描述",
+      version: "v1.1",
+      revision: 2,
+      tags: ["编辑"],
+      body: "## 编辑\n\n新正文\n",
+    });
+    const editedDocument = await readDocument(response.body.id);
+    expect(editedDocument.etag).toBe('"2"');
+    expect(parseSkillMarkdown(editedDocument.text)).toMatchObject({
+      name: "imported-skill",
+      description: "编辑后的描述",
+      version: "v1.1",
+      body: "## 编辑\n\n新正文\n",
+    });
+    const editedDownload = await readDownloadedPackage(response.body.id);
+    expect(editedDownload.entries.map((entry) => entry.path)).toEqual(["SKILL.md"]);
+    expect(editedDownload.response.headers.get("content-disposition")).toContain(
+      "imported-skill-v1.1.zip",
+    );
+  });
+
+  test("TC-SKL-006 导入覆盖字段、版本保留与缺省 v1.0、标签与分类校验", async () => {
+    const versioned = await importResponse({
+      markdown: [
+        "---",
+        'name: "fm-skill"',
+        'description: "fm 描述"',
+        'version: "v2.3"',
+        "---",
+        "## 正文",
+        "内容",
+      ].join("\n"),
+      categoryCode: "review",
+      tags: [" 规范 ", "导入", "规范"],
+      name: "  覆盖展示名  ",
+      slug: "override-skill",
+      description: " 覆盖描述 ",
+    });
+    expect(versioned.status).toBe(201);
+    expect(versioned.body).toMatchObject({
+      revision: 1,
+      name: "覆盖展示名",
+      slug: "override-skill",
+      version: "v2.3",
+    });
+    const versionedDetail = await call(
+      ctx.app,
+      "GET",
+      `/api/v1/skills/${versioned.body.id}`,
+    );
+    expect(versionedDetail.body).toMatchObject({
+      name: "覆盖展示名",
+      slug: "override-skill",
+      description: "覆盖描述",
+      version: "v2.3",
+      categoryCode: "review",
+      categoryLabel: "审视",
+      tags: ["规范", "导入"],
+      body: "## 正文\n内容\n",
+    });
+    const versionedDocument = await readDocument(versioned.body.id);
+    expect(versionedDocument.text).toBe(
+      [
+        "---",
+        'name: "override-skill"',
+        'description: "覆盖描述"',
+        'version: "v2.3"',
+        "---",
+        "## 正文",
+        "内容",
+        "",
+      ].join("\n"),
+    );
+
+    const fallback = await importResponse({
+      markdown: [
+        "---",
+        "name: fallback-skill",
+        "description: 回落描述",
+        "---",
+      ].join("\n"),
+      categoryCode: "docs",
+      name: "   ",
+      slug: "   ",
+      description: "   ",
+    });
+    expect(fallback.status).toBe(201);
+    expect(fallback.body).toMatchObject({
+      revision: 1,
+      name: "fallback-skill",
+      slug: "fallback-skill",
+      version: "v1.0",
+    });
+    const fallbackDetail = await call(
+      ctx.app,
+      "GET",
+      `/api/v1/skills/${fallback.body.id}`,
+    );
+    expect(fallbackDetail.body).toMatchObject({
+      name: "fallback-skill",
+      slug: "fallback-skill",
+      description: "回落描述",
+      version: "v1.0",
+      categoryCode: "docs",
+      categoryLabel: "文档",
+      tags: [],
+      body: "",
+    });
+    const fallbackDocument = await readDocument(fallback.body.id);
+    expect(parseSkillMarkdown(fallbackDocument.text)).toMatchObject({
+      name: "fallback-skill",
+      description: "回落描述",
+      version: "v1.0",
+      body: "",
+    });
+
+    const valid = "---\nname: error-skill\ndescription: 错误映射\n---\n## 正文";
+    const cases: [SkillImportOptions, number, string, string, unknown][] = [
+      [
+        { markdown: valid, categoryCode: null },
+        400,
+        "validation_error",
+        "字段 categoryCode 不合法：长度必须在 1 到 50 之间",
+        { field: "categoryCode", reason: "长度必须在 1 到 50 之间" },
+      ],
+      [
+        { markdown: valid, categoryCode: "   " },
+        400,
+        "validation_error",
+        "字段 categoryCode 不合法：长度必须在 1 到 50 之间",
+        { field: "categoryCode", reason: "长度必须在 1 到 50 之间" },
+      ],
+      [
+        { markdown: valid, categoryCode: "x".repeat(51) },
+        400,
+        "validation_error",
+        "字段 categoryCode 不合法：长度必须在 1 到 50 之间",
+        { field: "categoryCode", reason: "长度必须在 1 到 50 之间" },
+      ],
+      [
+        { markdown: valid, categoryCode: "missing" },
+        400,
+        "validation_error",
+        "字段 categoryCode 不合法：分类不存在",
+        { field: "categoryCode", reason: "分类不存在" },
+      ],
+      [
+        { markdown: valid, name: "x".repeat(81) },
+        400,
+        "validation_error",
+        "字段 name 不合法：长度必须在 1 到 80 之间",
+        { field: "name", reason: "长度必须在 1 到 80 之间" },
+      ],
+      [
+        { markdown: valid, slug: "Bad_Slug" },
+        400,
+        "validation_error",
+        "字段 slug 不合法：必须是 kebab-case（示例 workflow-init）",
+        { field: "slug", reason: "必须是 kebab-case（示例 workflow-init）" },
+      ],
+      [
+        { markdown: valid, description: "x".repeat(401) },
+        400,
+        "validation_error",
+        "字段 description 不合法：长度必须在 1 到 400 之间",
+        { field: "description", reason: "长度必须在 1 到 400 之间" },
+      ],
+      [
+        { markdown: valid, tags: ["规范", "   "] },
+        400,
+        "validation_error",
+        "字段 tags 不合法：标签不能为空",
+        { field: "tags", reason: "标签不能为空" },
+      ],
+    ];
+    for (const [options, status, code, message, details] of cases) {
+      expectHttpError(await importResponse(options), status, code, message, details);
+    }
+
+    const nonStringForm = importForm({ markdown: valid });
+    nonStringForm.set(
+      "name",
+      new File(["x"], "name.txt", { type: "text/plain" }),
+    );
+    const nonStringResponse = await ctx.app(
+      new Request(`${basePath()}/api/v1/skills/import`, {
+        method: "POST",
+        body: nonStringForm,
+      }),
+    );
+    expectHttpError(
+      {
+        status: nonStringResponse.status,
+        body: await nonStringResponse.json(),
+      },
+      400,
+      "validation_error",
+      "字段 name 不合法：必须是字符串",
+      { field: "name", reason: "必须是字符串" },
+    );
+
+    const list = await call(ctx.app, "GET", "/api/v1/skills");
+    expect(list.body.total).toBe(2);
+  });
+
+  test("TC-SKL-007 导入名称/系统标识冲突 409 且不覆盖已有 Skill，失败清理无孤儿", async () => {
+    const existing = await importResponse({
+      markdown: "---\nname: existing-skill\ndescription: 已有描述\nversion: v1.0\n---\n原正文",
+      categoryCode: "coding",
+      name: "Existing Name",
+    });
+    expect(existing.status).toBe(201);
+    const before = await call(ctx.app, "GET", `/api/v1/skills/${existing.body.id}`);
+    expect(before.status).toBe(200);
+
+    const slugConflict = await importResponse({
+      markdown: "---\nname: existing-skill\ndescription: 冲突导入\n---\n新正文",
+      categoryCode: "coding",
+    });
+    expectHttpError(
+      slugConflict,
+      409,
+      "name_conflict",
+      "系统标识 existing-skill 已存在",
+      { field: "slug", value: "existing-skill" },
+    );
+
+    const nameConflict = await importResponse({
+      markdown: "---\nname: fresh-skill\ndescription: 冲突导入\n---",
+      categoryCode: "coding",
+      name: "existing name",
+    });
+    expectHttpError(
+      nameConflict,
+      409,
+      "name_conflict",
+      "名称 existing name 已存在",
+      { field: "name", value: "existing name" },
+    );
+
+    const afterConflicts = await call(
+      ctx.app,
+      "GET",
+      `/api/v1/skills/${existing.body.id}`,
+    );
+    expect(afterConflicts.body).toEqual(before.body);
+    const listAfterConflicts = await call(ctx.app, "GET", "/api/v1/skills");
+    expect(listAfterConflicts.body.total).toBe(1);
+
+    const retried = await importResponse({
+      markdown: "---\nname: fresh-skill\ndescription: 重试导入\n---",
+      categoryCode: "coding",
+      name: "Fresh Skill",
+      slug: "existing-skill-2",
+    });
+    expect(retried.status).toBe(201);
+    expect(retried.body).toMatchObject({
+      revision: 1,
+      name: "Fresh Skill",
+      slug: "existing-skill-2",
+      version: "v1.0",
+    });
+    const listAfterRetry = await call(ctx.app, "GET", "/api/v1/skills");
+    expect(listAfterRetry.body.total).toBe(2);
+    const stillUnchanged = await call(
+      ctx.app,
+      "GET",
+      `/api/v1/skills/${existing.body.id}`,
+    );
+    expect(stillUnchanged.body).toEqual(before.body);
+  });
+
+  test("TC-SKL-008 导入格式/编码/大小/分类错误映射与既有 zip 导入/草稿回归", async () => {
+    const url = `${basePath()}/api/v1/skills/import`;
+    const jsonResponse = await ctx.app(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    const jsonBody = await jsonResponse.json();
+    expectHttpError(
+      { status: jsonResponse.status, body: jsonBody },
+      415,
+      "unsupported_media_type",
+      "请求内容类型必须是 multipart/form-data",
+    );
+    const noTypeResponse = await ctx.app(new Request(url, { method: "POST" }));
+    expectHttpError(
+      { status: noTypeResponse.status, body: await noTypeResponse.json() },
+      415,
+      "unsupported_media_type",
+      "请求内容类型必须是 multipart/form-data",
+    );
+    const brokenMultipart = await ctx.app(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data" },
+        body: "not-multipart",
+      }),
+    );
+    expectHttpError(
+      { status: brokenMultipart.status, body: await brokenMultipart.json() },
+      400,
+      "validation_error",
+      "字段 body 不合法：multipart 请求体不合法",
+      { field: "body", reason: "multipart 请求体不合法" },
+    );
+
+    expectHttpError(
+      await importResponse({ omitFile: true }),
+      400,
+      "validation_error",
+      "字段 file 不合法：缺少 file 字段",
+      { field: "file", reason: "缺少 file 字段" },
+    );
+    const stringFileForm = importForm({ omitFile: true });
+    stringFileForm.set("file", "not-a-file");
+    stringFileForm.set("categoryCode", "coding");
+    const stringFileResponse = await ctx.app(
+      new Request(url, { method: "POST", body: stringFileForm }),
+    );
+    expectHttpError(
+      { status: stringFileResponse.status, body: await stringFileResponse.json() },
+      400,
+      "validation_error",
+      "字段 file 不合法：缺少 file 字段",
+      { field: "file", reason: "缺少 file 字段" },
+    );
+    expectHttpError(
+      await importResponse({ secondFile: true }),
+      400,
+      "validation_error",
+      "字段 file 不合法：只支持单个 file 字段",
+      { field: "file", reason: "只支持单个 file 字段" },
+    );
+    expectHttpError(
+      await importResponse({ markdown: "" }),
+      400,
+      "validation_error",
+      "字段 file 不合法：文件不能为空",
+      { field: "file", reason: "文件不能为空" },
+    );
+
+    const rawHeader = "---\nname: a\ndescription: b\n---\n";
+    const expandedBody = "x".repeat(16384 - encoder.encode(rawHeader).byteLength);
+    const rawAtLimit = rawHeader + expandedBody;
+    const generatedPrefix = [
+      "---",
+      'name: "a"',
+      'description: "b"',
+      'version: "v1.0"',
+      "---",
+      "",
+    ].join("\n");
+    const generatedBytes =
+      encoder.encode(generatedPrefix).byteLength + expandedBody.length + 1;
+    const formatCases: [SkillImportOptions, number, string, string, unknown][] = [
+      [
+        { markdown: new Uint8Array([0xff, 0xfe]) },
+        400,
+        "validation_error",
+        "字段 SKILL.md 不合法：必须是 UTF-8",
+        { field: "SKILL.md", reason: "必须是 UTF-8" },
+      ],
+      [
+        { markdown: "# 标题" },
+        400,
+        "validation_error",
+        "字段 SKILL.md 不合法：缺少 frontmatter",
+        { field: "SKILL.md", reason: "缺少 frontmatter" },
+      ],
+      [
+        { markdown: "---\nname: a\ndescription: b\n" },
+        400,
+        "validation_error",
+        "字段 SKILL.md 不合法：frontmatter 未闭合",
+        { field: "SKILL.md", reason: "frontmatter 未闭合" },
+      ],
+      [
+        { markdown: "---\nname: a\ndescription: b\nlicense: MIT\n---" },
+        400,
+        "validation_error",
+        "字段 frontmatter 不合法：不允许的键：license",
+        { field: "frontmatter", reason: "不允许的键：license" },
+      ],
+      [
+        { markdown: "---\ndescription: b\n---" },
+        400,
+        "validation_error",
+        "字段 frontmatter 不合法：缺少 name",
+        { field: "frontmatter", reason: "缺少 name" },
+      ],
+      [
+        { markdown: "---\nname: a\ndescription: b\nversion: 1.0\n---" },
+        400,
+        "validation_error",
+        "字段 version 不合法：版本号不合法：1.0",
+        { field: "version", reason: "版本号不合法：1.0" },
+      ],
+      [
+        { markdown: "---\nname: Bad_Slug\ndescription: b\n---" },
+        400,
+        "validation_error",
+        "字段 name 不合法：必须是 kebab-case（示例 workflow-init）",
+        { field: "name", reason: "必须是 kebab-case（示例 workflow-init）" },
+      ],
+      [
+        { markdown: "---\nname: a\ndescription:   \n---" },
+        400,
+        "validation_error",
+        "字段 description 不合法：长度必须在 1 到 400 之间",
+        { field: "description", reason: "长度必须在 1 到 400 之间" },
+      ],
+      [
+        { markdown: "---\nname: a\ndescription: b\n---\n正文", categoryCode: "missing" },
+        400,
+        "validation_error",
+        "字段 categoryCode 不合法：分类不存在",
+        { field: "categoryCode", reason: "分类不存在" },
+      ],
+      [
+        { markdown: new Uint8Array(16385) },
+        422,
+        "skill_md_too_large",
+        "SKILL.md 超过 16384 字节",
+        { limitBytes: 16384, actualBytes: 16385 },
+      ],
+      [
+        { markdown: rawAtLimit },
+        422,
+        "skill_md_too_large",
+        "SKILL.md 超过 16384 字节",
+        { limitBytes: 16384, actualBytes: generatedBytes },
+      ],
+    ];
+    for (const [options, status, code, message, details] of formatCases) {
+      expectHttpError(await importResponse(options), status, code, message, details);
+    }
+    const emptyList = await call(ctx.app, "GET", "/api/v1/skills");
+    expect(emptyList.body.total).toBe(0);
+
+    for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+      const response = await call(ctx.app, method, "/api/v1/skills/import");
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe("not_found");
+    }
+    const badId = await call(ctx.app, "GET", "/api/v1/skills/not-a-uuid");
+    expectHttpError(
+      badId,
+      400,
+      "validation_error",
+      "字段 id 不合法：必须是 UUID",
+      { field: "id", reason: "必须是 UUID" },
+    );
+    const missingId = await call(
+      ctx.app,
+      "GET",
+      "/api/v1/skills/0191f2f0-0000-7000-8000-000000000000",
+    );
+    expect(missingId.status).toBe(404);
+    expect(missingId.body.error.code).toBe("not_found");
+
+    const zip = buildSkillPackage({
+      name: "zip-skill",
+      description: "zip 导入的技能",
+      version: "v2.3",
+      body: "## zip\n正文",
+      files: [{ path: "scripts/run.sh", data: encoder.encode("echo hi") }],
+    });
+    const zipResult = await ctx.skillImportService.importPackage({
+      package: zip,
+      name: "ZIP 技能",
+      categoryCode: "coding",
+      tags: ["zip"],
+      enabled: false,
+    });
+    expect(zipResult).toMatchObject({
+      revision: 1,
+      name: "ZIP 技能",
+      slug: "zip-skill",
+      version: "v2.3",
+    });
+    const zipDetail = await call(ctx.app, "GET", `/api/v1/skills/${zipResult.id}`);
+    expect(zipDetail.body).toMatchObject({
+      name: "ZIP 技能",
+      slug: "zip-skill",
+      version: "v2.3",
+      enabled: false,
+      tags: ["zip"],
+      body: "## zip\n正文\n",
+    });
+    expect(zipDetail.body.files.map((file: { path: string }) => file.path)).toEqual([
+      "SKILL.md",
+      "scripts/run.sh",
+    ]);
+
+    const draft = await createDraft();
+    const saved = await saveDraft(draft.id, {
+      name: "草稿回归",
+      body: "## 草稿\n正文\n",
+    });
+    expect(saved.status).toBe(201);
+    expect(saved.body).toMatchObject({ revision: 1, version: "v1.0" });
+    const draftDetail = await call(ctx.app, "GET", `/api/v1/skills/${saved.body.id}`);
+    expect(draftDetail.body).toMatchObject({
+      name: "草稿回归",
+      body: "## 草稿\n正文\n",
+    });
   });
 });

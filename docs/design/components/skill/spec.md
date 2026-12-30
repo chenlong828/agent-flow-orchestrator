@@ -3,14 +3,14 @@ layer: design
 module: skill
 status: current
 component: CMP-skill
-updated: 2026-12-19
+updated: 2026-12-29
 ---
 
 # `CMP-skill` 组件规格
 
 ## 1 主目标
 
-维护 Skill 聚合的 brief、包指针与草稿生命周期：保存时生成 `SKILL.md` 与 zip，原子切换包指针；读接口提供 brief、详情、`SKILL.md` 原文与整包下载。它是 `skill`、`skill_tag`、`skill_draft` 及存储根下 `packages/`、`drafts/` 的唯一写入口。
+维护 Skill 聚合的 brief、包指针与草稿生命周期：保存时生成 `SKILL.md` 与 zip，原子切换包指针；读接口提供 brief、详情、`SKILL.md` 原文与整包下载。另提供单个 `SKILL.md` 导入（`SkillImportService.importMarkdown`）：宽容解析外部 Markdown、校验并创建新 Skill 与仅含 `SKILL.md` 的规范包，不覆盖已有 Skill。它是 `skill`、`skill_tag`、`skill_draft` 及存储根下 `packages/`、`drafts/` 的唯一写入口。
 
 Skill 有两种消费方式：
 
@@ -51,6 +51,10 @@ Skill 有两种消费方式：
 - 停用 Skill 仍可读、可下载、可建草稿；启停不改变包与 `SKILL.md`。
 - `importPackage` 保留包内 `version`（不走 `nextVersion`），`enabled` 随输入写入；包内 slug 未变时原样保存字节，slug 被改写时按原 version/body/description/attachments 重建包。
 - `importPackage` 的名称/`slug` 冲突沿用 `NameConflictError`（`field` 区分 `name` / `slug`）；导入不修改已有 Skill。
+- `importMarkdown` 仅新建 Skill：宽容解析仅用于导入路径（`parseSkillMarkdownImport`），接受 UTF-8/BOM/CRLF、双引号或未加引号单行标量、空行忽略与 `version` 缺省 `v1.0`；未知或重复 frontmatter 键、单引号标量、未闭合 frontmatter/双引号标量、缺 `name`/`description`、非法 `slug`（kebab-case 1–64）/`version`（`vX.Y`）、空或超 400 描述、非 UTF-8、空文件均明确拒绝；既有 `parseSkillMarkdown`/`readSkillPackage` 对已存包与 zip 导入的严格语义不变。
+- `importMarkdown` 的原始字节与生成 `SKILL.md` 均 ≤16384 字节（超限 `SkillMdTooLargeError`）；正文允许为空；生成包始终为规范三键双引号 `SKILL.md`（`name` 取有效 `slug`）且仅含 `SKILL.md`，不携带附件。
+- `importMarkdown` 有效字段：`categoryCode` 必填且必须存在于 `skill_category`；非空白覆盖 `name`/`slug`/`description` 优先，否则回落 frontmatter（展示名默认取 frontmatter `name`，系统标识默认取 frontmatter `name`）；`tags` 逐项 trim、保序去重；`version` 保留/缺省且不接受覆盖；`enabled=true`、`revision=1`；`actor` 写入审计字段。
+- `importMarkdown` 名称/系统标识冲突沿用 `NameConflictError`（`field` 区分 `name`/`slug`），不覆盖已有 Skill、不自动加后缀；参数/解析/分类/建包/落库失败均清理新包且不留下孤儿记录；与 zip `importPackage` 互不影响。
 - 数据结构由单基线 `0001_baseline.sql` 落成；`skill.slug` 已在基线内，不再有增量迁移。
 
 ## 3 公共契约
@@ -82,6 +86,10 @@ type SkillDraftService = {
 type SkillImportService = {
   inspectPackage(data: Uint8Array): Promise<SkillPackageInfo>;
   importPackage(input: ImportSkillPackage, actor?: string | null): Promise<ImportSkillResult>;
+  importMarkdown(
+    input: ImportSkillMarkdown,
+    actor?: string | null,
+  ): Promise<ImportSkillMarkdownResult>;
 };
 
 type SkillRead = {
@@ -226,6 +234,24 @@ type ImportSkillResult = {
   version: string;
 };
 
+type ImportSkillMarkdown = {
+  markdown: Uint8Array;      // 单个 SKILL.md 原始字节；服务端校验空/≤16384/UTF-8
+  categoryCode: string;      // 必填，存在且 1–50
+  name?: string;             // 展示名覆盖；空白回落 frontmatter name
+  slug?: string;             // 系统标识覆盖；空白回落 frontmatter name
+  description?: string;      // 描述覆盖；空白回落 frontmatter description
+  tags?: string[];           // 有序标签；trim/保序去重；缺省 []
+};
+
+type ImportSkillMarkdownResult = {
+  id: string;
+  revision: number;          // 恒为 1
+  name: string;
+  slug: string;
+  version: string;
+  updatedAt: string;         // ISO-8601 UTC
+};
+
 type SkillQuery = {
   q?: string;
   category?: string;
@@ -262,6 +288,7 @@ type SkillQuery = {
 | `listCategories` | 分类参考数据 | 无 | `SkillCategory[]` | 无 | 读 |
 | `inspectPackage` | 校验既有包并返回元数据 | `Uint8Array` | `SkillPackageInfo` | `ValidationError`、`PayloadTooLargeError`、`SkillMdTooLargeError` | 只读，不落库 |
 | `importPackage` | 按既有包新建 Skill | `ImportSkillPackage`、`actor?` | `ImportSkillResult` | `ValidationError`、`NameConflictError`、`PayloadTooLargeError`、`SkillMdTooLargeError` | 单事务插入 brief 与标签；先写包，失败清理新包 |
+| `importMarkdown` | 按单个 `SKILL.md` 新建 Skill | `ImportSkillMarkdown`、`actor?` | `ImportSkillMarkdownResult` | `ValidationError`、`NameConflictError`、`SkillMdTooLargeError`、`DatabaseUnavailableError` | 校验/分类/建包后先写仅含 `SKILL.md` 的包，单事务插入 brief 与标签；失败清理新包 |
 
 `saveDraft` 的失败边界：
 
@@ -304,10 +331,20 @@ type SkillSlugReader = {
 - 空输入返回空对象，不查库。
 - 不返回展示名、描述、包内容或启停状态；不承担装配规则，判重由 `CMP-expert` 负责。
 
+### 3.5 单文件 `SKILL.md` 导入
+
+`SkillImportService.importMarkdown(input, actor?)` 面向单个 `SKILL.md` 原始字节创建新 Skill；不修改/不覆盖已有 Skill、不自动加后缀。
+
+- **解析边界**：仅导入路径使用 `parseSkillMarkdownImport(markdown: string): ParsedSkillMarkdown`（`package.ts` 导出），先按原始字节校验空（`ValidationError("file","文件不能为空")`）与 >16384（`SkillMdTooLargeError`），再做严格 UTF-8 解码（失败 `ValidationError("SKILL.md","必须是 UTF-8")`）。解析接受首个 BOM、CRLF/CR 归一、首行 `---` 与闭合行、空行忽略、双引号标量（沿用既有转义 `\\ \" \r \n`）或未加引号单行标量（trim 后按字面）、`name : value` 键空白、`version` 缺省 `v1.0`；拒绝未知/重复键、单引号、未闭合 frontmatter/双引号标量、无法解析行、缺 `name`/`description`、`name` 非 kebab-case（1–64）、`description` trim 后非 1–400、显式非法 `version`（须 `^v[0-9]+\.[0-9]+$`）；正文去除闭合行后开头连续换行与末尾换行，允许为空。既有 `parseSkillMarkdown`（已存包/文档读取）与 `readSkillPackage`（zip 导入/读取）严格语义不变。
+- **有效字段与入库**：非空白 `name.trim()`/`slug.trim()`/`description.trim()` 覆盖优先，否则回落 frontmatter（展示名与系统标识默认取 frontmatter `name`；`slug` 仍须 kebab-case 1–64，展示名 1–80，描述 1–400）；`categoryCode` 必须为字符串、trim 后 1–50 且存在于 `skill_category`；`tags` 逐项 trim、保序去重、显式空白项报错；`version` 保留 frontmatter 值（缺省 `v1.0`）且不接受覆盖；`enabled=true`、`revision=1`；`actor` 沿用 `requestActor ?? deps.actor` 写入审计字段。
+- **生成与清理**：以有效 `slug` 作为包内 `SKILL.md` 的 `name`，按规范三键双引号重建 `SKILL.md`，仅含该文件（无附件）；生成字节 >16384 抛 `SkillMdTooLargeError`；写包与单事务插入 `skill`/`skill_tag` 复用既有持久化步骤（与 zip `importPackage` 共用），事务/唯一约束失败清除新包并映射 `NameConflictError`（`details.field=slug|name`），不留孤儿包/记录。
+- **错误语义**：领域层错误类型/消息与 `CMP-http-gateway` §5.3 的 `SKP-16` 错误表一致；`ValidationError` 的 `field` 用于区分 `file`/`SKILL.md`/`frontmatter`/`name`/`slug`/`description`/`version`/`categoryCode`/`tags`。HTTP 传输（multipart 字段、415/404、字段字符串校验）由 `CMP-http-gateway` 负责，本组件不解析 multipart。
+
 ## 4 依赖与边界
 
 - 允许：`platform` 的 `Db` 与 `FileStore` 实现；`kernel` 的 `Clock`、`IdGenerator`、`ReferenceGuard`、`SkillSlugReader`、`FileData`/`FileStore` 端口与错误类型；`fflate` 的 zip 编解码。
 - zip 容器由 `fflate` 处理；包路径、`SKILL.md`、frontmatter、文件数/大小与分类规则仍由本组件校验。
+- `importMarkdown` 复用 `normalizeSave`/`ensureCategory`/`buildSkillPackage` 与内部 `persistSkill`（与 zip `importPackage` 共用写包/入库/失败清理），不引入新依赖或 DB 迁移。
 - 禁止：导入 `expert` 组件的 store/service；直接读 `expert_skill` 表；直接使用 Bun 文件 API；在组件内拼 HTTP 响应；解析 multipart。
 - `skill_category` 只读；种子写入，Skill 服务不提供分类 CRUD。
 - 存储键由本组件按 `packages/<package_key>`、`drafts/<draft_id>/...` 生成；`FileStore` 只接受相对键，拒绝绝对路径与 `..`。
@@ -318,6 +355,7 @@ type SkillSlugReader = {
 
 - 规则：名称唯一、分类存在、描述 1–400、版本进位、标签去重、`SKILL.md` 16 KiB、文件数/大小/路径限额。
 - 导入：`inspectPackage` 元数据与文件清单；`importPackage` 保留版本与启停、slug 覆盖时重建包、名称/分类冲突、原包字节可下载。
+- 单个 `SKILL.md` 导入：`parseSkillMarkdownImport` 宽容解析正反例（双引号/未加引号/缺省 version/BOM/CRLF/空正文/未知键/重复键/单引号/非法 slug/version/描述超长等）与严格 `parseSkillMarkdown`/`readSkillPackage` 保护；`importMarkdown` 覆盖优先级、默认展示名、版本保留/缺省、标签去重、分类校验、`enabled`/`revision`、仅含 `SKILL.md` 包、digest/size、冲突 409 与失败清理无孤儿；HTTP/OpenAPI `SKP-16` 断言见 `TC-SKL-005`–`TC-SKL-008` 与 `tests/components/skill/markdown-import.test.ts`。
 - 构建：`SKILL.md` frontmatter 三键（`name` 取 `slug`）、正文归一化、最终一个换行；zip 根只有 `SKILL.md`，附件在 `scripts/`/`references/`，无目录条目/符号链接。
 - 草稿：新建空草稿、已有 Skill 复制完整包、附件上传/覆盖/改名/删除、`SKILL.md` 保留、TTL 过期、取消、多个草稿并存。
 - 保存：新建/更新、版本、`If-Match`/baseRevision、名称冲突、并发保存、成功后草稿 404、失败保留草稿、数据库失败清理新包。
@@ -331,10 +369,11 @@ type SkillSlugReader = {
 
 ## 6 预算与运行
 
-- 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 15 KB。
+- 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 28 KB。
 - 单独验证命令：`bun test tests/components/skill`。
 - 当前状态：`current`；契约 v1 已由 T-SKP-08～T-SKP-15 实现，历史验证记录见 [工序 result.md](../../../history/works/2026-10-28-skill-package/result.md)（归档件，仅作追溯）；更早实现见 [`result.md`](../../../history/works/2026-10-24-db-backend-infra/result.md)（归档件，仅作追溯）。
 - 2026-12-08：zip 编解码改为 `fflate`；新增 `inspectPackage` / `importPackage` 供工作流整体包导入，验证见 [`2026-12-08-workflow-bundle/result.md`](../../../works/2026-12-08-workflow-bundle/result.md)。
+- 2026-12-29：新增单个 `SKILL.md` 导入 `parseSkillMarkdownImport`（`package.ts`）与 `SkillImportService.importMarkdown`（`import.ts`，复用 `persistSkill`）；HTTP 端点 `POST /api/v1/skills/import`（`SKP-16`）与场景 `SCN-0321` 覆盖 `TC-SKL-005`–`TC-SKL-008`，组件单测见 `tests/components/skill/markdown-import.test.ts`；既有 zip `importPackage`/草稿/读取语义不变。
 
 ## 7 B1 实现口径
 
@@ -359,7 +398,7 @@ version: "v1.0"
 ...
 ```
 
-- frontmatter 只允许 `name`、`description`、`version` 三键，值为 YAML 双引号标量；由服务端生成，客户端不能直接写 `SKILL.md`。
+- frontmatter 只允许 `name`、`description`、`version` 三键，值为 YAML 双引号标量；由服务端生成，客户端不能直接写 `SKILL.md`。外部单文件导入仅在导入解析路径使用宽容解析 `parseSkillMarkdownImport`，入库仍由服务端重建为上述规范三键双引号 `SKILL.md`（`name` 取有效 `slug`）；已存包读取继续走严格 `parseSkillMarkdown`/`readSkillPackage`。
 - 正文是 frontmatter 结束后的剩余字节；保存时换行统一为 `\n`，生成后保证文件以且仅以一个 `\n` 结尾。
 - 保存时按 `slug`/`description`/`version` 生成 frontmatter；`description` 来自 brief，`version` 由服务端计算。
 - 下载文件名使用 `slug`（`<slug>-<version>.zip`），避免中文名在 `Content-Disposition` 里被额外编码。

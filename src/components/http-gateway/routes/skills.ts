@@ -1,4 +1,9 @@
-import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
+import {
+  NotFoundError,
+  UnsupportedMediaTypeError,
+  ValidationError,
+} from "../../../core/kernel/index.ts";
+import type { ImportSkillMarkdown } from "../../skill/contract.ts";
 import { pagePayload, parseSkillListQuery } from "../queries.ts";
 import { json, markdown, noContent, notModified } from "../respond.ts";
 import {
@@ -12,10 +17,70 @@ import type { RouteContext } from "./types.ts";
 export async function handleSkills(ctx: RouteContext): Promise<Response> {
   const { segments } = ctx;
   if (segments.length === 1) return listSkills(ctx);
+  if (segments.length === 2 && segments[1] === "import") return importSkill(ctx);
   const id = assertUuid(segments[1], "id");
   if (segments.length === 2) return skillById(ctx, id);
   if (segments.length === 3) return skillSubresource(ctx, id, segments[2]);
   throw new NotFoundError("路径", ctx.path);
+}
+
+function multipartText(form: FormData, field: string): string | undefined {
+  const value = form.get(field);
+  if (value === null) return undefined;
+  // 文本字段若被传为文件等非字符串，保留原值交给服务层按覆盖字段顺序报 400。
+  return value as unknown as string;
+}
+
+function multipartTags(form: FormData): string[] | undefined {
+  const values = form.getAll("tags");
+  if (values.length === 0) return undefined;
+  return values as unknown as string[];
+}
+
+function isPresentText(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "string") return true;
+  return value.trim() !== "";
+}
+
+async function importSkill(ctx: RouteContext): Promise<Response> {
+  if (ctx.request.method !== "POST") throw new NotFoundError("路径", ctx.path);
+  const contentType = ctx.request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
+    throw new UnsupportedMediaTypeError();
+  }
+  let form: FormData;
+  try {
+    form = await ctx.request.formData();
+  } catch {
+    throw new ValidationError("body", "multipart 请求体不合法");
+  }
+  const fileValues = form.getAll("file");
+  if (fileValues.length > 1) {
+    throw new ValidationError("file", "只支持单个 file 字段");
+  }
+  const fileValue = fileValues[0];
+  if (!(fileValue instanceof File)) {
+    throw new ValidationError("file", "缺少 file 字段");
+  }
+  const name = multipartText(form, "name");
+  const slug = multipartText(form, "slug");
+  const description = multipartText(form, "description");
+  const categoryCode = multipartText(form, "categoryCode") ?? "";
+  const tags = multipartTags(form);
+  const input: ImportSkillMarkdown = {
+    markdown: new Uint8Array(await fileValue.arrayBuffer()),
+    categoryCode,
+    ...(isPresentText(name) ? { name } : {}),
+    ...(isPresentText(slug) ? { slug } : {}),
+    ...(isPresentText(description) ? { description } : {}),
+    ...(tags === undefined ? {} : { tags }),
+  };
+  const imported = await ctx.deps.skillImportService.importMarkdown(
+    input,
+    actorFrom(ctx.request, ctx.deps.actor),
+  );
+  return json(imported, 201, { Location: `/api/v1/skills/${imported.id}` });
 }
 
 async function listSkills(ctx: RouteContext): Promise<Response> {

@@ -5,7 +5,7 @@ import type { CatalogRead } from "../catalog/index.ts";
 import type { ClientWorkspaceService } from "../client-workspace/index.ts";
 import type { ExpertService } from "../expert/index.ts";
 import type { HarnessService } from "../harness/index.ts";
-import type { SkillDraftService } from "../skill/contract.ts";
+import type { SkillDraftService, SkillImportService } from "../skill/contract.ts";
 import type { ToolService } from "../tool/index.ts";
 import type { WorkflowService } from "../workflow/index.ts";
 import type { ApiDocs } from "./docs.ts";
@@ -39,6 +39,7 @@ export type HttpDeps = {
   harnessService: HarnessService;
   toolService: ToolService;
   skillDraftService: SkillDraftService;
+  skillImportService: SkillImportService;
   expertService: ExpertService;
   workflowService: WorkflowService;
   bundleService: RouteDeps["bundleService"];
@@ -79,6 +80,7 @@ function toRouteDeps(deps: HttpDeps): RouteDeps {
     harnessService: deps.harnessService,
     toolService: deps.toolService,
     skillDraftService: deps.skillDraftService,
+    skillImportService: deps.skillImportService,
     expertService: deps.expertService,
     workflowService: deps.workflowService,
     bundleService: deps.bundleService,
@@ -173,6 +175,7 @@ async function handleSkillCategories(
 function assertIdSegment(segments: string[]): void {
   if (segments[1] === undefined) return;
   if (segments[0] === "workflows" && (segments[1] === "import" || segments[1] === "import-bundle")) return;
+  if (segments[0] === "skills" && segments[1] === "import") return;
   if (segments[0] === "clients") return;
   if (segments[0] === "stats") return;
   assertUuid(segments[1], "id");

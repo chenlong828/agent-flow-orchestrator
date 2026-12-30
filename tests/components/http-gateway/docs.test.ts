@@ -136,6 +136,7 @@ describe("Swagger 文档端点", () => {
       harnessService: ctx.harnessService,
       toolService: ctx.toolService,
       skillDraftService: ctx.skillDraftService,
+      skillImportService: ctx.skillImportService,
       expertService: ctx.expertService,
         workflowService: ctx.workflowService,
       bundleService: ctx.bundleService,

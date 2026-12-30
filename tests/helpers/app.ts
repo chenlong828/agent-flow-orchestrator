@@ -48,6 +48,7 @@ export type TestContext = {
   harnessRead: ReturnType<typeof createHarnessRead>;
   toolRead: ReturnType<typeof createToolRead>;
   skillDraftService: ReturnType<typeof createSkillDraftService>;
+  skillImportService: ReturnType<typeof createSkillImportService>;
   skillRead: ReturnType<typeof createSkillRead>;
   expertRead: ReturnType<typeof createExpertRead>;
   harnessService: ReturnType<typeof createHarnessService>;
@@ -229,18 +230,19 @@ export async function createTestContext(
     expertStatus: expertRead,
     guard,
   });
+  const skillImportService = createSkillImportService({
+    db,
+    store: skillStore,
+    clock,
+    ids: uuidv7Ids,
+    actor: "tester",
+  });
   const bundleService = createWorkflowBundleService({
     workflow: workflowService,
     experts: expertRead,
     expertService,
     skills: catalogSkillRead,
-    skillImport: createSkillImportService({
-      db,
-      store: skillStore,
-      clock,
-      ids: uuidv7Ids,
-      actor: "tester",
-    }),
+    skillImport: skillImportService,
     clock,
     actor: "tester",
   });
@@ -257,6 +259,7 @@ export async function createTestContext(
     harnessService,
     toolService,
     skillDraftService,
+    skillImportService,
     expertService,
     workflowService,
     bundleService,
@@ -278,6 +281,7 @@ export async function createTestContext(
     toolService,
     skillService,
     skillDraftService,
+    skillImportService,
     skillRead: catalogSkillRead,
     expertService,
     workflowRead,

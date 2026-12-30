@@ -32,10 +32,10 @@ for (const [path, item] of Object.entries<any>(spec.paths)) {
 describe("OpenAPI 契约结构", () => {
   test("版本、路径与 operation 数量稳定", () => {
     expect(spec.openapi).toBe("3.0.3");
-    expect(Object.keys(spec.paths)).toHaveLength(71);
-    expect(operations).toHaveLength(97);
-    expect(spec.info["x-api-count"]).toBe(96);
-    expect(spec.info.version).toBe("0.6.11");
+    expect(Object.keys(spec.paths)).toHaveLength(72);
+    expect(operations).toHaveLength(98);
+    expect(spec.info["x-api-count"]).toBe(97);
+    expect(spec.info.version).toBe("0.6.12");
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -112,6 +112,7 @@ describe("OpenAPI 契约结构", () => {
       "SkillDraftSave",
       "SkillDraftFileResult",
       "SkillSaveResult",
+      "SkillImportResult",
       "ExpertListItem",
       "ExpertBase",
       "ExpertSkillPreview",
@@ -203,13 +204,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(12);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(168);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(169);
     expect(Object.keys(spec.components.responses)).toHaveLength(12);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(972);
+    expect(refs.length).toBe(981);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -230,6 +231,92 @@ describe("OpenAPI 契约结构", () => {
     ]);
     expect(spec.paths["/docs"]).toBeUndefined();
     expect(spec.paths["/openapi.yaml"]).toBeUndefined();
+  });
+});
+
+describe("Skill 导入契约（SKP-16）", () => {
+  test("SKP-16 路径、multipart 请求、响应与导入结果 schema 稳定", () => {
+    const path = spec.paths["/api/v1/skills/import"];
+    expect(path).toBeDefined();
+    expect(path.parameters.map((item: any) => item.$ref)).toEqual([
+      "#/components/parameters/Actor",
+      "#/components/parameters/RequestId",
+    ]);
+    const operation = path.post;
+    expect(operation["x-api-id"]).toBe("SKP-16");
+    expect(operation.operationId).toBe("importSkillMarkdown");
+    expect(operation["x-component-method"]).toBe("skill.importMarkdown");
+    expect(operation.tags).toContain("Skill");
+    expect(operation.summary).toContain("SKP-16");
+    expect(operation.description).toContain("multipart/form-data");
+    expect(operation.description).toContain("16384");
+    expect(operation.description).toContain("Location");
+    expect(operation.description).toContain("404");
+
+    const schema =
+      operation.requestBody.content["multipart/form-data"].schema;
+    expect(operation.requestBody.required).toBe(true);
+    expect(schema.required).toEqual(["file", "categoryCode"]);
+    expect(Object.keys(schema.properties)).toEqual([
+      "file",
+      "categoryCode",
+      "tags",
+      "name",
+      "slug",
+      "description",
+    ]);
+    expect(schema.properties.file).toMatchObject({
+      type: "string",
+      format: "binary",
+    });
+    expect(schema.properties.tags).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+    });
+
+    expect(operation.responses["201"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/SkillImportResult",
+    );
+    expect(operation.responses["201"].headers.Location).toBeDefined();
+    expect(operation.responses["400"].$ref).toBe("#/components/responses/BadRequest");
+    expect(operation.responses["409"].$ref).toBe("#/components/responses/Conflict");
+    expect(operation.responses["415"].$ref).toBe(
+      "#/components/responses/UnsupportedMediaType",
+    );
+    expect(operation.responses["422"].$ref).toBe(
+      "#/components/responses/UnprocessableEntity",
+    );
+    expect(operation.responses["500"].$ref).toBe(
+      "#/components/responses/InternalError",
+    );
+    expect(operation.responses["503"].$ref).toBe(
+      "#/components/responses/ServiceUnavailable",
+    );
+
+    const result = spec.components.schemas.SkillImportResult;
+    expect(result.required).toEqual([
+      "id",
+      "revision",
+      "name",
+      "slug",
+      "version",
+      "updatedAt",
+    ]);
+    expect(result.properties.id).toMatchObject({ type: "string", format: "uuid" });
+    expect(result.properties.revision.minimum).toBe(1);
+    expect(result.properties.name).toMatchObject({
+      type: "string",
+      minLength: 1,
+      maxLength: 80,
+    });
+    expect(result.properties.slug).toMatchObject({
+      type: "string",
+      minLength: 1,
+      maxLength: 64,
+      pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
+    });
+    expect(result.properties.version.pattern).toBe("^v[0-9]+\\.[0-9]+$");
+    expect(result.properties.updatedAt.format).toBe("date-time");
   });
 });
 

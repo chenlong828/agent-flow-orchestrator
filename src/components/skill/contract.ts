@@ -162,7 +162,35 @@ export type ImportSkillResult = {
   version: string;
 };
 
+export type ImportSkillMarkdown = {
+  /** 原始上传字节；由服务端校验空/≤16384/UTF-8 并宽容解析。 */
+  markdown: Uint8Array;
+  /** 必填，trim 后 1–50 且必须存在于 skill_category。 */
+  categoryCode: string;
+  /** 展示名覆盖；缺省/空白回落 frontmatter name。 */
+  name?: string;
+  /** 系统标识覆盖；缺省/空白回落 frontmatter name。 */
+  slug?: string;
+  /** 描述覆盖；缺省/空白回落 frontmatter description。 */
+  description?: string;
+  /** 有序标签；缺省为空数组；trim/去重保留首次出现顺序。 */
+  tags?: string[];
+};
+
+export type ImportSkillMarkdownResult = {
+  id: string;
+  revision: number;
+  name: string;
+  slug: string;
+  version: string;
+  updatedAt: string;
+};
+
 export type SkillImportService = {
   inspectPackage(data: Uint8Array): Promise<SkillPackageInfo>;
   importPackage(input: ImportSkillPackage, actor?: string | null): Promise<ImportSkillResult>;
+  importMarkdown(
+    input: ImportSkillMarkdown,
+    actor?: string | null,
+  ): Promise<ImportSkillMarkdownResult>;
 };

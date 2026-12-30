@@ -131,7 +131,7 @@ updated: 2026-12-29
 
 ## 4 端点总表
 
-96 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 21 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17 + Dashboard 统计 1），`openapi.yaml` 的 `x-api-count` 为 96。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
+97 个已实现的产品业务端点（B1 37 + B3 10 + 运行编排 21 + 工作流整体包 2 + 客户端工作区 6 + 文件图片原始读取 2 + 预定义任务与触发器绑定 17 + Dashboard 统计 1 + Skill 单文件导入 1），`openapi.yaml` 的 `x-api-count` 为 97。`/healthz` 单独列在 §4.2；执行面 7 个已实现端点见 §4.3，不计入产品业务端点；开发者文档端点见 §4.4，不计入业务端点。
 
 ### 4.1 业务端点
 
@@ -166,6 +166,7 @@ updated: 2026-12-29
 | `SKP-13` | DELETE | `/skill-drafts/{id}/files` | `UC-B1-03` | 删除附件 | 204 |
 | `SKP-14` | DELETE | `/skill-drafts/{id}` | `UC-B1-03` | 取消草稿 | 204 |
 | `SKP-15` | POST | `/skill-drafts/{id}/save` | `UC-B1-03` | 生成包并保存；消费草稿 | 200/201 + Location |
+| `SKP-16` | POST | `/skills/import` | `UC-B1-03` | 导入单个 `SKILL.md` 创建新 Skill（multipart） | 201 + Location |
 | `API-22` | GET | `/experts` | `UC-B1-04` | 专家列表/检索 | 200 列表 |
 | `API-23` | GET | `/experts/{id}` | `UC-B1-04` | 专家详情（含装配摘要） | 200 详情 |
 | `API-24` | POST | `/experts` | `UC-B1-04` | 创建专家；可带初始有序装配 | 201 + Location |
@@ -599,6 +600,22 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 - 缺失 Skill 404；包缺失/损坏 500 `package_unavailable`；停用可下载；不提供单文件下载、Range、内联预览。
 - 条件请求在 Skill 与包存在性校验之后评估；包缺失不返回 304。
 
+**导入单个 `SKILL.md` `POST /skills/import`**（`SKP-16`）
+
+- `content-type: multipart/form-data`；字段 `file`（必填，单个 `File`，原始字节；服务端不校验文件名/扩展名）、`categoryCode`（必填字符串，分类代码，必须存在于 `skill_category`）、`tags`（可选，可重复字段，每个一个标签，按序 trim 去重）、`name`/`slug`/`description`（可选字符串覆盖，缺省或空白回落 frontmatter；`slug` 必须 kebab-case 1–64、`name` 1–80、`description` 1–400）。未列出的 multipart 字段忽略（`enabled` 不暴露，恒启用）；同名字段取首个值（`file` 多于一个报 400）；`categoryCode`/覆盖字段若为非字符串 400 `details.field=<字段>` `reason=必须是字符串`。
+- 文件上限与解析：原始字节与生成的 `SKILL.md` 均须 UTF-8 且 ≤16384 字节；frontmatter 只允许 `name`/`description`/`version` 三键，接受 BOM/CRLF、双引号或未加引号单行标量、`version` 缺省 `v1.0`，未知键/重复键/单引号/未闭合/非法 slug/version/描述空或超长/空文件均拒绝；正文允许为空。仅新建：不覆盖已有 Skill、不自动加后缀；成功 `201`、`Location: /api/v1/skills/{id}`，响应体仅 `{id,revision,name,slug,version,updatedAt}`（`revision=1`、`enabled=true`、生成仅含 `SKILL.md` 的包）；需要详情再 `GET /skills/{id}`。解析规则与领域不变量见 [`../skill/spec.md`](../skill/spec.md) §3.5。
+- 错误：请求体非 multipart 415 `unsupported_media_type`；multipart 不合法 400 `validation_error` field `body`；缺/多 `file` 400 field `file`；空文件 400 field `file`；原始或生成 `SKILL.md` >16384 返回 422 `skill_md_too_large`（`details={limitBytes:16384,actualBytes}`）；非 UTF-8、frontmatter/字段非法 400 `validation_error`（`details={field,reason}`，`message="字段 <field> 不合法：<reason>"`）；分类缺失/空白/不存在 400 field `categoryCode`；空白标签 400 field `tags`；名称/系统标识冲突 409 `name_conflict`（`details={field:"name"|"slug",value}`，不覆盖已有 Skill）；数据库不可用 503 `service_unavailable`，内部错误 500 `internal`；失败清理新包与数据库记录，不留孤儿。非 POST `/skills/import` 返回 404 `not_found`；不要求 `If-Match`。
+- 请求示例：
+  ```bash
+  curl -X POST http://127.0.0.1:3101/api/v1/skills/import \
+    -F 'file=@SKILL.md;type=text/markdown' \
+    -F categoryCode=coding \
+    -F tags=规范 -F tags=导入 \
+    -F name='导入技能' \
+    -F slug=imported-skill
+  ```
+- OpenAPI 契约以 `src/components/http-gateway/openapi.yaml` 的 `/api/v1/skills/import`（`operationId: importSkillMarkdown`、`x-api-id: SKP-16`、`x-component-method: skill.importMarkdown`、`SkillImportResult`）为准，本文与 OpenAPI 的计数/版本/字段描述保持同步。
+
 **分类**：`GET /skill-categories` 返回 `{items:[{code,label,position}]}`，无分页。
 
 `GET /skills` 的 `category` 是查询参数名；保存请求的字段名是 `categoryCode`，两者不要混用。`sort` 的传输值用 `name:asc` 这类冒号形式，领域查询再转换。
@@ -773,6 +790,7 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `SKP-13` | `skill.deleteDraftFile` |
 | `SKP-14` | `skill.cancelDraft` |
 | `SKP-15` | `skill.saveDraft` |
+| `SKP-16` | `skill.importMarkdown` |
 | `API-22` | `catalog.listExperts` |
 | `API-23` | `catalog.getExpert` |
 | `API-24` | `expert.create` + `catalog.getExpert` |
@@ -826,7 +844,7 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `EXE-02` | `scheduler.acceptResult` |
 | `EXE-03` | `SkillPackageSource.describe` + `SkillPackageSource.open` |
 
-- 写端点由 `http-gateway` 调用领域写方法，再用 `catalog` 回读详情；路由层不拼字段。`SKP-15` 例外：保存返回 `SaveSkillResult`，不回读整包。`API-60` 例外：领域层返回 `created` 摘要，网关只回读工作流详情。
+- 写端点由 `http-gateway` 调用领域写方法，再用 `catalog` 回读详情；路由层不拼字段。`SKP-15` 例外：保存返回 `SaveSkillResult`，不回读整包。`SKP-16` 例外：导入返回 `ImportSkillMarkdownResult`（`id/revision/name/slug/version/updatedAt`），不回读详情或整包。`API-60` 例外：领域层返回 `created` 摘要，网关只回读工作流详情。
 - `API-28` 的请求体只表达 Skill 装配顺序；`API-30` 的请求体可同时表达职责范围、人设与 Skill 装配顺序；`catalog` 负责把 `skillIds` 解析为摘要。
 - 领域方法表见各组件规格的「方法契约」章节。
 
@@ -895,7 +913,7 @@ type PollRequest = {
 **执行面 poll 头**：client 可选带 `X-Observability-Url`；网关只登记到内存目录，不改变派发。`TaskRequest.runId?` 由网关从 `run_node.task_id` 反查补齐。
 
 - `API-47` 响应：`application/x-ndjson` + `Content-Encoding: gzip` + `Content-Length` + `X-Checksum-Sha256`；`visit`/`attempt` 缺省取最新。
-- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`、`API-88`、`API-89`）；Dashboard 统计 DTO 见 §5.12；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 96。
+- 运行编排 DTO 在实现时进入 `openapi.yaml`（`API-42`–`API-58`、`API-61`、`API-62`、`API-88`、`API-89`）；Dashboard 统计 DTO 见 §5.12；预定义任务与触发器任务绑定 DTO（`API-71`–`API-87`）进入 `openapi.yaml`；文件图片原始读取（`API-69`/`API-70`）为二进制响应，不新增 JSON schema。`x-api-count` 同步为 97。
 
 ### 5.10 客户端工作区 DTO
 
@@ -912,7 +930,7 @@ type PollRequest = {
 **`WorkspaceDirectoryCreate` / `WorkspaceDirectoryCreated`**（`API-68` 请求/响应）：`{path}`；201 返回创建的绝对路径；不递归、不覆盖，父目录必须存在。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；`error.code` 新增 `workspace_conflict`，client 透传错误码按 client HTTP 契约（`file_not_found`、`file_permission_denied`、`path_exists`、`unsupported_file`、`payload_too_large`、`workspace_files_disabled`、`method_not_allowed` 等；最终语义见 [`client-workspace-files-v1`](../../../../../agent-flow-client/docs/design/contracts/client-workspace-files-v1.md)）。
-- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 96，当前 97 个 operation、71 个 path。
+- `API-63`–`API-68` 已进入 OpenAPI；`API-69`/`API-70` 为二进制响应，不新增 JSON schema；`x-api-count` 同步为 97，当前 98 个 operation、72 个 path。
 
 ### 5.11 预定义任务与触发器任务 DTO
 
@@ -943,7 +961,7 @@ type PollRequest = {
 **创建/更新/启停结果**：`{id,revision}`（`ResourceMutationResult`）；创建 `201` + Location。`API-86` 返回 `{runId}` + 运行 Location。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；列表分页沿用 `{items,total,limit,offset}`。
-- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 97 个 operation、71 个 path、168 个 schema，`x-api-count=96`。
+- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 98 个 operation、72 个 path、169 个 schema，`x-api-count=97`。
 - `ReferenceItem.type` 新增 `predefined_task` 与 `trigger`，移除旧的 `scheduled_task`。`trigger` 类型只用于删除预定义任务时展示引用它的触发器。
 
 ### 5.12 Dashboard 统计 DTO
@@ -954,7 +972,7 @@ type PollRequest = {
 - 分布数组固定枚举顺序（§3.2）：`runsByState` 6 项、`runsByOutcome` 3 项、`nodeStates` 7 项、`taskOutcomes` 4 项；`byWorkflow`/`byHarness`/`byExpert` 在 `execution`/`timing`/`tokens` 中最多 10 项且稳定排序；无数据返回 `[]`。
 - `assets` 为 `workflows`、`experts{total,enabled}`、`skills{total,enabled}`、`harnesses{total,enabled,health{online,offline,overloaded,unknown}}`、`tools{total,available}`、`triggers{total,enabled}`、`predefinedTasks`、`workspaces`；`schedule` 为 `activeRuns{queued,running,waitingConfirm,waitingResume}`、`pendingConfirmRuns`、`queuedTasks`、`runningTasks`。
 - `tokens.byWorkflow`/`byHarness`/`byExpert` 行含 `inputTokens`/`outputTokens`/`cacheReadTokens`/`totalTokens`/`tasksWithUsage`/`tasksSettled`；`tokens.trend` 含 `cacheWriteTokens`，顶层 `tokens` 含五分量合计与 `collectedSince`（全库最早有效 token 任务的完成时间，可为 `null`）。
-- OpenAPI：`DashboardStats`、`DashboardWindow`、`DashboardFilters`、`DashboardOverview`、`DashboardExecution`、`DashboardTiming`、`DashboardTokens`、`DashboardAssets`、`DashboardSchedule`、`StatsDuration`、`StatsRunSummary`、`StatsTimingSummary`、`StatsRunStateCount`、`StatsRunOutcomeCount`、`StatsNodeStateCount`、`StatsTaskOutcomeCount`、`StatsExecutionTrendPoint`、`StatsWorkflowExecutionRow`、`StatsHarnessExecutionRow`、`StatsExpertExecutionRow`、`StatsTimingTrendPoint`、`StatsWorkflowTimingRow`、`StatsExpertTimingRow`、`StatsTokenCoverage`、`StatsTokenTrendPoint`、`StatsWorkflowTokensRow`、`StatsHarnessTokensRow`、`StatsExpertTokensRow`；操作 `getDashboardStats`（`API-90`）于 2026-12-29 进入；当前共 97 个 operation、71 个 path、168 个 schema，`x-api-count=96`，包/契约版本递增为 `0.6.11`。
+- OpenAPI：`DashboardStats`、`DashboardWindow`、`DashboardFilters`、`DashboardOverview`、`DashboardExecution`、`DashboardTiming`、`DashboardTokens`、`DashboardAssets`、`DashboardSchedule`、`StatsDuration`、`StatsRunSummary`、`StatsTimingSummary`、`StatsRunStateCount`、`StatsRunOutcomeCount`、`StatsNodeStateCount`、`StatsTaskOutcomeCount`、`StatsExecutionTrendPoint`、`StatsWorkflowExecutionRow`、`StatsHarnessExecutionRow`、`StatsExpertExecutionRow`、`StatsTimingTrendPoint`、`StatsWorkflowTimingRow`、`StatsExpertTimingRow`、`StatsTokenCoverage`、`StatsTokenTrendPoint`、`StatsWorkflowTokensRow`、`StatsHarnessTokensRow`、`StatsExpertTokensRow`；操作 `getDashboardStats`（`API-90`）于 2026-12-29 进入；当前共 98 个 operation、72 个 path、169 个 schema，`x-api-count=97`，包/契约版本为 `0.6.12`（`API-90` 加入时为 `0.6.11`，`SKP-16` 加入后递增）。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -962,7 +980,7 @@ type PollRequest = {
 |---|---|---|
 | `harnesses.html` / `CMP-harnesses` | `API-01`～`API-07` | 列表、详情、注册、编辑、启停、删除、工具引用 |
 | `tools.html` / `CMP-tools` | `API-08`～`API-13` | 列表、详情、注册、编辑、删除、引用页（专家工具装配已下线，恒空）；无启停/调试 |
-| `skills.html` / `CMP-skills` | `SKP-01`～`SKP-15` | 列表、详情、整包下载、启停、删除、专家引用、分类、草稿与保存 |
+| `skills.html` / `CMP-skills` | `SKP-01`～`SKP-16` | 列表、详情、整包下载、启停、删除、专家引用、分类、草稿与保存、单文件 `SKILL.md` 导入 |
 | `experts.html` / `CMP-experts` | `API-22`～`API-28`、`API-30` | 列表、详情、职责范围、启停、删除、Skill 装配、聚合保存 |
 | 工作流定义页 | `API-31`～`API-40` | 列表、创建、详情、编辑、删除、复制、图保存/校验、DSL 导入导出 |
 | 客户端工作区（新入口） | `API-63`～`API-70` | 目录浏览/文本读取、新建一级目录、工作区登记/解除与列表、图片原始字节；UI 入口由独立项目接入 |
@@ -995,6 +1013,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - Skill 包：列表不读 zip；详情 `body`/`files`；文档逐字一致；下载 zip 可解压、文件名合规；包缺失 500 `package_unavailable`；停用可读/可下载。
 - Skill 草稿：建草稿（空/已有）、文件清单顺序、上传/覆盖/改名/删除、`SKILL.md` 保留、路径穿越、TTL 过期、取消、多草稿并存。
 - Skill 保存：新建/更新、`If-Match` 缺失/非法/旧值、名称冲突、版本进位、`SKILL.md` 超限、文件/总量超限、打包失败、数据库失败、成功后草稿 404。
+- Skill 单文件导入（`SKP-16`）：宽容解析正反例与严格解析保护、覆盖字段优先级/回落、版本保留与缺省、标签/分类校验、仅含 `SKILL.md` 包与详情/下载可读、名称/系统标识冲突 409 不覆盖、失败清理无孤儿包/记录、415/400/422/分类错误映射、非 POST 404、既有 zip 导入/草稿回归；断言见 `TC-SKL-005`–`TC-SKL-008`、`tests/components/skill/markdown-import.test.ts` 与 `tests/components/http-gateway/openapi.test.ts`（`SKP-16`/`SkillImportResult`/计数版本）。
 - 删除：Harness 被工具引用、工具/Skill 被专家引用、专家被工作流引用；无引用 204。
 - 节点目录：登记成功回读 `clientId` 与 `clientToken`（列表不含凭据）；同 `clientId` 或同一 token 被第二个 Harness 使用 409 `binding_conflict`；解绑清空两者且幂等；轮换后旧 token 不再可用；缺 `If-Match` 428；缺 `token` 或解绑带 `token` 400；`POST`/`PUT` 带 `clientId` 返回 400。
 - 装配：重复目标、目标不存在、旧 `revision`、顺序回读；聚合保存的省略/替换/清空语义。
@@ -1022,20 +1041,21 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 ## 9 预算与运行
 
-- 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 36 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
+- 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 110 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 96 个产品业务 operation 与 `/healthz`（共 97 个 operation、71 个 path），`x-api-count=96`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 97 个产品业务 operation 与 `/healthz`（共 98 个 operation、72 个 path），`x-api-count=97`、版本 `0.6.12`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理端点均已实现，运行时 OpenAPI 为 71 个 path、97 个 operation（含 `/healthz`）；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力；Dashboard 只读统计聚合 `API-90` 于 2026-12-29 实现，版本 `0.6.11`（`x-api-count=96`、97 operation、71 path）。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理、Dashboard 统计与 Skill 单文件导入端点均已实现，运行时 OpenAPI 为 72 个 path、98 个 operation（含 `/healthz`）、版本 `0.6.12`；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力；Dashboard 只读统计聚合 `API-90` 于 2026-12-29 实现；Skill 单文件导入 `SKP-16`（`POST /api/v1/skills/import`、`importSkillMarkdown`、`SkillImportResult`）于 2026-12-29 实现，版本 `0.6.12`（`x-api-count=97`、98 operation、72 path、169 schema）。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 
 - `SKP-05` 保留为独立只读资源 `GET /skill-categories`，便于外部客户端下拉直接消费。
 - `API-28` 保持为独立 Skill 装配入口；`API-30` 提供一次保存职责范围、人设与 Skill 装配的聚合入口，领域内仍是单事务、单 `revision`。
 - `SKP-15` 的保存结果只返回 `{id,revision,version,updatedAt}`；需要详情时再 `GET /skills/{id}`，不在保存路由里回读整包。
+- `SKP-16` 的导入结果只返回 `{id,revision,name,slug,version,updatedAt}`（`SkillImportResult`）；需要详情时再 `GET /skills/{id}`，不覆盖已有 Skill、不自动加后缀；解析/建包不变量见 [`../skill/spec.md`](../skill/spec.md) §3.5。
 - 错误体不新增顶层 `fieldErrors`，字段级错误仍放在 `details`：单字段为 `details.field` / `details.reason`，多字段为 `details.fieldErrors` 数组。
 - 本仓库不配置 CORS；外部浏览器若跨源调用，由部署层同源代理或调用方处理，不在本仓库范围。
 - Swagger UI 是开发者文档，不是产品 UI；`/docs` 与 `/openapi.yaml` 不改变“只提供 HTTP API、无 CLI/库/产品 UI”的边界。
