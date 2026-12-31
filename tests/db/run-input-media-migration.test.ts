@@ -83,6 +83,7 @@ describe("迁移 0008_run_input_media_types", () => {
         "0006_predefined_tasks.sql",
         "0007_task_usage.sql",
         "0008_run_input_media_types.sql",
+        "0009_harness_proxy.sql",
       ]);
       expect(result.skipped).toEqual([]);
 
@@ -131,7 +132,7 @@ describe("迁移 0008_run_input_media_types", () => {
     const legacyDirectory = await mkdtemp(join(tmpdir(), "agentflow-input-legacy-migrations-"));
     try {
       for (const file of await readdir(MIGRATIONS)) {
-        if (!file.endsWith(".sql") || file === "0008_run_input_media_types.sql") continue;
+        if (!file.endsWith(".sql") || file >= "0008") continue;
         await copyFile(join(MIGRATIONS, file), join(legacyDirectory, file));
       }
       await withTemporaryDatabase("legacy", async (db) => {
@@ -164,7 +165,10 @@ describe("迁移 0008_run_input_media_types", () => {
 
         const full = createMigrator({ db, directory: MIGRATIONS });
         const upgraded = await full.up();
-        expect(upgraded.applied).toEqual(["0008_run_input_media_types.sql"]);
+        expect(upgraded.applied).toEqual([
+          "0008_run_input_media_types.sql",
+          "0009_harness_proxy.sql",
+        ]);
         expect(upgraded.skipped).toHaveLength(7);
 
         const preserved = await db.query<{ name: string; media_type: string }>(
@@ -203,7 +207,7 @@ describe("迁移 0008_run_input_media_types", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(8);
+        expect(again.skipped).toHaveLength(9);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

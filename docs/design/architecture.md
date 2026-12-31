@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # 系统架构
@@ -11,7 +11,7 @@ updated: 2026-12-29
 
 ## 1 系统形态
 
-- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**8** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据）。
+- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**9** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个可选代理列与 check 约束，默认 NULL 兼容既有数据）。
 - **对外契约**：产品 API 以 `/api/v1` 为基础路径，另有 `/healthz`；执行面端点位于 `/api/v1/executor/*`（7 个）；开发者文档为 `/docs`（Swagger UI）与 `/openapi.yaml`。本仓库不提供 CLI、SDK/库或产品 UI。
 - **协作项目**：`agent-flow-ui` 消费产品 API；`agent-flow-client` 通过执行面协议执行节点任务并回传结果、会话日志与归档。两者都是独立项目，只按 REST 契约交互。
 - **安全边界**：产品 API 无登录/鉴权，默认只监听 `127.0.0.1`，`X-Actor` 只用于显示、不是身份。执行面使用 Bearer 凭据；`EXECUTOR_AUTH=off` 的开发期身份旁路仅限本机开发，对外暴露前必须开启。
@@ -68,7 +68,7 @@ updated: 2026-12-29
 | `CMP-kernel` | 定义共享错误、分页、引用检查端口、时钟/ID 端口、文件存储端口与技能系统标识只读端口 | 无 | 无 |
 | `CMP-config` | 合并 TOML 与进程环境，校验并产出启动 `Config`（含存储根/TTL） | 无 | Bun TOML、文件系统 |
 | `CMP-platform` | 提供数据库连接/事务、迁移、ID/时钟实现、健康检查、测试库与文件存储适配 | `schema_migrations`；存储根适配（无业务语义） | `kernel`、Bun、PostgreSQL |
-| `CMP-harness` | 维护 Harness 聚合的生命周期、标签与不变量；作为执行节点目录（`client_id` 绑定、`client_token` 凭据、`NodeDirectory` 与 `ExecutorAuthenticator` 端口实现） | `harness`、`harness_tag` | `platform`、`kernel` |
+| `CMP-harness` | 维护 Harness 聚合的生命周期、标签、可选代理配置与不变量；作为执行节点目录（`client_id` 绑定、`client_token` 凭据、`NodeDirectory` 与 `ExecutorAuthenticator` 端口实现，并提供 `clientProxy(clientId)` 供观测面按 Harness 取代理） | `harness`（含 `client_id`/`client_token` 与可选 `proxy_*` 列）、`harness_tag` | `platform`、`kernel` |
 | `CMP-tool` | 维护工具聚合、参数与 Harness 归属 | `tool`、`tool_param` | `platform`、`kernel` |
 | `CMP-skill` | 维护 Skill brief、包指针、草稿生命周期、`SKILL.md` 与整包读取，并提供单文件 `SKILL.md` 导入 `importMarkdown`（`SKP-16`）；实现 `SkillPackageSource` 与 `SkillSlugReader` 端口 | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | `platform`、`kernel` |
 | `CMP-expert` | 维护专家聚合、职责范围、人设与有序 Skill 装配 | `expert`、`expert_persona`、`expert_skill` | `platform`、`kernel`（`SkillSlugReader` 端口） |
@@ -81,7 +81,7 @@ updated: 2026-12-29
 | `CMP-trigger` | 维护定时触发器、结构化周期、下一次触发时间与持久触发事实；定时循环按到期产生事实 | `trigger_definition`、`trigger_occurrence` | `platform`、`kernel`（`PredefinedTaskReferenceReader` 端口） |
 | `CMP-predefined-task` | 维护可复用预定义任务、触发器任务绑定、触发执行记录与运行启动；提供预定义任务引用读取 | `predefined_task`、`trigger_task`、`trigger_execution` | `platform`、`kernel`、`trigger`、`run`、`workflow`（读）、`harness`（读） |
 | `CMP-run-orchestrator` | 维护工作区运行队列与单次运行的编排：启动快照、节点推进、判定与回退、人工确认、取消、初始资料、制品登记与归档指令、运行文件/session 产品读，以及 Dashboard 只读统计聚合（`API-90`，§4.14） | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志；统计聚合对 `task`/`task_attempt`/`task_usage` 与资产快照表只读 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
-| `CMP-observability-client` | client 入站 HTTP 面的适配器（观测面 + 工作区文件面）：URL/token/SSRF/超时/流式与 DTO 映射 | 无 | `kernel`（端口）、`platform`（内存地址目录）、`harness`（client token 读）、fetch |
+| `CMP-observability-client` | client 入站 HTTP 面的适配器（观测面 + 工作区文件面）：URL/token/SSRF/超时/流式与 DTO 映射；按请求解析 Harness 可选代理（SOCKS5/HTTP，未配置直连、失败不回退）并映射 `ClientObservabilityProxyError` | 无 | `kernel`（端口）、`platform`（内存地址目录与 `proxy-fetch`）、`harness`（client token 与 `clientProxy` 读）、fetch |
 | `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由、Dashboard 统计端点 `API-90` 与 Skill 单文件导入端点 `SKP-16` | 无 | `catalog`、四类资产与工作流写服务、`run`（含统计聚合）、`scheduler`、`client-workspace`、`trigger`、`predefined-task`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
 
 组件 ID 与目录：`CMP-*` 对应 `docs/design/components/<short-name>/spec.md`；任务表可用去掉 `CMP-` 的简称。`kernel`、`config`、`platform` 是三个独立组件，物理目录在 `src/core/{kernel,config,platform}`，`core` 只是容器，不是组件。组件文档状态见各自 `spec.md` 的 frontmatter；HTTP 端点的传输落点统一在 `CMP-http-gateway`，端点 → 组件方法的映射见 [`http-gateway/spec.md`](components/http-gateway/spec.md) §5.7。
@@ -190,7 +190,7 @@ config
 | `CMP-kernel` | 无 | 无，只定义类型与端口 |
 | `CMP-config` | 无 | 无，只持有启动配置 |
 | `CMP-platform` | `schema_migrations`；文件存储适配（无业务语义） | 迁移执行器；存储适配器 |
-| `CMP-harness` | `harness`（含节点绑定 `client_id`）、`harness_tag` | Harness 服务（含 `bindClient`/`unbindClient`） |
+| `CMP-harness` | `harness`（含节点绑定 `client_id` 与可选 `proxy_*` 代理列）、`harness_tag` | Harness 服务（含 `bindClient`/`unbindClient` 与代理字段读写） |
 | `CMP-tool` | `tool`、`tool_param` | 工具服务 |
 | `CMP-skill` | `skill_category`（只读种子）、`skill`、`skill_tag`、`skill_draft`；`packages/`、`drafts/` | Skill 服务 |
 | `CMP-expert` | `expert`、`expert_persona`、`expert_skill` | 专家服务 |
@@ -214,7 +214,7 @@ config
 ## 6 外部 REST 契约
 
 - 基础路径：`/api/v1`；健康检查：`/healthz`（不在 `/api/v1` 下）。
-- 97 个产品业务端点（`x-api-count=97`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90` 与 Skill 单文件导入 `SKP-16`）；OpenAPI 当前 98 个 operation、72 个 path（含 `/healthz`）、版本 `0.6.12`。
+- 97 个产品业务端点（`x-api-count=97`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90` 与 Skill 单文件导入 `SKP-16`）；OpenAPI 当前 98 个 operation、72 个 path（含 `/healthz`）、171 个 schema、版本 `0.6.13`。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`）不计入产品业务端点，契约见 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
 - 开发者文档：Swagger UI `/docs`、静态资源 `/docs/*`、OpenAPI `/openapi.yaml`；由 `CMP-http-gateway` 直接提供，不在 `docs/` 维护副本，不计入业务端点。
 - 通用约定：JSON 请求/响应；UUIDv7；ISO-8601 UTC 时间；列表响应 `{items,total,limit,offset}`；按资源 `revision` 的 `If-Match` 并发控制（缺失 428、旧版本 409）。没有登录鉴权与 CORS，只应监听本机或受控网络。

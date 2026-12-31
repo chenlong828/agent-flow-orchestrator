@@ -35,7 +35,7 @@ describe("OpenAPI 契约结构", () => {
     expect(Object.keys(spec.paths)).toHaveLength(72);
     expect(operations).toHaveLength(98);
     expect(spec.info["x-api-count"]).toBe(97);
-    expect(spec.info.version).toBe("0.6.12");
+    expect(spec.info.version).toBe("0.6.13");
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -103,6 +103,8 @@ describe("OpenAPI 契约结构", () => {
       "HarnessClientBinding",
       "HarnessCreate",
       "HarnessDetail",
+      "HarnessProxyInput",
+      "HarnessProxyView",
       "ToolListItem",
       "ToolCreate",
       "ToolDetail",
@@ -204,13 +206,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(12);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(169);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(171);
     expect(Object.keys(spec.components.responses)).toHaveLength(12);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(981);
+    expect(refs.length).toBe(984);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -486,6 +488,49 @@ describe("节点子代理观测契约", () => {
     expect(gone).toContain("observation_gone");
     expect(gone).toContain("subagent_gone");
     expect(spec.components.responses.SubagentUnreadable.description).toContain("subagent_unreadable");
+  });
+});
+
+describe("Harness 代理配置契约（REQ-0114）", () => {
+  test("HarnessProxyInput/View 字段、必填、枚举与口令回显规则", () => {
+    const input = spec.components.schemas.HarnessProxyInput;
+    expect(input.type).toBe("object");
+    expect(input.required).toEqual(["type", "host", "port"]);
+    expect(input.properties.type.enum).toEqual(["socks5", "http"]);
+    expect(input.properties.host).toMatchObject({ type: "string", minLength: 1, maxLength: 255 });
+    expect(input.properties.port).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 65535,
+    });
+    expect(input.properties.username.nullable).toBe(true);
+    expect(input.properties.password.nullable).toBe(true);
+    expect(input.properties.password.writeOnly).toBe(true);
+    expect(input.description).toContain("保留");
+    expect(input.description).toContain("清空");
+
+    const view = spec.components.schemas.HarnessProxyView;
+    expect(view.required).toEqual(["type", "host", "port", "username", "passwordSet"]);
+    expect(view.properties.type.enum).toEqual(["socks5", "http"]);
+    expect(view.properties.username.nullable).toBe(true);
+    expect(view.properties.passwordSet.type).toBe("boolean");
+    expect(view.properties.password).toBeUndefined();
+
+    const listItem = spec.components.schemas.HarnessListItem;
+    expect(listItem.required).toContain("proxy");
+    expect(listItem.properties.proxy.$ref).toBe("#/components/schemas/HarnessProxyView");
+    expect(listItem.properties.proxy.nullable).toBe(true);
+    expect(listItem.description).toContain("代理摘要");
+
+    for (const name of ["HarnessCreate", "HarnessUpdate"]) {
+      const schema = spec.components.schemas[name];
+      expect(schema.properties.proxy.$ref).toBe("#/components/schemas/HarnessProxyInput");
+      expect(schema.properties.proxy.nullable).toBe(true);
+      expect(typeof schema.properties.proxy.description).toBe("string");
+      expect(schema.description).toContain("proxy");
+    }
+    expect(spec.components.schemas.HarnessUpdate.properties.proxy.description).toContain("保留");
+    expect(spec.components.schemas.HarnessUpdate.properties.proxy.description).toContain("清空");
   });
 });
 

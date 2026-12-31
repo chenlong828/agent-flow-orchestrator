@@ -570,3 +570,192 @@ describe("Harness HTTP 契约", () => {
     expect(blocked.body.error.details.asset).toMatchObject({ type: "harness", id: fixture.harnessId });
   });
 });
+
+describe("Harness 代理配置 HTTP 契约（REQ-0114）", () => {
+  const PROXY_PASSWORD = "proxy-pass-placeholder";
+
+  test("TC-PRX-001 创建/列表/详情返回 proxy 视图与 passwordSet，不回显口令；更新保留/换口令/清空", async () => {
+    const plain = await createHarness("proxy-http-none");
+    expect(plain.proxy).toBeNull();
+
+    const created = await call(ctx.app, "POST", "/api/v1/harnesses", {
+      body: {
+        ...harnessBody("proxy-http-auth"),
+        proxy: {
+          type: "socks5",
+          host: "127.0.0.1",
+          port: 1080,
+          username: "demo-user",
+          password: PROXY_PASSWORD,
+        },
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.proxy).toEqual({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      passwordSet: true,
+    });
+    expect(JSON.stringify(created.body)).not.toContain(PROXY_PASSWORD);
+    expect(JSON.stringify(created.body)).not.toContain('"password"');
+
+    const detail = await call(ctx.app, "GET", `/api/v1/harnesses/${created.body.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.proxy).toEqual(created.body.proxy);
+    expect(JSON.stringify(detail.body)).not.toContain(PROXY_PASSWORD);
+
+    const list = await call(ctx.app, "GET", "/api/v1/harnesses?q=proxy-http-auth");
+    expect(list.status).toBe(200);
+    expect(list.body.items[0].proxy).toEqual(created.body.proxy);
+    expect(JSON.stringify(list.body)).not.toContain(PROXY_PASSWORD);
+
+    // PUT 省略 proxy：保留现有代理与口令。
+    const kept = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.body.id}`, {
+      body: { ...harnessBody("proxy-http-auth"), description: "保留代理" },
+      headers: withRevision(1),
+    });
+    expect(kept.status).toBe(200);
+    expect(kept.body.proxy).toEqual(created.body.proxy);
+    expect(kept.body.revision).toBe(2);
+    // 直接从数据库读取原始口令，验证 HTTP 更新未清空口令。
+    const stored = await ctx.db.one<{ proxy_password: string | null }>(
+      "select proxy_password from harness where id = $1",
+      [created.body.id],
+    );
+    expect(stored?.proxy_password).toBe(PROXY_PASSWORD);
+
+    // PUT 仅换用户名不带 password：保留原口令。
+    const keepPassword = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.body.id}`, {
+      body: {
+        ...harnessBody("proxy-http-auth"),
+        proxy: { type: "http", host: "proxy.example.com", port: 3128, username: "demo-user-2" },
+      },
+      headers: withRevision(2),
+    });
+    expect(keepPassword.status).toBe(200);
+    expect(keepPassword.body.proxy).toEqual({
+      type: "http",
+      host: "proxy.example.com",
+      port: 3128,
+      username: "demo-user-2",
+      passwordSet: true,
+    });
+    const stored2 = await ctx.db.one<{ proxy_password: string | null }>(
+      "select proxy_password from harness where id = $1",
+      [created.body.id],
+    );
+    expect(stored2?.proxy_password).toBe(PROXY_PASSWORD);
+
+    // 更新新口令。
+    const rotated = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.body.id}`, {
+      body: {
+        ...harnessBody("proxy-http-auth"),
+        proxy: {
+          type: "socks5",
+          host: "::1",
+          port: 1080,
+          username: "demo-user-2",
+          password: "proxy-pass-new-placeholder",
+        },
+      },
+      headers: withRevision(3),
+    });
+    expect(rotated.status).toBe(200);
+    expect(rotated.body.proxy).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 1080,
+      username: "demo-user-2",
+      passwordSet: true,
+    });
+    expect(JSON.stringify(rotated.body)).not.toContain("proxy-pass-new-placeholder");
+
+    // username null + 不提供口令：清空认证。
+    const clearedAuth = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.body.id}`, {
+      body: {
+        ...harnessBody("proxy-http-auth"),
+        proxy: { type: "socks5", host: "::1", port: 1080, username: null },
+      },
+      headers: withRevision(4),
+    });
+    expect(clearedAuth.status).toBe(200);
+    expect(clearedAuth.body.proxy).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 1080,
+      username: null,
+      passwordSet: false,
+    });
+
+    // proxy: null 清空全部代理字段。
+    const cleared = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.body.id}`, {
+      body: { ...harnessBody("proxy-http-auth"), proxy: null },
+      headers: withRevision(5),
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.proxy).toBeNull();
+    const storedNull = await ctx.db.one<{
+      proxy_type: string | null;
+      proxy_host: string | null;
+      proxy_port: number | null;
+      proxy_username: string | null;
+      proxy_password: string | null;
+    }>(
+      "select proxy_type, proxy_host, proxy_port, proxy_username, proxy_password from harness where id = $1",
+      [created.body.id],
+    );
+    expect(storedNull).toEqual({
+      proxy_type: null,
+      proxy_host: null,
+      proxy_port: null,
+      proxy_username: null,
+      proxy_password: null,
+    });
+  });
+
+  test("代理校验失败返回 400 validation_error 与 field/reason，且不回显口令；旧 revision 409", async () => {
+    const created = await createHarness("proxy-http-invalid");
+    const cases: { proxy: unknown; field: string; reason: string }[] = [
+      { proxy: "http://127.0.0.1:8080", field: "proxy", reason: "必须是对象或 null" },
+      { proxy: { type: "http", host: "127.0.0.1", port: 8080, extra: 1 }, field: "proxy", reason: "未知字段 extra" },
+      { proxy: { type: "https", host: "127.0.0.1", port: 8080 }, field: "proxy.type", reason: "必须是 socks5 或 http" },
+      { proxy: { type: "http", host: "bad host", port: 8080 }, field: "proxy.host", reason: "必须是 1–255 个字符的主机名或 IP，且不能含空白、控制字符或 / \\ @ ? # [ ]" },
+      { proxy: { type: "http", host: "127.0.0.1", port: 70000 }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { type: "http", host: "127.0.0.1", port: 8080, username: "u", password: 5 }, field: "proxy.password", reason: "必须是字符串" },
+      { proxy: { type: "http", host: "127.0.0.1", port: 8080, username: "u" }, field: "proxy.password", reason: "已设置用户名时必须提供密码（编辑时留空表示保留原口令）" },
+      { proxy: { type: "http", host: "127.0.0.1", port: 8080, password: "proxy-pass-placeholder" }, field: "proxy.username", reason: "配置密码时必须提供用户名" },
+    ];
+    for (const item of cases) {
+      const response = await call(ctx.app, "POST", "/api/v1/harnesses", {
+        body: { ...harnessBody(`proxy-invalid-${item.field}`), proxy: item.proxy },
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("validation_error");
+      expect(response.body.error.details).toEqual({ field: item.field, reason: item.reason });
+      expect(response.body.error.message).toBe(
+        `字段 ${item.field} 不合法：${item.reason}`,
+      );
+      expect(JSON.stringify(response.body)).not.toContain(PROXY_PASSWORD);
+    }
+
+    const stale = await call(ctx.app, "PUT", `/api/v1/harnesses/${created.id}`, {
+      body: {
+        ...harnessBody("proxy-http-invalid"),
+        proxy: { type: "http", host: "127.0.0.1", port: 8080, username: "demo-user" },
+      },
+      headers: withRevision(5),
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe("revision_conflict");
+
+    // /client 绑定入口仍拒绝 proxy 字段。
+    const bound = await call(ctx.app, "PATCH", `/api/v1/harnesses/${created.id}/client`, {
+      body: { clientId: "proxy-client-x", token: "proxy-token-x", proxy: null },
+      headers: withRevision(1),
+    });
+    expect(bound.status).toBe(400);
+    expect(bound.body.error.code).toBe("validation_error");
+  });
+});

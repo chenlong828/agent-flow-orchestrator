@@ -240,8 +240,41 @@ export class DatabaseUnavailableError extends AppError {
 
 /** client 观测面不可达/超时/5xx；调用方可重试。 */
 export class ClientObservabilityUnavailableError extends AppError {
-  constructor(message = "client 观测面不可用", cause?: unknown) {
-    super("client_observability_unavailable", message, { retryable: true, cause });
+  constructor(
+    message = "client 观测面不可用",
+    cause?: unknown,
+    options: { details?: ErrorDetails } = {},
+  ) {
+    super("client_observability_unavailable", message, {
+      retryable: true,
+      cause,
+      ...(options.details === undefined ? {} : { details: options.details }),
+    });
+  }
+}
+
+/** client 观测面代理传输失败；保留既有不可用错误码与 504 映射，details 暴露代理阶段。 */
+export class ClientObservabilityProxyError extends ClientObservabilityUnavailableError {
+  constructor(
+    message: string,
+    proxy: {
+      type: "socks5" | "http";
+      host: string;
+      port: number;
+      stage: "proxy_unreachable" | "proxy_auth_failed" | "proxy_connect_failed" | "proxy_protocol_error";
+    },
+    cause?: unknown,
+  ) {
+    super(message, cause, {
+      details: {
+        proxy: {
+          type: proxy.type,
+          host: proxy.host,
+          port: proxy.port,
+          stage: proxy.stage,
+        },
+      },
+    });
   }
 }
 

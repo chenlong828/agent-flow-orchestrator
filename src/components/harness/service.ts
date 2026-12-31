@@ -1,16 +1,20 @@
 import {
   BindingConflictError,
+  PROXY_HOST_INVALID_REASON,
   ensureBoolean,
   toIso,
   toIsoOrNull,
   ensureEnum,
   ensureOptionalText,
   ensureText,
+  isValidProxyCredential,
+  isValidProxyHost,
   NameConflictError,
   NotFoundError,
   ReferencedError,
   RevisionConflictError,
   ValidationError,
+  type ClientProxyConfig,
   type Clock,
   type ExecutorAuthenticator,
   type IdGenerator,
@@ -29,6 +33,9 @@ import type {
   CreateHarness,
   HarnessClientBinding,
   HarnessDetail,
+  HarnessProxy,
+  HarnessProxyType,
+  HarnessProxyView,
   HarnessQuery,
   HarnessRead,
   HarnessService,
@@ -44,6 +51,28 @@ export type HarnessDeps = {
   actor: string;
 };
 
+function proxyViewOf(row: HarnessRootRow): HarnessProxyView | null {
+  if (row.proxy_type === null) return null;
+  return {
+    type: row.proxy_type,
+    host: row.proxy_host as string,
+    port: row.proxy_port as number,
+    username: row.proxy_username,
+    passwordSet: row.proxy_password !== null,
+  };
+}
+
+function proxyOfRow(row: HarnessRootRow): HarnessProxy | null {
+  if (row.proxy_type === null) return null;
+  return {
+    type: row.proxy_type,
+    host: row.proxy_host as string,
+    port: row.proxy_port as number,
+    username: row.proxy_username,
+    password: row.proxy_password,
+  };
+}
+
 function toSummary(row: HarnessRootRow, tags: string[]): HarnessSummary {
   return {
     id: row.id,
@@ -58,6 +87,7 @@ function toSummary(row: HarnessRootRow, tags: string[]): HarnessSummary {
     concurrencyMax: row.concurrency_max,
     queuePolicy: row.queue_policy,
     tags,
+    proxy: proxyViewOf(row),
     revision: row.revision,
     updatedAt: toIso(row.updated_at),
   };
@@ -88,6 +118,125 @@ function ensureTags(value: unknown): string[] {
   return tags;
 }
 
+const PROXY_INPUT_FIELDS = ["type", "host", "port", "username", "password"] as const;
+
+type NormalizedProxyValue = {
+  type: HarnessProxyType;
+  host: string;
+  port: number;
+  username: string | null;
+  /** null 表示请求未提供新口令（省略/null/空字符串）。 */
+  password: string | null;
+};
+
+type NormalizedProxy =
+  | { kind: "absent" }
+  | { kind: "clear" }
+  | { kind: "set"; value: NormalizedProxyValue };
+
+function normalizeProxyCredential(
+  value: unknown,
+  field: "proxy.username" | "proxy.password",
+): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new ValidationError(field, "必须是字符串");
+  if (!isValidProxyCredential(value)) {
+    throw new ValidationError(field, "必须是 1–255 字节且不含控制字符");
+  }
+  return value;
+}
+
+function normalizeProxyInput(value: unknown): NormalizedProxy {
+  if (value === undefined) return { kind: "absent" };
+  if (value === null) return { kind: "clear" };
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ValidationError("proxy", "必须是对象或 null");
+  }
+  const record = value as Record<string, unknown>;
+  const unknown = Object.keys(record).filter(
+    (key) => !(PROXY_INPUT_FIELDS as readonly string[]).includes(key),
+  );
+  if (unknown.length > 0) {
+    throw new ValidationError("proxy", `未知字段 ${unknown.join(", ")}`);
+  }
+  if (record.type !== "socks5" && record.type !== "http") {
+    throw new ValidationError("proxy.type", "必须是 socks5 或 http");
+  }
+  if (!isValidProxyHost(record.host)) {
+    throw new ValidationError("proxy.host", PROXY_HOST_INVALID_REASON);
+  }
+  const port = record.port;
+  if (
+    typeof port !== "number" ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new ValidationError("proxy.port", "必须是 1..65535 的整数");
+  }
+  const username = normalizeProxyCredential(record.username, "proxy.username");
+  const password = normalizeProxyCredential(record.password, "proxy.password");
+  return {
+    kind: "set",
+    value: {
+      type: record.type,
+      host: record.host,
+      port,
+      username,
+      password,
+    },
+  };
+}
+
+function resolveProxyValue(
+  value: NormalizedProxyValue,
+  existingPassword: string | null,
+): HarnessProxy {
+  if (value.username === null) {
+    if (value.password !== null) {
+      throw new ValidationError("proxy.username", "配置密码时必须提供用户名");
+    }
+    return {
+      type: value.type,
+      host: value.host,
+      port: value.port,
+      username: null,
+      password: null,
+    };
+  }
+  let password = value.password;
+  if (password === null) {
+    if (existingPassword === null) {
+      throw new ValidationError(
+        "proxy.password",
+        "已设置用户名时必须提供密码（编辑时留空表示保留原口令）",
+      );
+    }
+    password = existingPassword;
+  }
+  return {
+    type: value.type,
+    host: value.host,
+    port: value.port,
+    username: value.username,
+    password,
+  };
+}
+
+function resolveCreateProxy(normalized: NormalizedProxy): HarnessProxy | null {
+  if (normalized.kind !== "set") return null;
+  return resolveProxyValue(normalized.value, null);
+}
+
+function resolveUpdateProxy(
+  normalized: NormalizedProxy,
+  current: HarnessRootRow,
+): HarnessProxy | null {
+  if (normalized.kind === "absent") return proxyOfRow(current);
+  if (normalized.kind === "clear") return null;
+  return resolveProxyValue(normalized.value, current.proxy_password);
+}
+
 type NormalizedWrite = {
   name: string;
   kind: CreateHarness["kind"];
@@ -97,7 +246,7 @@ type NormalizedWrite = {
   concurrencyMax: number;
   queuePolicy: CreateHarness["queuePolicy"];
   tags: string[];
-  enabled?: boolean;
+  proxy: NormalizedProxy;
 };
 
 function normalizeWrite(input: CreateHarness): NormalizedWrite {
@@ -122,6 +271,7 @@ function normalizeWrite(input: CreateHarness): NormalizedWrite {
   }
   const queuePolicy = ensureEnum(input.queuePolicy, "queuePolicy", ["fifo", "priority"]);
   const tags = ensureTags(input.tags);
+  const proxy = normalizeProxyInput(input.proxy);
   return {
     name,
     kind,
@@ -131,6 +281,7 @@ function normalizeWrite(input: CreateHarness): NormalizedWrite {
     concurrencyMax: input.concurrencyMax,
     queuePolicy,
     tags,
+    proxy,
   };
 }
 
@@ -158,13 +309,16 @@ async function createHarness(
 ): Promise<{ id: string; revision: number }> {
   const normalized = normalizeWrite(input);
   const enabled = normalizeEnabled(input.enabled) ?? true;
+  const { proxy: normalizedProxy, ...write } = normalized;
+  const proxy = resolveCreateProxy(normalizedProxy);
   const id = ctx.ids.next();
   const now = ctx.clock.now();
   const actorValue = requestActor ?? ctx.actor;
   try {
     await ctx.db.transaction(async (tx) => {
       await ctx.store.insertRoot(tx, {
-        ...normalized,
+        ...write,
+        proxy,
         enabled,
         id,
         clientId: clientId ?? null,
@@ -188,6 +342,7 @@ async function updateHarness(
   requestActor?: string,
 ): Promise<{ id: string; revision: number }> {
   const normalized = normalizeWrite(input);
+  const { proxy: normalizedProxy, ...write } = normalized;
   const actorValue = requestActor ?? ctx.actor;
   const now = ctx.clock.now();
   try {
@@ -197,8 +352,11 @@ async function updateHarness(
       if (current.revision !== revision) {
         throw new RevisionConflictError(current.revision);
       }
+      // 依赖旧口令的保留/清空语义在版本校验之后解析；旧 revision 始终返回 409。
+      const proxy = resolveUpdateProxy(normalizedProxy, current);
       const changed = await ctx.store.updateRoot(tx, {
-        ...normalized,
+        ...write,
+        proxy,
         id,
         revision,
         now,
@@ -474,6 +632,9 @@ export function createHarnessRead(deps: { db: Db }): HarnessRead {
     async clientToken(clientId): Promise<string | null> {
       const row = await db.one<{ client_token: string | null }>("select client_token from harness where client_id = $1", [clientId]);
       return row?.client_token ?? null;
+    },
+    async clientProxy(clientId): Promise<ClientProxyConfig | null> {
+      return store.findProxyByClientId(db, clientId);
     },
   };
 }

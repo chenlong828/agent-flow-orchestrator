@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-29
+updated: 2026-12-31
 flow: FLOW-RUN-001
 scenario: SCN-0307
 domain: 工作流编排
@@ -93,7 +93,7 @@ externalRefs: []
 | R3 | `TC-RUN-092` | 声明 `["run-inputs","run-input-attachments"]` 后混合启动（图片+md+zip）：绑定顺序与 `mediaType` 正确、`[初始资料]` 混合计数/`read_image` 与附件路径提示/`intent.md` 指令、`/content` 返回 `text/markdown` 原始字节；`TC-RUN-025` 未知/重复 inputId 400 不建 run |
 | N1 | `TC-RUN-090` | 旧 client 仅声明 `run-inputs`：含非图片附件启动 409 `client_unsupported`（`details.capability="run-input-attachments"`、`capability_missing`）不建 run、暂存行保留可删；纯图片启动 201 成功；缺失引用行仍按 bind 返回 400 `validation_error`；`TC-RUN-024` 未声明 `run-inputs` 被拒 |
 
-补充用例：`TC-RUN-027`/`028` 见上；HTTP 端点与 OpenAPI 断言在 `tests/components/http-gateway/run-inputs.test.ts`（附件混合上传/映射/清洗/内容/prompt、旧 client 409、能力顺序与缺失行不绕过 bind 400、空/ZIP/超限）与 `tests/components/http-gateway/openapi.test.ts`（7 类 `RunInputView.mediaType` 枚举与 API-56 响应内容类型）；prompt 文案单测在 `tests/components/run/prompt.test.ts`；迁移断言在 `tests/db/run-input-media-migration.test.ts`（隔离库空库 8 个迁移、约束接受 7 类/拒绝其他、存量 0001–0007 升级保留图片数据并可写附件、重复执行幂等）及 `tests/db/schema.test.ts`/`tests/components/platform/db.test.ts`/`tests/db/task-usage-migration.test.ts` 迁移计数 8。执行证据：T2 实跑 `bun test --max-concurrency=1` 677 pass / 1 skip / 0 fail（退出 0）、`tsc --noEmit` 与 `docs:check` 退出 0、迁移隔离临时 PG 通过并清理；详见 `task-spaces/20261229-130459/T2-result.md`。
+补充用例：`TC-RUN-027`/`028` 见上；HTTP 端点与 OpenAPI 断言在 `tests/components/http-gateway/run-inputs.test.ts`（附件混合上传/映射/清洗/内容/prompt、旧 client 409、能力顺序与缺失行不绕过 bind 400、空/ZIP/超限）与 `tests/components/http-gateway/openapi.test.ts`（7 类 `RunInputView.mediaType` 枚举与 API-56 响应内容类型）；prompt 文案单测在 `tests/components/run/prompt.test.ts`；迁移断言在 `tests/db/run-input-media-migration.test.ts`（隔离库空库 9 个迁移（含 0009_harness_proxy.sql）、约束接受 7 类/拒绝其他、存量 0001–0007 升级保留图片数据并可写附件、重复执行幂等）及 `tests/db/schema.test.ts`/`tests/components/platform/db.test.ts`/`tests/db/task-usage-migration.test.ts` 迁移计数 9。执行证据：T2 实跑 `bun test --max-concurrency=1` 677 pass / 1 skip / 0 fail（退出 0）、`tsc --noEmit` 与 `docs:check` 退出 0、迁移隔离临时 PG 通过并清理；详见 `task-spaces/20261229-130459/T2-result.md`。
 
 ## 6 覆盖边界
 

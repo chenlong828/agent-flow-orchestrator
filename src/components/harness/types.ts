@@ -1,14 +1,50 @@
-import type { Page, PageQuery, RevisionedLifecycle } from "../../core/kernel/index.ts";
+import type {
+  ClientProxyConfig,
+  Page,
+  PageQuery,
+  RevisionedLifecycle,
+} from "../../core/kernel/index.ts";
 
 export type HarnessKind = "container" | "server" | "desktop" | "laptop";
 export type HarnessAccessMode = "agent" | "ssh" | "container_registry";
 export type HarnessHealth = "unknown" | "online" | "offline" | "overloaded";
 export type QueuePolicy = "fifo" | "priority";
 
+export type HarnessProxyType = "socks5" | "http";
+
+/** 代理写入输入；password 省略/null/空字符串在编辑时按保留语义处理。 */
+export type HarnessProxyInput = {
+  type: HarnessProxyType;
+  host: string;
+  port: number;
+  username?: string | null;
+  password?: string | null;
+};
+
+/** 内部/出站读取（含原始口令，不得进入 API/catalog/日志）。 */
+export type HarnessProxy = {
+  type: HarnessProxyType;
+  host: string;
+  port: number;
+  username: string | null;
+  password: string | null;
+};
+
+/** 对外视图：列表/详情共用，仅 `passwordSet` 表示口令是否已设置。 */
+export type HarnessProxyView = {
+  type: HarnessProxyType;
+  host: string;
+  port: number;
+  username: string | null;
+  passwordSet: boolean;
+};
+
 type HarnessCreatePatch = {
   description?: string;
   tags?: string[];
   enabled?: boolean;
+  /** Create：缺省/null 表示无代理；Update：缺省保留现有代理、null 清空、对象替换。 */
+  proxy?: HarnessProxyInput | null;
 };
 
 export type CreateHarness = {
@@ -41,6 +77,8 @@ export type HarnessSummary = {
   concurrencyMax: number;
   queuePolicy: QueuePolicy;
   tags: string[];
+  /** 代理摘要（不含口令明文）；null 表示未配置代理（直连）。 */
+  proxy: HarnessProxyView | null;
   revision: number;
   updatedAt: string;
 };
@@ -97,4 +135,6 @@ export type HarnessRead = {
   listClientIds(): Promise<string[]>;
   /** 该执行节点的 Bearer 凭据；未绑定/清空返回 null。仅供观测面适配器内部使用。 */
   clientToken(clientId: string): Promise<string | null>;
+  /** 该执行节点当前代理配置（含原始口令）；未绑定/未配置返回 null。仅供观测面适配器出站使用。 */
+  clientProxy(clientId: string): Promise<ClientProxyConfig | null>;
 };

@@ -437,3 +437,27 @@ export type ObservabilityDirectory = {
 export type ClientCredentialReader = {
   clientToken(clientId: string): Promise<string | null>;
 };
+
+/** Harness 可选代理协议：SOCKS5 或 HTTP 代理。 */
+export type ClientProxyType = "socks5" | "http";
+
+/** 按 Harness 解析出的代理运行期配置；含原始口令，仅供观测面适配器出站连接，不进 API DTO/日志。 */
+export type ClientProxyConfig = {
+  type: ClientProxyType;
+  host: string;
+  port: number;
+  username: string | null;
+  password: string | null;
+};
+
+/** 代理传输层失败阶段；与 `af-client` 同构。 */
+export type ClientProxyErrorStage =
+  | "proxy_unreachable"
+  | "proxy_auth_failed"
+  | "proxy_connect_failed"
+  | "proxy_protocol_error";
+
+/** 按 clientId 读取 Harness 当前代理配置；未绑定/未配置返回 null。由 harness 实现。 */
+export type ClientProxyReader = {
+  clientProxy(clientId: string): Promise<ClientProxyConfig | null>;
+};

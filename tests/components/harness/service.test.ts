@@ -505,3 +505,306 @@ describe("Harness 开发期自注册（ensureNode）", () => {
     void db;
   });
 });
+
+describe("Harness 代理配置（REQ-0114）", () => {
+  const HOST_REASON =
+    "必须是 1–255 个字符的主机名或 IP，且不能含空白、控制字符或 / \\ @ ? # [ ]";
+  const PROXY_PASSWORD = "proxy-pass-placeholder";
+  const NEW_PASSWORD = "proxy-pass-new-placeholder";
+
+  function proxyInput(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "socks5" as const,
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      password: PROXY_PASSWORD,
+      ...overrides,
+    };
+  }
+
+  test("TC-PRX-002 Harness 代理校验与口令设置/保留/清空语义", async () => {
+    const created = await service.create({
+      ...createInput("proxy-basic"),
+      proxy: proxyInput(),
+    });
+    expect((await read.get(created.id)).proxy).toEqual({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      passwordSet: true,
+    });
+    const bound = await service.bindClient(created.id, 1, {
+      clientId: "client-proxy-1",
+      token: "token-proxy-1",
+    });
+    expect(bound.revision).toBe(2);
+    const rawProxy = await read.clientProxy("client-proxy-1");
+    expect(rawProxy).toEqual({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      password: PROXY_PASSWORD,
+    });
+
+    // 更新时省略 proxy 键：配置与原口令完全保留。
+    const keep = await service.update(created.id, 2, {
+      ...createInput("proxy-basic"),
+      description: "保留代理",
+    });
+    expect(keep.revision).toBe(3);
+    expect((await read.get(created.id)).proxy).toMatchObject({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      passwordSet: true,
+    });
+    expect(await read.clientProxy("client-proxy-1")).toEqual(rawProxy);
+
+    // 只改 host/port，带用户名但省略口令：保留原口令。
+    const hostChanged = await service.update(created.id, 3, {
+      ...createInput("proxy-basic"),
+      proxy: { type: "http", host: "proxy.example.com", port: 3128, username: "demo-user" },
+    });
+    expect(hostChanged.revision).toBe(4);
+    expect(await read.clientProxy("client-proxy-1")).toEqual({
+      type: "http",
+      host: "proxy.example.com",
+      port: 3128,
+      username: "demo-user",
+      password: PROXY_PASSWORD,
+    });
+
+    // 用户名变更但不提供口令：沿用原口令（编辑时留空表示不修改）。
+    const userChanged = await service.update(created.id, 4, {
+      ...createInput("proxy-basic"),
+      proxy: {
+        type: "http",
+        host: "proxy.example.com",
+        port: 3128,
+        username: "demo-user-2",
+        password: "",
+      },
+    });
+    expect(userChanged.revision).toBe(5);
+    expect(await read.clientProxy("client-proxy-1")).toEqual({
+      type: "http",
+      host: "proxy.example.com",
+      port: 3128,
+      username: "demo-user-2",
+      password: PROXY_PASSWORD,
+    });
+
+    // 提供新口令：替换存储口令，响应仍只有 passwordSet。
+    const rotated = await service.update(created.id, 5, {
+      ...createInput("proxy-basic"),
+      proxy: proxyInput({
+        type: "socks5",
+        host: "::1",
+        port: 65535,
+        username: "demo-user-2",
+        password: NEW_PASSWORD,
+      }),
+    });
+    expect(rotated.revision).toBe(6);
+    const rotatedDetail = await read.get(created.id);
+    expect(rotatedDetail.proxy).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 65535,
+      username: "demo-user-2",
+      passwordSet: true,
+    });
+    expect(JSON.stringify(rotatedDetail)).not.toContain(PROXY_PASSWORD);
+    expect(JSON.stringify(rotatedDetail)).not.toContain(NEW_PASSWORD);
+    expect(await read.clientProxy("client-proxy-1")).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 65535,
+      username: "demo-user-2",
+      password: NEW_PASSWORD,
+    });
+
+    // username 为空/null 且不提供口令：移除认证（代理类型/主机/端口保留）。
+    const clearedAuth = await service.update(created.id, 6, {
+      ...createInput("proxy-basic"),
+      proxy: { type: "socks5", host: "::1", port: 65535, username: null },
+    });
+    expect(clearedAuth.revision).toBe(7);
+    expect((await read.get(created.id)).proxy).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 65535,
+      username: null,
+      passwordSet: false,
+    });
+    expect(await read.clientProxy("client-proxy-1")).toEqual({
+      type: "socks5",
+      host: "::1",
+      port: 65535,
+      username: null,
+      password: null,
+    });
+
+    // 再提供用户名但不带口令（当前无已存口令）：拒绝。
+    const missingPassword = await service
+      .update(created.id, 7, {
+        ...createInput("proxy-basic"),
+        proxy: { type: "socks5", host: "::1", port: 65535, username: "demo-user" },
+      })
+      .catch((e) => e);
+    expect(missingPassword).toBeInstanceOf(ValidationError);
+    expect(missingPassword.details).toEqual({
+      field: "proxy.password",
+      reason: "已设置用户名时必须提供密码（编辑时留空表示保留原口令）",
+    });
+
+    // proxy: null 清空全部代理列。
+    const cleared = await service.update(created.id, 7, {
+      ...createInput("proxy-basic"),
+      proxy: null,
+    });
+    expect(cleared.revision).toBe(8);
+    expect((await read.get(created.id)).proxy).toBeNull();
+    expect(await read.clientProxy("client-proxy-1")).toBeNull();
+
+    // 列表视图包含代理摘要且不含口令。
+    const withProxy = await service.create({
+      ...createInput("proxy-list"),
+      proxy: proxyInput(),
+    });
+    const list = await read.list({ q: "proxy-list", page: normalizePageQuery() });
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]?.id).toBe(withProxy.id);
+    expect(list.items[0]?.proxy).toEqual({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      passwordSet: true,
+    });
+    expect(JSON.stringify(list)).not.toContain(PROXY_PASSWORD);
+  });
+
+  test("代理输入校验：类型/host/port/认证字段与错误文案精确", async () => {
+    const cases: { proxy: unknown; field: string; reason: string }[] = [
+      { proxy: "socks5://127.0.0.1:1080", field: "proxy", reason: "必须是对象或 null" },
+      { proxy: ["127.0.0.1"], field: "proxy", reason: "必须是对象或 null" },
+      { proxy: { ...proxyInput(), url: "http://x" }, field: "proxy", reason: "未知字段 url" },
+      { proxy: { ...proxyInput(), type: "socks4" }, field: "proxy.type", reason: "必须是 socks5 或 http" },
+      { proxy: { type: "socks5", host: "", port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: "bad host", port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: "bad/host", port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: "[::1]", port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: "a:b", port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: 123, port: 1080 }, field: "proxy.host", reason: HOST_REASON },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: 0 }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: 65536 }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: 1.5 }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: "1080" }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { type: "socks5", host: "127.0.0.1" }, field: "proxy.port", reason: "必须是 1..65535 的整数" },
+      { proxy: { ...proxyInput(), username: 42 }, field: "proxy.username", reason: "必须是字符串" },
+      { proxy: { ...proxyInput(), password: true }, field: "proxy.password", reason: "必须是字符串" },
+      { proxy: { ...proxyInput(), username: "bad\tuser" }, field: "proxy.username", reason: "必须是 1–255 字节且不含控制字符" },
+      { proxy: { ...proxyInput(), username: "u".repeat(256) }, field: "proxy.username", reason: "必须是 1–255 字节且不含控制字符" },
+      { proxy: { ...proxyInput(), password: "p".repeat(256) }, field: "proxy.password", reason: "必须是 1–255 字节且不含控制字符" },
+      { proxy: { ...proxyInput(), password: "bad\u007fpass" }, field: "proxy.password", reason: "必须是 1–255 字节且不含控制字符" },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: 1080, username: "demo-user" }, field: "proxy.password", reason: "已设置用户名时必须提供密码（编辑时留空表示保留原口令）" },
+      { proxy: { type: "socks5", host: "127.0.0.1", port: 1080, username: null, password: "secret-placeholder" }, field: "proxy.username", reason: "配置密码时必须提供用户名" },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const error = await service
+        .create({ ...createInput(`proxy-invalid-${index}`), proxy: item.proxy as never })
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error.details).toEqual({ field: item.field, reason: item.reason });
+      expect(error.message).toBe(`字段 ${item.field} 不合法：${item.reason}`);
+      expect(error.message).not.toContain("secret-placeholder");
+      expect(error.message).not.toContain(PROXY_PASSWORD);
+    }
+    const page = await read.list({ page: normalizePageQuery() });
+    expect(page.total).toBe(0);
+  });
+
+  test("代理更新在版本校验后解析：旧 revision 返回 409 而非口令校验 400", async () => {
+    const created = await service.create({
+      ...createInput("proxy-stale"),
+      proxy: proxyInput(),
+    });
+    const staleValid = await service
+      .update(created.id, 9, {
+        ...createInput("proxy-stale"),
+        proxy: proxyInput(),
+      })
+      .catch((e) => e);
+    expect(staleValid).toBeInstanceOf(RevisionConflictError);
+    expect(staleValid.details.currentRevision).toBe(1);
+
+    // 依赖旧口令的请求（缺 password）在旧 revision 下也先返回 409。
+    const staleDependent = await service
+      .update(created.id, 9, {
+        ...createInput("proxy-stale"),
+        proxy: { type: "http", host: "127.0.0.1", port: 8080, username: "demo-user" },
+      })
+      .catch((e) => e);
+    expect(staleDependent).toBeInstanceOf(RevisionConflictError);
+    expect(staleDependent.details.currentRevision).toBe(1);
+    expect(await read.clientProxy("__none__")).toBeNull();
+  });
+
+  test("clientProxy 查询：未绑定/未配置/自动登记为 null；启停与绑定不清代理", async () => {
+    const noProxy = await service.create(createInput("proxy-none"));
+    await service.bindClient(noProxy.id, 1, { clientId: "client-none", token: "token-none" });
+    expect(await read.clientProxy("client-none")).toBeNull();
+    expect(await read.clientProxy("unknown-client")).toBeNull();
+
+    const withProxy = await service.create({
+      ...createInput("proxy-bound"),
+      proxy: proxyInput(),
+    });
+    await service.bindClient(withProxy.id, 1, {
+      clientId: "client-bound",
+      token: "token-bound",
+    });
+    const before = await read.clientProxy("client-bound");
+    expect(before).toEqual({
+      type: "socks5",
+      host: "127.0.0.1",
+      port: 1080,
+      username: "demo-user",
+      password: PROXY_PASSWORD,
+    });
+
+    const disabled = await service.setEnabled(withProxy.id, 2, false);
+    expect(disabled.revision).toBe(3);
+    expect(await read.clientProxy("client-bound")).toEqual(before);
+
+    const unbound = await service.unbindClient(withProxy.id, 3);
+    expect(unbound.revision).toBe(4);
+    expect(await read.clientProxy("client-bound")).toBeNull();
+    expect((await read.get(withProxy.id)).proxy).toMatchObject({
+      username: "demo-user",
+      passwordSet: true,
+    });
+
+    // 重新绑定后仍是原代理；自动登记节点默认无代理。
+    await service.bindClient(withProxy.id, 4, {
+      clientId: "client-bound-2",
+      token: "token-bound-2",
+    });
+    expect(await read.clientProxy("client-bound-2")).toEqual(before);
+    const enrolled = await service.ensureNode("client-enrolled");
+    expect((await read.get(enrolled.id)).proxy).toBeNull();
+    expect(await read.clientProxy("client-enrolled")).toBeNull();
+
+    // 创建请求 proxy: null 清空语义等同未配置。
+    const explicitNull = await service.create({
+      ...createInput("proxy-explicit-null"),
+      proxy: null,
+    });
+    expect((await read.get(explicitNull.id)).proxy).toBeNull();
+  });
+});

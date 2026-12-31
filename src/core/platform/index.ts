@@ -17,3 +17,11 @@ export { createFileStore, fileStoreFactory, StorageError } from "./storage.ts";
 export type { Health } from "./health.ts";
 export { createHealth } from "./health.ts";
 export { createObservabilityDirectory } from "./observability-directory.ts";
+export { createProxyFetch, ProxyTransportError } from "./proxy-fetch.ts";
+export type {
+  ProxyConfig,
+  ProxyErrorStage,
+  ProxyFetch,
+  ProxyFetchInit,
+  ProxyFetchTls,
+} from "./proxy-fetch.ts";

@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-27
+updated: 2026-12-31
 flow: FLOW-RUN-007
 scenario: SCN-0317
 domain: 工作流编排
@@ -85,13 +85,14 @@ externalRefs:
 - 节点在图但未派发/无行 → `API-88` 200 空态；`API-89` 404 `session_not_linked`；行存在但 session 未关联 → 同上语义。
 - 旧 client（未 poll/未声明 `subagent-observability`）→ 409 `client_unsupported`，不调用新端点；无 session 不门禁。
 - client 4xx 透传状态与 `error.code`：`404 subagent_not_found`、`410 observation_gone`、`410 subagent_gone`（`details.reason` 只留 `reason`）、`422 subagent_unreadable`（`details` 只留 `scope`/`reason`）；client 401 → 502 `client_observability_unauthorized`；client 5xx/超时/不可达 → 504 `client_observability_unavailable`；非法 JSON/缺字段 → 502 `client_observability_invalid`。
+- 按 Harness 代理（`REQ-0114`，2026-12-31）：该 Harness 配置代理时，`API-88`/`API-89` 对 client `O-13`/`O-14` 的出站请求经对应 SOCKS5/HTTP 代理；未配置直连；代理失败（不可达/认证失败/CONNECT 拒绝/非法响应）映射 504 `client_observability_unavailable` 且 `details.proxy={type,host,port,stage}`、消息脱敏、不静默回退直连；改配/清空/换协议后下一请求生效，多 Harness 不串用。
 - 读接口只读：调用前后 run/node/task 状态与 `updated_at` 不变；不写数据库/`FileStore`；`API-50`–`API-53` 主 session 行为与断言不变。
 
 ## 4 不可变引用
 
 - [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3.3.1 节点子代理观测（只读）：`listNodeSubagents`/`getNodeSubagent`、visit 窗口、能力门禁、DTO 剥离与错误映射。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1.1 运行编排端点：`API-88`/`API-89` 路径/参数/空态/错误；§5.9 运行编排 DTO：`RunSubagent*`；§3.3 错误体：新增错误码。
-- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约：`ClientSessionObservability.listSubagents`/`getSubagent` 与 `O-13`/`O-14` 适配器行为。
+- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约：`ClientSessionObservability.listSubagents`/`getSubagent` 与 `O-13`/`O-14` 适配器行为；§3.3 按 Harness 代理与 `ClientObservabilityProxyError` 失败映射（`REQ-0114`）。
 - [`CMP-kernel`](../../../../components/kernel/spec.md) §3.12 client 子代理观测端口：类型与端口扩展（无新增错误类）。
 - 跨项目契约：[`subagent-observability-v1`](../../../../../../../docs/design/contracts/subagent-observability-v1.md) §2.2/§2.3/§3/§4/§5/§7.3。
 - OpenAPI：`src/components/http-gateway/openapi.yaml` 的 `listRunNodeSubagents` / `getRunNodeSubagent`。
@@ -107,6 +108,7 @@ externalRefs:
 | 补充 | `TC-RUN-063` | visit 窗口隔离：同根多 visit 用下一 visit `created_at` 或 `finished_at` 隔离、同 visit 多次 attempt 共用窗口、缺 `created_at` 回退 `dispatched_at`、开放上界不传 `createdBefore` |
 | 补充 | `TC-RUN-064` | 适配器 `O-13`/`O-14`：URL/query/组件编码、响应形状校验与缺字段 invalid、`tool.input` 内部键剥离、`error`/`usage`/`data` 白名单、4xx 状态/码/安全 details、5xx/超时/401 映射 |
 | 补充 | `TC-RUN-065` | OpenAPI：计数 95/96/70、`API-88`/`API-89` 路径/参数/响应/`x-api-id`/`x-component-method`、新 schema 描述与字段白名单 |
+| 补充（按 Harness 代理） | `TC-PRX-003` / `TC-PRX-004` / `TC-PRX-008` | 经 SOCKS5/HTTP 代理访问子代理观测与其它观测面方法、未配置直连、`fetchImpl` 优先；代理失败映射 `ClientObservabilityProxyError`（504 + `details.proxy.stage`、脱敏、不静默回退）；Harness service/store → `clientProxy` → 适配器改配/换协议/清空/多 Harness 隔离全链路；`tests/components/observability-client/adapter-proxy.test.ts`、`harness-proxy-integration.test.ts` 与 `tests/components/http-gateway/run-observability.test.ts` |
 
 测试落点：`tests/components/run/client-observability.test.ts`（059/060/061/063 与服务参数校验）、`tests/components/http-gateway/run-observability.test.ts`（路由与错误映射 062）、`tests/components/observability-client/adapter.test.ts`（适配器 064）、`tests/components/http-gateway/openapi.test.ts`（契约 065）。
 

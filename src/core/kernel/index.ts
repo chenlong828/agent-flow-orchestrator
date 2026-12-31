@@ -3,6 +3,7 @@ export {
   BindingConflictError,
   ClientObservabilityHttpError,
   ClientObservabilityInvalidError,
+  ClientObservabilityProxyError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
   DatabaseUnavailableError,
@@ -56,6 +57,10 @@ export type { Page, PageQuery } from "./pagination.ts";
 export type {
   ClientCredentialReader,
   ClientImageFile,
+  ClientProxyConfig,
+  ClientProxyErrorStage,
+  ClientProxyReader,
+  ClientProxyType,
   ClientRunFileContent,
   ClientRunFileEntry,
   ClientRunFileListing,
@@ -107,11 +112,16 @@ export type {
   SkillSlugReader,
 } from "./ports.ts";
 export {
+  PROXY_HOST_INVALID_REASON,
   ensureBoolean,
   ensureClientId,
   ensureEnum,
   ensureOptionalText,
   ensureText,
+  hasProxyControlChars,
+  isValidProxyCredential,
+  isValidProxyHost,
+  proxyCredentialByteLength,
 } from "./validation.ts";
 export { buildWhere, escapeLike, type FilterField } from "./sql.ts";
 export type { RevisionedLifecycle } from "./lifecycle.ts";

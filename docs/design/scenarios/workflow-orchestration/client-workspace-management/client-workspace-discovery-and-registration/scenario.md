@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-23
+updated: 2026-12-31
 flow: FLOW-CWS-001
 scenario: SCN-0310
 domain: 工作流编排
@@ -105,6 +105,7 @@ externalRefs:
 - client 未 poll → `409 client_unsupported`（`reason=client_not_seen`）；未声明能力 → `capability_missing`；登记、列表、解除登记不受此限制。
 - 图片读取：未声明 `file-preview-images` → `409 client_unsupported`（`details.capability=file-preview-images`）；超过 8 MiB → `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型不符 → `415 unsupported_file`（`details.reason=unsupported_image_format`）；工作区文件面关闭 → `403 workspace_files_disabled`。
 - client 返回 4xx 时保留原状态与错误码（`file_not_found`/`file_permission_denied`/`path_exists`/`unsupported_file` 等）；client 不可达/超时 → `504`；client 鉴权/非法响应/其它 4xx → `502`。
+- 按 Harness 代理（`REQ-0114`，2026-12-31）：该 Harness 配置代理时，`API-66`–`API-70` 对 client 工作区文件面的出站请求经对应 SOCKS5/HTTP 代理；未配置直连；代理失败映射 504 `client_observability_unavailable` + `details.proxy={type,host,port,stage}`（脱敏、不静默回退直连）；改配/清空/换协议立即生效且多 Harness 隔离。
 - 解除登记后既有 run/实例不受影响：它们只持有路径字符串。
 
 ## 4 不可变引用
@@ -112,7 +113,7 @@ externalRefs:
 - [`CMP-client-workspace`](../../../../components/client-workspace/spec.md) §3 公共契约、§3.2 方法契约、§3.3 错误模式、§4 依赖与边界。
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1.2 客户端工作区端点、§5.10 客户端工作区 DTO。
 - [`CMP-kernel`](../../../../components/kernel/spec.md) §3.10 client 工作区文件端口。
-- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约（工作区文件面）。
+- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约（工作区文件面）与 §3.3 按 Harness 代理（`REQ-0114`）。
 - OpenAPI `listClientWorkspaces`、`registerClientWorkspace`、`unregisterClientWorkspace`、`listClientWorkspaceFiles`、`getClientWorkspaceFileContent`、`createClientWorkspaceDirectory`、`getClientWorkspaceFileRaw`。
 - 既有运行启动契约 [`API-42`](../../../../components/http-gateway/spec.md) 保持 `workspacePath` 输入；本场景不改。
 
@@ -125,6 +126,7 @@ externalRefs:
 | R3 | `TC-CWS-003` | client 未 poll/无能力时目录操作返回 `409 client_unsupported`；登记与列表不受影响（client 离线可登记）；能力出现后目录操作恢复 |
 | N1 | `TC-CWS-004` | 未知 client 404、非法名称/路径 400、重复名称/路径 409（字段正确）、未知工作区 404、client 403/404/409 透传、client 不可达 504 |
 | 补充 | `TC-CWS-005` | `API-70` 返回图片原始字节与响应头；`file-preview-images` 能力缺失/未连接分别返回 409；client 413/415 映射；只声明 `file-preview-images` 时也可读取 |
+| 补充（按 Harness 代理） | `TC-PRX-003` / `TC-PRX-004` / `TC-PRX-005` / `TC-PRX-008` | 经 SOCKS5/HTTP 代理访问工作区列目录/读文本/图片 raw/建目录，未配置直连、`fetchImpl` 优先；代理失败 `ClientObservabilityProxyError`（504 + `details.proxy.stage`、脱敏、不静默回退）；改配/换协议/清空即时生效与多 Harness 隔离；`tests/components/observability-client/adapter-proxy.test.ts`、`harness-proxy-integration.test.ts` 与 `tests/components/http-gateway/client-workspace.test.ts` |
 
 测试落点：`tests/components/http-gateway/client-workspace.test.ts`（场景 3 正 1 反）；适配器在 `tests/components/observability-client/adapter.test.ts`；表结构与迁移在 `tests/db/schema.test.ts`、`tests/components/platform/db.test.ts`；依赖规则在 `tests/architecture.test.ts`；OpenAPI 在 `tests/components/http-gateway/openapi.test.ts` 与 `openapi-fields.test.ts`。
 

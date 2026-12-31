@@ -3,7 +3,7 @@ layer: design
 module: http-gateway
 status: current
 component: CMP-http-gateway
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # `CMP-http-gateway` 组件规格与 REST API 契约
@@ -120,7 +120,7 @@ updated: 2026-12-29
 | 502 | `client_observability_unauthorized` | client 观测面鉴权失败（401）；`API-88`/`API-89` 等观测代理端点 |
 | 502 | `client_observability_invalid` | client 观测面响应非法/超限/缺字段 |
 | 503 | `service_unavailable` | 数据库不可用，或无法归类的内部读失败；`/healthz` 同样返回 503 |
-| 504 | `client_observability_unavailable` | client 观测面不可达、超时或返回 5xx |
+| 504 | `client_observability_unavailable` | client 观测面不可达、超时、返回 5xx，或按 Harness 代理失败（见 [`CMP-observability-client`](../observability-client/spec.md) §3.3：`details.proxy={type,host,port,stage}`，`stage` 为 `proxy_unreachable`/`proxy_auth_failed`/`proxy_connect_failed`/`proxy_protocol_error`，消息脱敏不含用户名/口令；非代理不可用/超时错误保持既有 `details` 语义） |
 
 - `message` 中文；`code` 稳定英文；`details` 按错误类型定义。
 - `payload_too_large` 的 `details.limit` 取 `file_bytes` / `file_count` / `package_bytes` / `draft_bytes`，并带 `limitValue`、`actualValue`；预览图片超限为 `details.limit=preview_image_bytes`、`details.maxBytes=8388608`。
@@ -395,16 +395,21 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `clientId` | string \| null | 绑定的执行节点；`null` = 未登记；只经 `API-41` 修改 |
 | `concurrencyMax` | number | ≥1 |
 | `queuePolicy` | `fifo` / `priority` | 排队策略 |
+| `proxy` | `HarnessProxyView \| null` | 可选代理配置视图（`{type,host,port,username,passwordSet}`）或 `null`（直连）；始终出现，不含口令明文/掩码；只经 `POST`/`PUT` 的 `proxy` 字段修改 |
 | `tags` | string[] | 能力标签，有序 |
 | `toolCount` | number | 派生：引用工具数 |
 | `revision` | number | 乐观锁 |
 | `updatedAt` | string | ISO-8601 |
 
-**详情 `HarnessDetail`**：列表项 + `description`、`clientToken`、`createdAt`。
+**详情 `HarnessDetail`**：列表项（含 `proxy` 摘要）+ `description`、`clientToken`、`createdAt`。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `clientToken` | string \| null | 该节点的 Bearer 凭据明文，供本机对接调试；列表不返回；只经 `API-41` 写入 |
+
+**`HarnessProxyView`**（列表项与详情共用）：`{type: "socks5"|"http", host: string, port: 1..65535 整数, username: string|null, passwordSet: boolean}`；`passwordSet` 表示存储口令是否非空；响应永不返回 `password`/掩码串。
+
+**`HarnessProxyInput`**（创建/更新请求的 `proxy` 对象）：`{type: "socks5"|"http", host: string(1–255 字符，IPv6 裸地址，不含空白/控制字符与 / \ @ ? # [ ]), port: 1..65535 整数, username?: string|null, password?: string|null}`；未知嵌套键/类型非法/`proxy` 非对象非 null 均 400 `validation_error`（`details.field` 为 `proxy`/`proxy.type`/`proxy.host`/`proxy.port`/`proxy.username`/`proxy.password`，`message="字段 <field> 不合法：<reason>"`，不回显提交凭据）。口令规则：创建时 username 非空必须有 password；编辑对象中 username 非空且省略/`null`/空字符串 password → 保留原存储口令（改 username 也沿用旧口令）；提供非空 password → 替换；username 为 `null`/`""` 且不提供 password → 清空认证；username 为空却提供 password → 400 `proxy.username`；`proxy` 省略（PUT）保留现有代理、`proxy: null` 清空全部代理列（含认证）。
 
 **查询参数**：`q`、`kind`、`enabled`、`health`、`limit`、`offset`、`sort`（`name:asc|desc`、`updatedAt:asc|desc`，默认 `updatedAt:desc`）。
 
@@ -420,10 +425,12 @@ DTO 是传输契约，不是领域方法定义；字段语义以对应组件规�
 | `concurrencyMax` | number | 是 | ≥1 |
 | `queuePolicy` | enum | 是 | 见上 |
 | `tags` | string[] | 否 | 有序；空数组合法 |
+| `proxy` | `HarnessProxyInput \| null` | 否 | 见上 `HarnessProxyInput`；创建省略/null=无代理、对象=启用；更新省略=保留现有配置（含口令）、null=清空代理、对象=替换并遵循口令保留/替换/清空语义 |
 
 - `POST` 可带 `enabled`（默认 `true`）；`PUT` 不带 `enabled`，启停走 `API-05`。
 - `POST` 默认 `health=unknown`、`lastHeartbeatAt=null`；两者不可写。
-- `POST` / `PUT` **不接受 `clientId` / `token`**（未知字段 400）；登记与解绑只走 `API-41`。
+- `POST` / `PUT` **不接受 `clientId` / `token`**（未知字段 400）；登记与解绑只走 `API-41`；`PATCH /harnesses/{id}/client` 也不接受 `proxy`。
+- `POST`/`PUT` 接受 `proxy`（见 `HarnessProxyInput`）；`proxy` 变更受既有 `If-Match`/revision 乐观锁约束（旧 revision 409 `revision_conflict`），校验失败不写库、不泄露口令；列表/详情均只返回 `HarnessProxyView`。
 
 **节点登记请求 `HarnessClientBinding`**：
 
@@ -961,7 +968,7 @@ type PollRequest = {
 **创建/更新/启停结果**：`{id,revision}`（`ResourceMutationResult`）；创建 `201` + Location。`API-86` 返回 `{runId}` + 运行 Location。
 
 - 以上 DTO 在 `openapi.yaml` 对应同名 schema；列表分页沿用 `{items,total,limit,offset}`。
-- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 98 个 operation、72 个 path、169 个 schema，`x-api-count=97`。
+- `API-71`–`API-87` 的 17 个 operation 已进入 OpenAPI；`API-88`/`API-89` 的 2 个 operation 于 2026-12-27 进入；当前共 98 个 operation、72 个 path、171 个 schema（2026-12-31 新增 `HarnessProxyInput`/`HarnessProxyView`），`x-api-count=97`。
 - `ReferenceItem.type` 新增 `predefined_task` 与 `trigger`，移除旧的 `scheduled_task`。`trigger` 类型只用于删除预定义任务时展示引用它的触发器。
 
 ### 5.12 Dashboard 统计 DTO
@@ -972,7 +979,7 @@ type PollRequest = {
 - 分布数组固定枚举顺序（§3.2）：`runsByState` 6 项、`runsByOutcome` 3 项、`nodeStates` 7 项、`taskOutcomes` 4 项；`byWorkflow`/`byHarness`/`byExpert` 在 `execution`/`timing`/`tokens` 中最多 10 项且稳定排序；无数据返回 `[]`。
 - `assets` 为 `workflows`、`experts{total,enabled}`、`skills{total,enabled}`、`harnesses{total,enabled,health{online,offline,overloaded,unknown}}`、`tools{total,available}`、`triggers{total,enabled}`、`predefinedTasks`、`workspaces`；`schedule` 为 `activeRuns{queued,running,waitingConfirm,waitingResume}`、`pendingConfirmRuns`、`queuedTasks`、`runningTasks`。
 - `tokens.byWorkflow`/`byHarness`/`byExpert` 行含 `inputTokens`/`outputTokens`/`cacheReadTokens`/`totalTokens`/`tasksWithUsage`/`tasksSettled`；`tokens.trend` 含 `cacheWriteTokens`，顶层 `tokens` 含五分量合计与 `collectedSince`（全库最早有效 token 任务的完成时间，可为 `null`）。
-- OpenAPI：`DashboardStats`、`DashboardWindow`、`DashboardFilters`、`DashboardOverview`、`DashboardExecution`、`DashboardTiming`、`DashboardTokens`、`DashboardAssets`、`DashboardSchedule`、`StatsDuration`、`StatsRunSummary`、`StatsTimingSummary`、`StatsRunStateCount`、`StatsRunOutcomeCount`、`StatsNodeStateCount`、`StatsTaskOutcomeCount`、`StatsExecutionTrendPoint`、`StatsWorkflowExecutionRow`、`StatsHarnessExecutionRow`、`StatsExpertExecutionRow`、`StatsTimingTrendPoint`、`StatsWorkflowTimingRow`、`StatsExpertTimingRow`、`StatsTokenCoverage`、`StatsTokenTrendPoint`、`StatsWorkflowTokensRow`、`StatsHarnessTokensRow`、`StatsExpertTokensRow`；操作 `getDashboardStats`（`API-90`）于 2026-12-29 进入；当前共 98 个 operation、72 个 path、169 个 schema，`x-api-count=97`，包/契约版本为 `0.6.12`（`API-90` 加入时为 `0.6.11`，`SKP-16` 加入后递增）。
+- OpenAPI：`DashboardStats`、`DashboardWindow`、`DashboardFilters`、`DashboardOverview`、`DashboardExecution`、`DashboardTiming`、`DashboardTokens`、`DashboardAssets`、`DashboardSchedule`、`StatsDuration`、`StatsRunSummary`、`StatsTimingSummary`、`StatsRunStateCount`、`StatsRunOutcomeCount`、`StatsNodeStateCount`、`StatsTaskOutcomeCount`、`StatsExecutionTrendPoint`、`StatsWorkflowExecutionRow`、`StatsHarnessExecutionRow`、`StatsExpertExecutionRow`、`StatsTimingTrendPoint`、`StatsWorkflowTimingRow`、`StatsExpertTimingRow`、`StatsTokenCoverage`、`StatsTokenTrendPoint`、`StatsWorkflowTokensRow`、`StatsHarnessTokensRow`、`StatsExpertTokensRow`；操作 `getDashboardStats`（`API-90`）于 2026-12-29 进入；当前共 98 个 operation、72 个 path、171 个 schema，`x-api-count=97`，包/契约版本为 `0.6.13`（`API-90` 加入时为 `0.6.11`，`SKP-16` 加入后 `0.6.12`，Harness 代理字段 `HarnessProxyInput`/`HarnessProxyView` 加入后递增至 `0.6.13`）。
 
 ## 6 外部 UI 页面映射（参考，不属于本仓库交付与验收）
 
@@ -1016,6 +1023,7 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 - Skill 单文件导入（`SKP-16`）：宽容解析正反例与严格解析保护、覆盖字段优先级/回落、版本保留与缺省、标签/分类校验、仅含 `SKILL.md` 包与详情/下载可读、名称/系统标识冲突 409 不覆盖、失败清理无孤儿包/记录、415/400/422/分类错误映射、非 POST 404、既有 zip 导入/草稿回归；断言见 `TC-SKL-005`–`TC-SKL-008`、`tests/components/skill/markdown-import.test.ts` 与 `tests/components/http-gateway/openapi.test.ts`（`SKP-16`/`SkillImportResult`/计数版本）。
 - 删除：Harness 被工具引用、工具/Skill 被专家引用、专家被工作流引用；无引用 204。
 - 节点目录：登记成功回读 `clientId` 与 `clientToken`（列表不含凭据）；同 `clientId` 或同一 token 被第二个 Harness 使用 409 `binding_conflict`；解绑清空两者且幂等；轮换后旧 token 不再可用；缺 `If-Match` 428；缺 `token` 或解绑带 `token` 400；`POST`/`PUT` 带 `clientId` 返回 400。
+- Harness 代理字段（`REQ-0114`）：`HarnessProxyInput`/`HarnessProxyView` schema（required/枚举/端口范围/`passwordSet`/`writeOnly`/描述）；列表 required 含 `proxy` 且列表/详情不返回口令明文；创建/更新（`If-Match`）省略/`null`/对象、口令保留/替换/清空认证/清空代理、`/client` 拒绝 `proxy`、非法输入 400 `validation_error` 精确 field/reason 且不泄露口令、旧 revision 409；OpenAPI 精确断言版本 `0.6.13`、schemas `171`、`$ref` `984`、paths `72`/operations `98`/`x-api-count=97`；断言见 `TC-PRX-001`（`tests/components/http-gateway/harness.test.ts`）与 `tests/components/http-gateway/openapi.test.ts`、`common-contract.test.ts`。
 - 装配：重复目标、目标不存在、旧 `revision`、顺序回读；聚合保存的省略/替换/清空语义。
 - 工作流：列表/详情、复制后缀、图保存/校验、DSL JSON/YAML、导入缺失专家、revision 冲突、validate 404。
 - 契约快照：响应字段集合与 DTO 表一致；新增字段必须更新本文。
@@ -1043,12 +1051,12 @@ B1/B3 不提供的页面动作：Harness 连接测试/心跳刷新、工具调�
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 110 KB；OpenAPI 运行时资产约 85 KB、Swagger UI 静态资源约 2.14 MB，均单独计量，不计入组件预算。
 - 单独验证命令：`bun test tests/components/http-gateway`。
-- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 97 个产品业务 operation 与 `/healthz`（共 98 个 operation、72 个 path），`x-api-count=97`、版本 `0.6.12`。
+- 文档入口：启动后访问 `/docs`；机器可读契约：`/openapi.yaml`。OpenAPI 资产随组件发布，当前覆盖 97 个产品业务 operation 与 `/healthz`（共 98 个 operation、72 个 path、171 个 schema），`x-api-count=97`、版本 `0.6.13`。
 - `API-41`（Harness 节点登记）、`clientId`/`clientToken` 字段已实现，直接改基线表结构、未做数据迁移（演示数据可丢弃）。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`，§4.3）已实现（2026-11-11/2026-11-19，`src/components/http-gateway/routes/executor.ts`）。
 - Harness 派生态 `health`/`lastHeartbeatAt` 已实现：`catalog` 组合 `CMP-scheduler` 的 `presence` 读（`harness` §3.3），未绑定或未被观测时返回 `unknown`，观测不可用时降级 `unknown`，不伪造 `offline`。
-- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理、Dashboard 统计与 Skill 单文件导入端点均已实现，运行时 OpenAPI 为 72 个 path、98 个 operation（含 `/healthz`）、版本 `0.6.12`；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
-- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力；Dashboard 只读统计聚合 `API-90` 于 2026-12-29 实现；Skill 单文件导入 `SKP-16`（`POST /api/v1/skills/import`、`importSkillMarkdown`、`SkillImportResult`）于 2026-12-29 实现，版本 `0.6.12`（`x-api-count=97`、98 operation、72 path、169 schema）。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
+- 当前状态：`current`；B1/B3、运行编排、客户端工作区、文件图片原始读取、预定义任务与触发器任务绑定、节点子代理观测代理、Dashboard 统计与 Skill 单文件导入端点均已实现，运行时 OpenAPI 为 72 个 path、98 个 operation（含 `/healthz`）、171 个 schema、版本 `0.6.13`；B3 验证记录见 [工作流工序 result.md](../../../history/works/2026-10-28-workflow-definition/result.md)。
+- 运行编排（`API-42`–`API-47`）与执行面 v3（`EXE-04`/`EXE-05`）已实现；客户端工作区（`API-63`–`API-68`）于 2026-12-19 实现；文件图片原始读取（`API-69`/`API-70`）于 2026-12-23 实现，依赖 client 的 `O-12`/`W-04` 与 `file-preview-images` 能力；预定义任务与触发器任务绑定（`API-71`–`API-87`）于 2026-12-24 实现、2026-12-26 模型修订；节点子代理观测代理（`API-88`/`API-89`）于 2026-12-27 实现，依赖 client 的 `O-13`/`O-14` 与 `subagent-observability` 能力；Dashboard 只读统计聚合 `API-90` 于 2026-12-29 实现；Skill 单文件导入 `SKP-16`（`POST /api/v1/skills/import`、`importSkillMarkdown`、`SkillImportResult`）于 2026-12-29 实现（版本 `0.6.12`）；Harness 可选代理配置（`HarnessProxyInput`/`HarnessProxyView`、`proxy` 字段、口令保留/清空语义与 504 代理错误 details）于 2026-12-31 实现，版本 `0.6.13`（`x-api-count=97`、98 operation、72 path、171 schema）。改契约后需重启服务并验证 `/openapi.yaml` 已含新 operation。
 
 ## 10 B1/B3 实现口径与剩余问题
 

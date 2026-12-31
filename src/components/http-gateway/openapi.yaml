@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.12
+  version: 0.6.13
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
     工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、Dashboard 只读统计、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
@@ -4181,6 +4181,7 @@ components:
       - lastHeartbeatAt
       - concurrencyMax
       - queuePolicy
+      - proxy
       - tags
       - toolCount
       - revision
@@ -4230,6 +4231,10 @@ components:
         queuePolicy:
           "$ref": "#/components/schemas/HarnessQueuePolicy"
           description: 排队策略
+        proxy:
+          "$ref": "#/components/schemas/HarnessProxyView"
+          nullable: true
+          description: 代理配置摘要（仅 passwordSet，不含口令明文）；null 表示直连
         tags:
           type: array
           items:
@@ -4247,7 +4252,7 @@ components:
           type: string
           format: date-time
           description: 更新时间，ISO-8601 UTC
-      description: Harness 列表项；计数与运行时字段由服务端派生。
+      description: Harness 列表项；包含代理摘要（不含口令明文），计数与运行时字段由服务端派生。
     HarnessDetail:
       allOf:
       - "$ref": "#/components/schemas/HarnessListItem"
@@ -4268,7 +4273,7 @@ components:
             type: string
             format: date-time
             description: 创建时间，ISO-8601 UTC
-      description: Harness 详情；列表项字段加描述、凭据与创建时间。
+      description: Harness 详情；列表项字段（含代理摘要，不含口令明文）加描述、凭据与创建时间。
     HarnessCreate:
       type: object
       required:
@@ -4311,11 +4316,15 @@ components:
           items:
             type: string
           description: 能力标签，有序
+        proxy:
+          "$ref": "#/components/schemas/HarnessProxyInput"
+          nullable: true
+          description: 可选代理配置；省略或 null 表示无代理（直连），对象表示启用 SOCKS5/HTTP 代理
         enabled:
           type: boolean
           default: true
           description: 是否启用；省略时默认 true
-      description: 创建 Harness 请求；enabled 可省略，默认 true。
+      description: 创建 Harness 请求；enabled 可省略，默认 true；proxy 省略或 null 表示无代理，对象写入代理配置（口令与用户名配对）。
     HarnessUpdate:
       type: object
       required:
@@ -4358,7 +4367,79 @@ components:
           items:
             type: string
           description: 能力标签，有序
-      description: 全量更新 Harness 请求；不接收 enabled，启停走独立端点。
+        proxy:
+          "$ref": "#/components/schemas/HarnessProxyInput"
+          nullable: true
+          description: 代理配置；省略保留现有配置（含口令），null 清空全部代理字段，对象替换并遵循口令保留/清空语义
+      description: 全量更新 Harness 请求；不接收 enabled，启停走独立端点；proxy 省略保留现有配置、null 清空、对象替换并遵循口令设置/保留/清空语义。
+    HarnessProxyInput:
+      type: object
+      required:
+      - type
+      - host
+      - port
+      properties:
+        type:
+          type: string
+          enum:
+          - socks5
+          - http
+          description: 代理协议类型：SOCKS5 或 HTTP 代理
+        host:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: '代理主机名或 IP（IPv6 使用裸地址）；不能含空白、控制字符或 / \ @ ? # [ ]'
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: 代理端口，1..65535 的整数
+        username:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: 可选代理用户名；省略、null 或空字符串视为无认证
+        password:
+          type: string
+          nullable: true
+          maxLength: 255
+          writeOnly: true
+          description: 可选代理口令（仅写入，响应永不返回）；创建时与 username 配对。编辑时省略/null/空字符串表示未提供新口令：username 非空且已有口令则保留原口令，username 为 null 且不提供口令则移除认证；响应不含口令明文。
+      description: 'Harness 代理配置写入对象。Create 省略或 null 表示无代理；Update 省略 proxy 键保留现有代理（含口令）、proxy 为 null 清空代理、对象替换 type/host/port 并按口令语义设置/保留/清空认证。host 不能含空白/控制字符或 / \ @ ? # [ ]；用户名与口令需同时配置或同时留空。'
+    HarnessProxyView:
+      type: object
+      required:
+      - type
+      - host
+      - port
+      - username
+      - passwordSet
+      properties:
+        type:
+          type: string
+          enum:
+          - socks5
+          - http
+          description: 代理协议类型：SOCKS5 或 HTTP 代理
+        host:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 代理主机名或 IP
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: 代理端口
+        username:
+          type: string
+          nullable: true
+          description: 代理用户名；null 表示未配置认证
+        passwordSet:
+          type: boolean
+          description: 是否已设置代理口令；响应永不回显口令明文
+      description: Harness 代理配置摘要（列表与详情共用）；不含口令明文或掩码串，仅以 passwordSet 表示是否已设置。
     HarnessClientBinding:
       type: object
       required:

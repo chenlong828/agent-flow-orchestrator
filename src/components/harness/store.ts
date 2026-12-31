@@ -4,6 +4,8 @@ import type {
   HarnessAccessMode,
   HarnessHealth,
   HarnessKind,
+  HarnessProxy,
+  HarnessProxyType,
   HarnessQuery,
   QueuePolicy,
 } from "./types.ts";
@@ -20,6 +22,11 @@ export type HarnessRootRow = {
   enabled: boolean;
   client_id: string | null;
   client_token: string | null;
+  proxy_type: HarnessProxyType | null;
+  proxy_host: string | null;
+  proxy_port: number | null;
+  proxy_username: string | null;
+  proxy_password: string | null;
   health: HarnessHealth;
   last_heartbeat_at: Date | string | null;
   revision: number;
@@ -37,6 +44,8 @@ export type HarnessRootWrite = {
   concurrencyMax: number;
   queuePolicy: QueuePolicy;
   enabled: boolean;
+  /** 代理配置；null 表示无代理（清空全部代理列）。 */
+  proxy: HarnessProxy | null;
   /** 仅开发期自注册在插入时直接写入 `client_id`；管理面写入仍只经 `bindClient`。 */
   clientId?: string | null;
   now: Date;
@@ -61,9 +70,11 @@ async function insertRoot(tx: Db, input: HarnessRootWrite): Promise<void> {
   await tx.query(
     `insert into harness
           (id, name, kind, address, access_mode, description, concurrency_max,
-           queue_policy, enabled, client_id, health, last_heartbeat_at, revision,
+           queue_policy, enabled, client_id, proxy_type, proxy_host, proxy_port,
+           proxy_username, proxy_password, health, last_heartbeat_at, revision,
            created_at, updated_at, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'unknown', null, 1, $11, $11, $12, $12)`,
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                 'unknown', null, 1, $16, $16, $17, $17)`,
     [
       input.id,
       input.name,
@@ -75,6 +86,11 @@ async function insertRoot(tx: Db, input: HarnessRootWrite): Promise<void> {
       input.queuePolicy,
       input.enabled,
       input.clientId ?? null,
+      input.proxy?.type ?? null,
+      input.proxy?.host ?? null,
+      input.proxy?.port ?? null,
+      input.proxy?.username ?? null,
+      input.proxy?.password ?? null,
       input.now,
       input.actor,
     ],
@@ -91,9 +107,11 @@ async function updateRoot(
   const rows = await tx.query<{ id: string }>(
     `update harness set
            name = $1, kind = $2, address = $3, access_mode = $4, description = $5,
-           concurrency_max = $6, queue_policy = $7, revision = revision + 1,
-           updated_at = $8, updated_by = $9
-         where id = $10 and revision = $11
+           concurrency_max = $6, queue_policy = $7,
+           proxy_type = $8, proxy_host = $9, proxy_port = $10,
+           proxy_username = $11, proxy_password = $12,
+           revision = revision + 1, updated_at = $13, updated_by = $14
+         where id = $15 and revision = $16
          returning id`,
     [
       input.name,
@@ -103,6 +121,11 @@ async function updateRoot(
       input.description,
       input.concurrencyMax,
       input.queuePolicy,
+      input.proxy?.type ?? null,
+      input.proxy?.host ?? null,
+      input.proxy?.port ?? null,
+      input.proxy?.username ?? null,
+      input.proxy?.password ?? null,
       input.now,
       input.actor,
       input.id,
@@ -191,6 +214,28 @@ async function findByClientId(tx: Db, clientId: string): Promise<HarnessRootRow 
   return tx.one<HarnessRootRow>("select * from harness where client_id = $1", [clientId]);
 }
 
+async function findProxyByClientId(tx: Db, clientId: string): Promise<HarnessProxy | null> {
+  const row = await tx.one<{
+    proxy_type: HarnessProxyType | null;
+    proxy_host: string | null;
+    proxy_port: number | null;
+    proxy_username: string | null;
+    proxy_password: string | null;
+  }>(
+    `select proxy_type, proxy_host, proxy_port, proxy_username, proxy_password
+       from harness where client_id = $1`,
+    [clientId],
+  );
+  if (row === null || row.proxy_type === null) return null;
+  return {
+    type: row.proxy_type,
+    host: row.proxy_host as string,
+    port: row.proxy_port as number,
+    username: row.proxy_username,
+    password: row.proxy_password,
+  };
+}
+
 async function findClientIdByToken(tx: Db, token: string): Promise<string | null> {
   const row = await tx.one<{ client_id: string | null }>(
     "select client_id from harness where client_token = $1",
@@ -273,6 +318,7 @@ export function createHarnessStore() {
     deleteRoot,
     findRoot,
     findByClientId,
+    findProxyByClientId,
     findClientIdByToken,
     isDispatchable,
     listDispatchableClientIds,

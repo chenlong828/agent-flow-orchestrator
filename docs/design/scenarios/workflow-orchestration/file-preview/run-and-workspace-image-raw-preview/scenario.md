@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-23
+updated: 2026-12-31
 flow: FLOW-IMG-001
 scenario: SCN-0313
 domain: 工作流编排
@@ -86,6 +86,7 @@ externalRefs:
 - client 未 poll → `409 client_unsupported`（`reason=client_not_seen`）；未声明 `file-preview-images` → `capability_missing`（`details.capability=file-preview-images`）。
 - 超过 8 MiB → `413 payload_too_large`（`details.limit=preview_image_bytes`、`maxBytes=8388608`）；类型/魔数不符 → `415 unsupported_file`（`details.reason=unsupported_image_format`）。
 - `W-04` 所在工作区文件面关闭 → `403 workspace_files_disabled`；client 不可达/超时 → `504`；client 鉴权/非法响应/其它 4xx → `502`。
+- 按 Harness 代理（`REQ-0114`，2026-12-31）：该 Harness 配置代理时 `API-69`/`API-70` 经对应 SOCKS5/HTTP 代理访问图片 raw（流式、HTTPS 证书/主机名校验不变）；未配置直连；代理失败映射 504 `client_observability_unavailable` + `details.proxy.stage`，不静默回退直连。
 - 图片失败不阻塞文件列表与其他文件预览；旧 client 缺少能力时保留「二进制文件，暂不支持预览」并提示升级，不自动重试。
 
 ## 4 不可变引用
@@ -93,7 +94,7 @@ externalRefs:
 - [`CMP-http-gateway`](../../../../components/http-gateway/spec.md) §4.1.1、§4.1.2 的 `API-69`/`API-70` 与 §3.3 错误表。
 - [`CMP-run-orchestrator`](../../../../components/run-orchestrator/spec.md) §3.3 client 观测读。
 - [`CMP-client-workspace`](../../../../components/client-workspace/spec.md) §3.2 方法契约。
-- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约。
+- [`CMP-observability-client`](../../../../components/observability-client/spec.md) §3 公共契约与 §3.3 按 Harness 代理（`REQ-0114`）。
 - [`CMP-kernel`](../../../../components/kernel/spec.md) §3.11 图片预览常量与类型。
 - client 侧 `O-12`/`W-04` 与 `file-preview-images` 的施工提案 [`client-proposal.md`](../../../../../works/2026-12-23-image-preview/client-proposal.md)；最终 client 契约以 client 仓库回填为准。
 - 既有 `API-48`/`API-49`/`API-66`/`API-67` 的 JSON 字段、文本与二进制元数据语义不变；代码/文本读取继续走既有接口。
@@ -107,7 +108,7 @@ externalRefs:
 | R3 | `TC-CWS-005` | `API-70` 返回原始字节与响应头；`file-preview-images` 能力缺失/未连接返回 409；client 413/415 透传 |
 | N1 | `TC-IMG-004` | `readFileRaw` 空 path/越界 path 拒绝；能力缺失与 client 未 poll 分别返回 `client_unsupported` |
 
-补充：`TC-IMG-003` 覆盖 `API-69` 路由的字节与响应头；`TC-PREVIEW-001` 覆盖网关有界缓冲后大图仍保留 `Content-Length`；`TC-IMG-002` 覆盖 `API-48` 中 AVIF 的二进制元数据。
+补充：`TC-IMG-003` 覆盖 `API-69` 路由的字节与响应头；`TC-PREVIEW-001` 覆盖网关有界缓冲后大图仍保留 `Content-Length`；`TC-IMG-002` 覆盖 `API-48` 中 AVIF 的二进制元数据；`TC-PRX-003`/`TC-PRX-004`/`TC-PRX-008` 覆盖按 Harness SOCKS5/HTTP 代理访问图片 raw/二进制流与代理失败 `ClientObservabilityProxyError`（504 + `details.proxy.stage`、脱敏、不静默回退）。
 
 测试落点：`tests/components/observability-client/adapter.test.ts`、`tests/components/run/client-observability.test.ts`、`tests/components/http-gateway/run-observability.test.ts`、`tests/components/http-gateway/client-workspace.test.ts`；OpenAPI 在 `tests/components/http-gateway/openapi.test.ts`。
 

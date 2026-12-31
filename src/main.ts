@@ -77,6 +77,7 @@ const observabilityDirectory = createObservabilityDirectory();
 const clientObservability = createObservabilityClient({
   directory: observabilityDirectory,
   credentials: harnessRead,
+  proxies: harnessRead,
 });
 const instanceService = createInstanceService({
   db,

@@ -2,15 +2,20 @@ import {
   AppError,
   ClientObservabilityHttpError,
   ClientObservabilityInvalidError,
+  ClientObservabilityProxyError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
   MAX_PREVIEW_IMAGE_BYTES,
   PREVIEW_IMAGE_MEDIA_TYPES,
   PreviewImageTooLargeError,
   UnsupportedFileError,
+  isValidProxyCredential,
+  isValidProxyHost,
   previewImageMediaTypeOf,
   type ClientCredentialReader,
   type ClientImageFile,
+  type ClientProxyConfig,
+  type ClientProxyReader,
   type ClientRunFileContent,
   type ClientRunFileListing,
   type ClientRunFiles,
@@ -25,6 +30,11 @@ import {
   type ClientWorkspaceFiles,
   type ObservabilityDirectory,
 } from "../../core/kernel/index.ts";
+import {
+  createProxyFetch,
+  ProxyTransportError,
+  type ProxyFetch,
+} from "../../core/platform/index.ts";
 import {
   stripSseIds,
   toContent,
@@ -43,6 +53,10 @@ const DEFAULT_MAX_JSON_BYTES = 8 * 1024 * 1024;
 export type ObservabilityClientOptions = {
   directory: ObservabilityDirectory;
   credentials: ClientCredentialReader;
+  /** 按 Harness 读取代理配置；缺省或返回 null 时直连。每次请求读取，不缓存。 */
+  proxies?: ClientProxyReader;
+  /** 测试/内部工厂注入（如测试 CA）；缺省使用平台 `createProxyFetch`。 */
+  proxyFetchFactory?: (proxy: ClientProxyConfig) => ProxyFetch;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   maxJsonBytes?: number;
@@ -53,6 +67,18 @@ export type ObservabilityClient = ClientRunFiles
   & ClientWorkspaceFiles;
 
 type Target = { base: string; token: string | null };
+
+type OutboundInit = {
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+};
+
+type OutboundFetch = {
+  proxy: ClientProxyConfig | null;
+  fetch: (url: URL, init: OutboundInit) => Promise<Response>;
+};
 
 /** client 观测面的 HTTP 适配器；只做传输/鉴权/URL 校验/DTO 映射，不含编排规则。 */
 export function createObservabilityClient(options: ObservabilityClientOptions): ObservabilityClient {
@@ -84,22 +110,112 @@ async function resolveTarget(options: ObservabilityClientOptions, clientId: stri
   return { base, token };
 }
 
-function jsonRequestInit(
-  method: "GET" | "POST",
-  body: string | undefined,
-  token: string | null,
-  signal: AbortSignal,
-): RequestInit {
+function jsonHeaders(body: string | undefined, token: string | null): Record<string, string> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (token !== null) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
+  return headers;
+}
+
+function validateRuntimeProxy(proxy: ClientProxyConfig): void {
+  if (proxy === null || typeof proxy !== "object") {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  if (proxy.type !== "socks5" && proxy.type !== "http") {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  if (!isValidProxyHost(proxy.host)) {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  if (
+    typeof proxy.port !== "number" ||
+    !Number.isInteger(proxy.port) ||
+    proxy.port < 1 ||
+    proxy.port > 65535
+  ) {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  const { username, password } = proxy;
+  if (
+    username !== null &&
+    (typeof username !== "string" || !isValidProxyCredential(username))
+  ) {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  if (
+    password !== null &&
+    (typeof password !== "string" || !isValidProxyCredential(password))
+  ) {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+  if ((username === null) !== (password === null)) {
+    throw new ClientObservabilityInvalidError("代理配置非法");
+  }
+}
+
+/**
+ * 网络选择（每次请求）：显式 `fetchImpl` 整层替换且不读代理；
+ * 否则按 Harness 读取代理，配置后使用对应协议代理，未配置保持原生 `fetch` 直连。
+ */
+async function resolveOutbound(
+  options: ObservabilityClientOptions,
+  clientId: string,
+): Promise<OutboundFetch> {
+  if (options.fetchImpl !== undefined) {
+    const impl = options.fetchImpl;
+    return {
+      proxy: null,
+      fetch: (url, init) =>
+        impl(url, {
+          method: init.method,
+          headers: init.headers,
+          ...(init.body === undefined ? {} : { body: init.body }),
+          redirect: "manual",
+          ...(init.signal === undefined ? {} : { signal: init.signal }),
+        }),
+    };
+  }
+  if (options.proxies !== undefined) {
+    const proxy = await options.proxies.clientProxy(clientId);
+    if (proxy !== null) {
+      validateRuntimeProxy(proxy);
+      const proxyFetch = options.proxyFetchFactory
+        ? options.proxyFetchFactory(proxy)
+        : createProxyFetch(proxy);
+      return {
+        proxy,
+        fetch: (url, init) =>
+          proxyFetch(url, {
+            method: init.method,
+            headers: init.headers,
+            ...(init.body === undefined ? {} : { body: init.body }),
+            ...(init.signal === undefined ? {} : { signal: init.signal }),
+          }),
+      };
+    }
+  }
   return {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body }),
-    redirect: "manual",
-    signal,
+    proxy: null,
+    fetch: (url, init) =>
+      fetch(url, {
+        method: init.method,
+        headers: init.headers,
+        ...(init.body === undefined ? {} : { body: init.body }),
+        redirect: "manual",
+        ...(init.signal === undefined ? {} : { signal: init.signal }),
+      }),
   };
+}
+
+function proxyTransportError(
+  error: ProxyTransportError,
+  proxy: ClientProxyConfig,
+): ClientObservabilityProxyError {
+  return new ClientObservabilityProxyError(
+    error.message,
+    { type: proxy.type, host: proxy.host, port: proxy.port, stage: error.stage },
+    error,
+  );
 }
 
 function buildRequestUrl(
@@ -123,6 +239,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const target = await resolveTarget(options, clientId);
   const url = buildRequestUrl(target.base, path, query);
+  const network = await resolveOutbound(options, clientId);
   const method = init?.method ?? "GET";
   const body = init?.body === undefined ? undefined : JSON.stringify(init.body);
   const controller = new AbortController();
@@ -132,15 +249,20 @@ async function requestJson<T>(
     controller.abort(reason);
   }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
-    const response = await (options.fetchImpl ?? fetch)(
-      url,
-      jsonRequestInit(method, body, target.token, controller.signal),
-    );
+    const response = await network.fetch(url, {
+      method,
+      headers: jsonHeaders(body, target.token),
+      ...(body === undefined ? {} : { body }),
+      signal: controller.signal,
+    });
     await assertOk(response);
     return await readJson<T>(response, options.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES);
   } catch (error) {
     if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       throw new ClientObservabilityUnavailableError("client 观测面超时", error);
+    }
+    if (error instanceof ProxyTransportError && network.proxy !== null) {
+      throw proxyTransportError(error, network.proxy);
     }
     if (error instanceof AppError) throw error;
     throw new ClientObservabilityUnavailableError("client 观测面不可达", error);
@@ -178,18 +300,21 @@ async function requestStream(
   headers: Record<string, string> = {},
 ): Promise<Response> {
   const target = await resolveTarget(options, clientId);
+  const network = await resolveOutbound(options, clientId);
   let response: Response;
   try {
-    response = await (options.fetchImpl ?? fetch)(new URL(`${target.base}${path}`), {
+    response = await network.fetch(new URL(`${target.base}${path}`), {
       method: "GET",
       headers: {
         accept: "text/event-stream, application/octet-stream",
         ...headers,
         ...(target.token === null ? {} : { authorization: `Bearer ${target.token}` }),
       },
-      redirect: "manual",
     });
   } catch (error) {
+    if (error instanceof ProxyTransportError && network.proxy !== null) {
+      throw proxyTransportError(error, network.proxy);
+    }
     if (error instanceof AppError) throw error;
     throw new ClientObservabilityUnavailableError("client 观测面不可达", error);
   }
@@ -385,6 +510,7 @@ async function requestBinary(
 ): Promise<Response> {
   const target = await resolveTarget(options, clientId);
   const url = buildRequestUrl(target.base, path, query);
+  const network = await resolveOutbound(options, clientId);
   const controller = new AbortController();
   const timer = setTimeout(() => {
     const reason = new Error("timeout");
@@ -392,13 +518,12 @@ async function requestBinary(
     controller.abort(reason);
   }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
-    const response = await (options.fetchImpl ?? fetch)(url, {
+    const response = await network.fetch(url, {
       method: "GET",
       headers: {
         accept: PREVIEW_IMAGE_MEDIA_TYPES.join(", "),
         ...(target.token === null ? {} : { authorization: `Bearer ${target.token}` }),
       },
-      redirect: "manual",
       signal: controller.signal,
     });
     await assertOk(response);
@@ -406,6 +531,9 @@ async function requestBinary(
   } catch (error) {
     if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       throw new ClientObservabilityUnavailableError("client 观测面超时", error);
+    }
+    if (error instanceof ProxyTransportError && network.proxy !== null) {
+      throw proxyTransportError(error, network.proxy);
     }
     if (error instanceof AppError) throw error;
     throw new ClientObservabilityUnavailableError("client 观测面不可达", error);

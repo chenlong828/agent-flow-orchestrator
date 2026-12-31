@@ -7,6 +7,7 @@ export const HARNESS_WRITE_FIELDS = [
   "concurrencyMax",
   "queuePolicy",
   "tags",
+  "proxy",
 ] as const;
 export const HARNESS_CREATE_FIELDS = [...HARNESS_WRITE_FIELDS, "enabled"] as const;
 export const HARNESS_CLIENT_FIELDS = ["clientId", "token"] as const;

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   ClientObservabilityHttpError,
+  ClientObservabilityProxyError,
   ClientObservabilityUnavailableError,
   type ClientWorkspaceFiles,
 } from "../../../src/core/kernel/index.ts";
@@ -503,5 +504,26 @@ describe("SCN-0310 客户端工作区发现与登记", () => {
     const unavailable = await call(app, "GET", `/api/v1/clients/${CLIENT_ID}/files`);
     expect(unavailable.status).toBe(504);
     expect(unavailable.body.error.code).toBe("client_observability_unavailable");
+
+    files.listDirectory = async () => {
+      throw new ClientObservabilityProxyError(
+        "代理不可达（socks5 127.0.0.1:1080，ECONNREFUSED）",
+        { type: "socks5", host: "127.0.0.1", port: 1080, stage: "proxy_unreachable" },
+      );
+    };
+    const proxyFailed = await call(app, "GET", `/api/v1/clients/${CLIENT_ID}/files`);
+    expect(proxyFailed.status).toBe(504);
+    expect(proxyFailed.body.error).toMatchObject({
+      code: "client_observability_unavailable",
+      message: "代理不可达（socks5 127.0.0.1:1080，ECONNREFUSED）",
+      details: {
+        proxy: {
+          type: "socks5",
+          host: "127.0.0.1",
+          port: 1080,
+          stage: "proxy_unreachable",
+        },
+      },
+    });
   });
 });

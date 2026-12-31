@@ -1,5 +1,5 @@
 import type { Page, Reference } from "../../core/kernel/index.ts";
-import type { HarnessQuery, HarnessRead } from "../harness/index.ts";
+import type { HarnessProxyView, HarnessQuery, HarnessRead } from "../harness/index.ts";
 import type { ToolQuery, ToolRead } from "../tool/index.ts";
 import type {
   SkillCategory,
@@ -43,6 +43,8 @@ export type HarnessListItem = {
   concurrencyMax: number;
   queuePolicy: "fifo" | "priority";
   tags: string[];
+  /** 代理配置摘要（不含口令明文）；null 表示未配置代理。 */
+  proxy: HarnessProxyView | null;
   toolCount: number;
   revision: number;
   updatedAt: string;

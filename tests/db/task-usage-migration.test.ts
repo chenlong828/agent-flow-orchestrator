@@ -69,6 +69,7 @@ describe("迁移 0007_task_usage", () => {
         "0006_predefined_tasks.sql",
         "0007_task_usage.sql",
         "0008_run_input_media_types.sql",
+        "0009_harness_proxy.sql",
       ]);
       expect(result.skipped).toEqual([]);
       const rows = await db.query<{ count: string }>("select count(*) as count from task_usage");
@@ -100,7 +101,11 @@ describe("迁移 0007_task_usage", () => {
 
         const full = createMigrator({ db, directory: MIGRATIONS });
         const upgraded = await full.up();
-        expect(upgraded.applied).toEqual(["0007_task_usage.sql", "0008_run_input_media_types.sql"]);
+        expect(upgraded.applied).toEqual([
+          "0007_task_usage.sql",
+          "0008_run_input_media_types.sql",
+          "0009_harness_proxy.sql",
+        ]);
         expect(upgraded.skipped).toHaveLength(6);
 
         const preserved = await db.query<{ name: string }>(
@@ -114,7 +119,7 @@ describe("迁移 0007_task_usage", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(8);
+        expect(again.skipped).toHaveLength(9);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

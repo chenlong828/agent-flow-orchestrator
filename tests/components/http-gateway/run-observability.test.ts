@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ClientObservabilityHttpError,
   ClientObservabilityInvalidError,
+  ClientObservabilityProxyError,
   ClientObservabilityUnauthorizedError,
   ClientObservabilityUnavailableError,
   ClientUnsupportedError,
@@ -509,6 +510,17 @@ describe("节点子代理观测产品路由", () => {
         error: new ClientObservabilityUnavailableError("down"),
         status: 504,
         code: "client_observability_unavailable",
+      },
+      {
+        error: new ClientObservabilityProxyError(
+          "代理认证失败（http 127.0.0.1:7890，HTTP 407）",
+          { type: "http", host: "127.0.0.1", port: 7890, stage: "proxy_auth_failed" },
+        ),
+        status: 504,
+        code: "client_observability_unavailable",
+        details: {
+          proxy: { type: "http", host: "127.0.0.1", port: 7890, stage: "proxy_auth_failed" },
+        },
       },
     ];
     for (const item of mapped) {
