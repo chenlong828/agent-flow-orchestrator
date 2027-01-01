@@ -10,6 +10,8 @@ import type {
   DecideInput,
   ResumeNodeInput,
   RunDetail,
+  RunInterruptKind,
+  RunStopMode,
   RunInputStaged,
   RunInputUpload,
   RunNodeRow,
@@ -24,8 +26,14 @@ import { assertRunnableGraph, nodeById, startNode } from "./graph-checks.ts";
 import type { RunRuntime } from "./runtime.ts";
 import { confirmationFromVerdict } from "./signals.ts";
 import { markRunReady, scheduleInstance } from "./run-queue.ts";
+import {
+  RUN_INTERRUPT_KINDS,
+  isResumableExternalError,
+  isResumableTaskError,
+  isResumableTimeoutError,
+} from "../scheduler/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
-import { ensureAbsolutePath, taskSpaceFor } from "./validate.ts";
+import { ensureAbsolutePath, normalizeResumePromptInput, taskSpaceFor } from "./validate.ts";
 import { ensureInputId, isImageMediaType } from "./inputs.ts";
 
 type CommandsDeps = {
@@ -36,16 +44,11 @@ type DecisionPhase = "already" | "waiting";
 
 type TaskInspectSnapshot = Awaited<ReturnType<RunRuntime["deps"]["scheduler"]["inspect"]>>;
 
-function isTimeoutTask(snapshot: TaskInspectSnapshot): boolean {
-  if (snapshot.state !== "done" || snapshot.outcome !== "failed") return false;
-  const error = snapshot.error;
-  if (error === undefined) return false;
-  return (
-    error.class === "timeout"
-    || error.code === "timeout"
-    || error.code === "prompt_timeout"
-    || error.code === "idle_timeout"
-  );
+/** 任务重开资格与调度器 reopen SQL 同源：超时类/外部码失败，或人工暂停的 cancelled。 */
+function canResumeSnapshot(snapshot: TaskInspectSnapshot): boolean {
+  if (snapshot.state !== "done") return false;
+  if (snapshot.outcome === "failed") return isResumableTaskError(snapshot.error);
+  return snapshot.outcome === "cancelled" && snapshot.paused === true;
 }
 
 async function assertRunnableExperts(runtime: RunRuntime, graph: ReturnType<RunRuntime["graphFor"]>): Promise<void> {
@@ -310,8 +313,6 @@ async function assertResumeDispatchable(
   row: RunNodeRow,
 ): Promise<void> {
   if (row.task_id === null) throw new InvalidStateError("task_missing");
-  const sessionId = row.session_id;
-  if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
   const harnessId = run.harness_id;
   if (harnessId === null) throw new InvalidStateError("harness_missing");
   const harness = await runtime.deps.harnessRead.get(harnessId);
@@ -323,13 +324,16 @@ async function assertResumeDispatchable(
   }
   const snapshot = await runtime.deps.scheduler.inspect(row.task_id);
   if (snapshot.clientId !== run.client_id) throw new TaskNotFoundError(row.task_id);
-  if (!isTimeoutTask(snapshot)) throw new InvalidStateError("task_not_resumable");
+  if (!canResumeSnapshot(snapshot)) throw new InvalidStateError("task_not_resumable");
+  const sessionId = row.session_id;
+  if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
 }
 
 async function queueResume(
   runtime: RunRuntime,
   run: RunRow,
   row: RunNodeRow,
+  resumePrompt: string | undefined,
   now: Date,
 ): Promise<void> {
   await runtime.deps.db.transaction(async (tx) => {
@@ -337,6 +341,7 @@ async function queueResume(
       runId: run.id,
       nodeId: row.node_id,
       visit: row.visit,
+      resumePrompt: resumePrompt ?? null,
       now,
     });
     await runtime.store.setRunQueued(tx, run.id, {
@@ -360,7 +365,7 @@ async function resumeLocked(
   if (resumePhase(run, row) === "already") return deps.get(run.id);
   await assertResumeDispatchable(runtime, run, row);
   const now = runtime.deps.clock.now();
-  await queueResume(runtime, run, row, now);
+  await queueResume(runtime, run, row, input.prompt, now);
   await scheduleInstance(runtime, run.instance_id);
   return deps.get(run.id);
 }
@@ -371,13 +376,155 @@ async function resumeNode(
   runtime: RunRuntime,
   deps: CommandsDeps,
 ): Promise<RunDetail> {
-  return runtime.withLock(input.runId, () => resumeLocked(input, runtime, deps));
+  // 提示词校验先于幂等/状态检查：非法 prompt 在已排队/已派发时也返回 400，且不写任何状态。
+  const normalizedPrompt = normalizeResumePromptInput(input.prompt);
+  const { prompt: _rawPrompt, ...rest } = input;
+  const lockedInput: ResumeNodeInput = {
+    ...rest,
+    ...(normalizedPrompt === undefined ? {} : { prompt: normalizedPrompt }),
+  };
+  return runtime.withLock(lockedInput.runId, () => resumeLocked(lockedInput, runtime, deps));
 }
 
-async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, actor?: string): Promise<RunDetail> {
+function pauseMessage(actor?: string): string {
+  const label = actor === undefined ? "" : actor.trim().slice(0, 200);
+  return label === "" ? "人工暂停" : `人工暂停（${label}）`;
+}
+
+function pauseError(actor?: string): { code: string; message: string } {
+  return { code: "manual_pause", message: pauseMessage(actor) };
+}
+
+function interruptKindOf(value: unknown): RunInterruptKind | null {
+  return typeof value === "string" && (RUN_INTERRUPT_KINDS as readonly string[]).includes(value)
+    ? (value as RunInterruptKind)
+    : null;
+}
+
+function kindFromSnapshot(snapshot: TaskInspectSnapshot): RunInterruptKind {
+  if (isResumableTimeoutError(snapshot.error)) return "timeout";
+  if (isResumableExternalError(snapshot.error)) return "external";
+  if (snapshot.paused || snapshot.error?.code === "manual_pause") return "manual_pause";
+  return "timeout";
+}
+
+function restoredWaitingError(
+  kind: RunInterruptKind,
+  snapshot: TaskInspectSnapshot,
+  actor?: string,
+): { code: string; message: string } {
+  if (snapshot.error !== undefined) {
+    return { code: snapshot.error.code, message: snapshot.error.message };
+  }
+  if (kind === "manual_pause") return pauseError(actor);
+  return { code: "timeout", message: "执行超时" };
+}
+
+type PauseOutcome = { changed: boolean; notifyClientId?: string };
+
+/** 人工暂停状态矩阵（T1 §6.2）：只由 mode="pause" 主动触发，不改他人 run 的 task。 */
+async function applyPause(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow | null,
+  node: WorkflowNode | null,
+  actor?: string,
+): Promise<PauseOutcome> {
+  const now = runtime.deps.clock.now();
+  if (run.state === "waiting_resume") {
+    if (row !== null && row.state === "waiting_resume") return { changed: false };
+    throw new InvalidStateError("pause_not_supported");
+  }
+  if (run.state === "waiting_confirm") {
+    if (row !== null && row.state === "waiting_confirm") return { changed: false };
+    throw new InvalidStateError("pause_not_supported");
+  }
+  if (row === null || node === null) throw new InvalidStateError("pause_not_supported");
+  if (
+    row.state === "dispatched"
+    && row.task_id !== null
+    && (run.state === "running" || run.state === "queued")
+  ) {
+    const taskId = row.task_id;
+    const error = pauseError(actor);
+    await runtime.deps.db.transaction(async (tx) => {
+      await runtime.deps.scheduler.pauseTasks([taskId], { tx });
+      await runtime.store.setNodeWaitingResume(tx, {
+        runId: run.id,
+        nodeId: row.node_id,
+        visit: row.visit,
+        message: error.message,
+        error,
+        sessionId: null,
+        interruptKind: "manual_pause",
+        now,
+      });
+      await runtime.store.setRunProgress(tx, run.id, {
+        state: "waiting_resume",
+        currentNodeId: row.node_id,
+        now,
+      });
+    });
+    return { changed: true, notifyClientId: run.client_id };
+  }
+  if (run.state === "queued" && row.state === "queued") {
+    if (row.task_id === null) throw new InvalidStateError("pause_not_supported");
+    if (row.pending_answer !== null) {
+      await runtime.deps.db.transaction(async (tx) => {
+        await runtime.store.revertNodeToWaitingConfirm(tx, {
+          runId: run.id,
+          nodeId: row.node_id,
+          visit: row.visit,
+          now,
+        });
+        await runtime.store.setRunProgress(tx, run.id, {
+          state: "waiting_confirm",
+          currentNodeId: row.node_id,
+          now,
+        });
+      });
+      return { changed: true };
+    }
+    const snapshot = await runtime.deps.scheduler.inspect(row.task_id);
+    const kind = interruptKindOf(row.interrupt_kind) ?? kindFromSnapshot(snapshot);
+    const error = restoredWaitingError(kind, snapshot, actor);
+    await runtime.deps.db.transaction(async (tx) => {
+      await runtime.store.setNodeWaitingResume(tx, {
+        runId: run.id,
+        nodeId: row.node_id,
+        visit: row.visit,
+        message: error.message,
+        error,
+        sessionId: null,
+        interruptKind: kind,
+        now,
+      });
+      await runtime.store.setRunProgress(tx, run.id, {
+        state: "waiting_resume",
+        currentNodeId: row.node_id,
+        now,
+      });
+    });
+    return { changed: true };
+  }
+  throw new InvalidStateError("pause_not_supported");
+}
+
+async function cancel(
+  runId: string,
+  runtime: RunRuntime,
+  deps: CommandsDeps,
+  actor?: string,
+  mode: RunStopMode = "terminate",
+): Promise<RunDetail> {
+  if (mode !== "pause" && mode !== "terminate") {
+    throw new ValidationError("mode", "必须是 pause 或 terminate");
+  }
   await runtime.withLock(runId, async () => {
     const initial = await runtime.loadRun(runId);
     if (initial.state === "done") return;
+    let changed = false;
+    let notifyClientId: string | undefined;
     await runtime.withInstanceLock(initial.instance_id, async () => {
       const fresh = await runtime.loadRun(runId);
       if (fresh.state === "done") return;
@@ -386,11 +533,21 @@ async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, ac
           ? null
           : await runtime.store.findNode(runtime.deps.db, fresh.id, fresh.current_node_id);
       const node = row === null ? null : nodeById(runtime.graphFor(fresh), row.node_id);
-      const taskId = row !== null && row.state === "dispatched" ? row.task_id : null;
+      if (mode === "pause") {
+        const outcome = await applyPause(runtime, fresh, row, node, actor);
+        changed = outcome.changed;
+        notifyClientId = outcome.notifyClientId;
+        return;
+      }
+      changed = true;
+      const terminalNode =
+        row !== null && (row.state === "succeeded" || row.state === "rejected" || row.state === "failed");
+      // 彻底终止覆盖暂停意图：即使节点处于 waiting_resume/queued 也要清任务暂停标记并停止在途任务。
+      const taskId = row !== null && !terminalNode ? row.task_id : null;
       if (taskId !== null) {
         await runtime.deps.scheduler.cancelTasks([taskId]);
       }
-      if (row !== null && node !== null && row.state !== "succeeded" && row.state !== "rejected" && row.state !== "failed") {
+      if (row !== null && node !== null && !terminalNode) {
         await runtime.settleNode(fresh, node, row, {
           state: "failed",
           message: actor === undefined ? "运行已取消" : `运行已取消（${actor}）`,
@@ -399,7 +556,8 @@ async function cancel(runId: string, runtime: RunRuntime, deps: CommandsDeps, ac
       }
       await runtime.finish(fresh.id, "cancelled", { code: "cancelled", message: "运行已取消" }, null);
     });
-    await scheduleInstance(runtime, initial.instance_id);
+    if (notifyClientId !== undefined) runtime.deps.scheduler.notifyClient(notifyClientId);
+    if (changed) await scheduleInstance(runtime, initial.instance_id);
   });
   return deps.get(runId);
 }
@@ -437,7 +595,7 @@ export function createCommands(runtime: RunRuntime, deps: CommandsDeps) {
     deleteStagedInput: (inputId: string): Promise<void> => runtime.deleteStagedInput(inputId),
     decide: (input: DecideInput) => decide(input, runtime, deps),
     resumeNode: (input: ResumeNodeInput) => resumeNode(input, runtime, deps),
-    cancel: (runId: string, actor?: string) => cancel(runId, runtime, deps, actor),
+    cancel: (runId: string, actor?: string, mode?: RunStopMode) => cancel(runId, runtime, deps, actor, mode),
     setVisibility: (input: RunVisibilityPatch) => setVisibility(input, runtime),
   };
 }

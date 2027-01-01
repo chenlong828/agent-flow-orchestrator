@@ -1,5 +1,6 @@
 import type { Page, PageQuery, PreviewImageMediaType } from "../../core/kernel/index.ts";
-import type { TaskResult, TaskState } from "../scheduler/index.ts";
+import type { RunInterruptKind, TaskResult, TaskState } from "../scheduler/index.ts";
+export type { RunInterruptKind };
 import type { NodeType, WorkflowGraph } from "../workflow/index.ts";
 import type { DashboardStats, DashboardStatsQuery } from "./stats-types.ts";
 
@@ -7,6 +8,8 @@ export type RunState = "created" | "queued" | "running" | "waiting_confirm" | "w
 export type RunOutcome = "succeeded" | "failed" | "cancelled";
 /** 列表可见性过滤：visible=只看未隐藏，hidden=只看已隐藏，all=两者都返回。 */
 export type RunVisibility = "visible" | "hidden" | "all";
+/** 人工停止方式：pause=暂停等待恢复，terminate=彻底终止（缺省，兼容旧调用）。 */
+export type RunStopMode = "pause" | "terminate";
 export type RunNodeState =
   | "queued"
   | "dispatched"
@@ -80,6 +83,10 @@ export type RunNodeView = {
   nodeType: NodeType;
   visit: number;
   state: RunNodeState;
+  /** 仅节点 state=waiting_resume 时为非 null；旧数据/缺失按 timeout 兼容。 */
+  interruptKind: RunInterruptKind | null;
+  /** 该 visit 内已成功重开的续跑次数（≥0）；旧/缺失按 0。 */
+  resumeCount: number;
   taskId: string | null;
   verdict: Record<string, unknown> | null;
   enterReason: EnterReason | null;
@@ -107,6 +114,8 @@ export type RunSummary = {
   instanceId: string;
   state: RunState;
   outcome: RunOutcome | null;
+  /** 仅 state=waiting_resume 时为非 null；旧数据/缺失按 timeout 兼容。 */
+  interruptKind: RunInterruptKind | null;
   currentNodeId: string | null;
   archiveState: ArchiveState;
   /** 是否已从默认运行列表隐藏；不改变运行状态与产物。 */
@@ -168,6 +177,8 @@ export type RunNodePromptView = {
   attempt: number;
   state: RunNodePromptState;
   prompt: string;
+  /** 任务行当前续跑提示词；旧任务或默认继续为 null。 */
+  resumePrompt: string | null;
   createdAt: string;
   dispatchedAt: string | null;
   finishedAt: string | null;
@@ -249,6 +260,8 @@ export type ResumeNodeInput = {
   runId: string;
   nodeId: string;
   actor: string | null;
+  /** 可选续跑提示词；trim 后空按默认继续语义（持久化为 NULL）。 */
+  prompt?: string;
 };
 
 export type PendingAnswer = {
@@ -440,7 +453,7 @@ export type RunService = {
   ackArchived(clientId: string, runIds: string[]): Promise<void>;
   decide(input: DecideInput): Promise<RunDetail>;
   resumeNode(input: ResumeNodeInput): Promise<RunDetail>;
-  cancel(runId: string, actor?: string): Promise<RunDetail>;
+  cancel(runId: string, actor?: string, mode?: RunStopMode): Promise<RunDetail>;
   get(runId: string): Promise<RunDetail>;
   /** 调试只读：该节点每次实际下发的 prompt；同一 visit 可多条。 */
   listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList>;
@@ -576,6 +589,9 @@ export type RunNodeRow = {
   expert_id: string | null;
   expert_name: string | null;
   state: RunNodeState;
+  interrupt_kind: RunInterruptKind | string | null;
+  resume_count: number;
+  resume_prompt: string | null;
   task_id: string | null;
   session_id: string | null;
   verdict: Record<string, unknown> | string | null;

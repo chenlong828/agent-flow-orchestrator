@@ -1,4 +1,5 @@
 import { ValidationError } from "../../core/kernel/index.ts";
+import { MAX_RESUME_PROMPT_BYTES } from "../scheduler/index.ts";
 
 const ABSOLUTE = /^\//;
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -36,4 +37,19 @@ function taskSpaceName(startedAt: Date): string {
 export function taskSpaceFor(workspacePath: string, startedAt: Date, suffix?: number): string {
   const base = `${workspacePath.replace(/\/+$/, "")}/task-spaces/${taskSpaceName(startedAt)}`;
   return suffix === undefined ? base : `${base}-${suffix}`;
+}
+
+/**
+ * 续跑提示词归一：缺省/空白 → undefined（默认继续）；非字符串/超 16384 UTF-8 字节 → 400。
+ * HTTP 层与 RunService.resumeNode 共用同一规则，校验先于幂等/状态检查。
+ */
+export function normalizeResumePromptInput(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ValidationError("prompt", "必须是字符串");
+  const trimmed = value.trim();
+  if (trimmed === "") return undefined;
+  if (new TextEncoder().encode(trimmed).byteLength > MAX_RESUME_PROMPT_BYTES) {
+    throw new ValidationError("prompt", `不能超过 ${MAX_RESUME_PROMPT_BYTES} 字节`);
+  }
+  return trimmed;
 }

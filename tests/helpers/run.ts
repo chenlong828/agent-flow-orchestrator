@@ -37,6 +37,7 @@ export type ExecutorTask = {
     schema: Record<string, unknown>;
   };
   resumeSessionId?: string;
+  resumePrompt?: string;
 };
 
 let sequence = 0;
@@ -187,6 +188,8 @@ export function reportTask(
       kind: "review_verdict" | "confirmation_request";
       data: Record<string, unknown>;
     }>;
+    /** 覆盖默认 error（外部可续跑码等分类测试用）。 */
+    error?: { class?: string; code: string; message: string };
   } = {},
 ) {
   return call(ctx.app, "POST", `/api/v1/executor/tasks/${task.taskId}/result`, {
@@ -204,7 +207,7 @@ export function reportTask(
       error:
         status === "succeeded"
           ? null
-          : { class: "runtime", code: status, message: message === "" ? status : message },
+          : (options.error ?? { class: "runtime", code: status, message: message === "" ? status : message }),
     },
   });
 }

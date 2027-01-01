@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-27
+updated: 2027-01-01
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 权威在本文件（调度器侧）。client 仓库的同步副本：`agent-flow-client/docs/design/contracts/executor-http-v3.md`（交接件见 `agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以本文件为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-11 按开放问题确认结果澄清 `C-05`、超时错误码、摘要重试与 `downloadUrl`；见 §11.8。2026-12-19 增可选能力 `workspace-files` 与 `C-20`；见 §11.9。2026-12-23 增可选能力 `file-preview-images` 与 `C-21`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。2026-12-29 增 `usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`（`dashboard-stats-v1`，本副本仅最小同步）；见 §11.12。2026-12-29 增通用附件初始资料媒体类型（7 类闭集）与可选能力 `run-input-attachments`（本副本最小同步，端点为加法、不升协议版本）；见 §11.13。
+> 修订：2026-11-12 按 client 评审（`agent-flow-client/docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-11 按开放问题确认结果澄清 `C-05`、超时错误码、摘要重试与 `downloadUrl`；见 §11.8。2026-12-19 增可选能力 `workspace-files` 与 `C-20`；见 §11.9。2026-12-23 增可选能力 `file-preview-images` 与 `C-21`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。2026-12-29 增 `usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`（`dashboard-stats-v1`，本副本仅最小同步）；见 §11.12。2026-12-29 增通用附件初始资料媒体类型（7 类闭集）与可选能力 `run-input-attachments`（本副本最小同步，端点为加法、不升协议版本）；见 §11.13。2027-01-01 增 `TaskRequest.resumePrompt` 可选字段与外部可续跑结果错误码（`external_gateway_auth_failed`/`external_upstream_unavailable`/`external_network_failed`，`status=failed`+`class=runtime`；本副本最小同步，不升协议版本）；见 §11.14。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-10-executor-contract-v2/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -308,6 +308,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
    - `signal_prepare_failed`：信号目录/config/`--check` 预检失败（`class=protocol`）。任务失败，client 继续服务其他任务；
    - `signal_mount_failed`：MCP 信号 server 挂载失败，且在同一 attempt 内用**相同** `mcpServers` 重建一次仍失败（`class=protocol`）。不降级、不回退消息；先传 0 行日志再报结果。
    调度器据 `code` 区分「任务太大」「疑似卡死」与「信号基础设施失败」。
+   - `external_gateway_auth_failed` / `external_upstream_unavailable` / `external_network_failed`（`REQ-0115`，`status=failed`、`class=runtime`）：外部可续跑中断码（含截图类外部模型网关 401 认证失败、上游/限流/5xx、网络层失败）；是否可续跑由调度器/运行编排按码清单判定，未列出的失败与 `prompt_failed` 仍默认终止；不新增 `ResultStatus`/`ErrorClass` 闭集值。
 5. `message` 只要有输出就填（按 `maxResultBytes` 截断，含截断标记不超过上限），空串只表示确实没有输出。`review` 节点的 verdict 只从 `TaskResult.signals` 中的 `review_verdict` 取；服务端不解析 `message`，`message` 只作叙述。client 不解析、不改写 `message`。
 6. 结果只含控制信息：状态、最终消息、停止原因、用量、session、错误类别、signals；不含产物、会话全文、日志、凭据。
 7. 重复上报不要求 `attempt` 一致；以 `taskId` 判定。
@@ -483,6 +484,7 @@ type TaskRequest = {
   resultSignal?: ResultSignalContract; // 加法（C-13）；调度器视为 opaque JSON，纳入 S-05 稳定内容
   confirmation?: ResultSignalContract; // 加法（C-13）；review 额外挂载 confirm 工具，required=false
   resumeSessionId?: string;            // 确认点、超时续跑或回退重跑：存在即 resume 该 session，不新建；缺省即新建 session（含回退重入重置上下文时省略）
+  resumePrompt?: string;               // 加法（REQ-0115）：续跑可选人工提示词；trim 后非空且续跑同一 session 时覆盖发送文本，缺省/空白走既有 task.prompt
 };
 
 // C-13：由编排侧按节点生成；client 只认 version=1，kind ∈ {"review_verdict","confirmation_request"}
@@ -815,6 +817,15 @@ type ArchiveAck = {
 | `V-01` | `EXE-06` 初始资料 `mediaType` 闭集由 4 种图片扩为 7 类：`image/png`、`image/jpeg`、`image/webp`、`image/gif`、`text/markdown`、`application/zip`、`application/octet-stream`；`EXE-07` 的 `Content-Type` 为该 `mediaType`；路径/查询/响应字段形状与既有错误码不变（`EXE-07` 仍返回原始字节，`sizeBytes`/`sha256` 校验不变） |
 | `V-02` | poll 能力头新增可选 token `run-input-attachments`（新 client 固定与 `run-inputs` 一起声明为前缀 `run-inputs,run-input-attachments`，再追加观测能力）；编排侧仅当启动引用的初始资料含非图片时才要求该能力，缺失/未见按产品面 `API-42` 返回 `409 client_unsupported`（`details.capability="run-input-attachments"`）且不建 run；纯图片只要求 `run-inputs`，旧 client 纯图片流程兼容；旧 orchestrator 忽略额外 token；不升协议版本 |
 | `V-03` | 服务端媒体类型判定不信任客户端声明：图片魔数优先；非图片按清洗后扩展名映射（md/markdown→`text/markdown`、zip→`application/zip` 且要求 ZIP 魔数、其他/无扩展名→`application/octet-stream`），名称清洗/去重/长度 ≤120/保留扩展名见 `CMP-run-orchestrator` 规格 §4.15；client 落盘保留服务端清洗名且不放松 `assertInputName`/路径安全/大小与摘要校验；两份 `executor-http-v3` 副本按本节最小同步（D5 全量对账保留为后续开放项） |
+
+### 11.14 2027-01-01 修订（续跑提示词可选字段与外部可续跑结果码，`REQ-0115` 最小同步）
+
+| 编号 | 修订 |
+|---|---|
+| `W-01` | `TaskRequest` 加法新增可选 `resumePrompt?: string`：仅调度器续跑重开任务且人工填写非空提示词时下发；缺省/空串/纯空白视为不含该字段（默认继续语义），非字符串或 trim 后 UTF-8 字节 > 16384 视为非法（client wire/本地请求拒绝，`protocol_error`/`RequestError`）；不改变 `TaskRequest.prompt` 或 `resumeSessionId` 语义 |
+| `W-02` | client 消费语义：`resumeSessionId` 存在且 `resumePrompt` 非空时，发送固定续跑模板（含 task-space 定位与 `[人工续跑提示]`，不含 `[专家]` 块、不重复原 `task.prompt`）；其余情况原样发送 `task.prompt`，既有超时/回退/确认续跑不变；`observation.prompt` 记录实际发送文本；`MAX_PROMPT_BYTES` 同时覆盖最终发送文本 |
+| `W-03` | 外部可续跑中断结果以 `status="failed"` + `error.class="runtime"` + `error.code` ∈ {`external_gateway_auth_failed`,`external_upstream_unavailable`,`external_network_failed`} 表达；`error.message` 保持原错误文本；不新增 `status`/`class` 闭集值，旧 client/旧调度器忽略或按既有 `failed` 终态兼容；未命中清单/未知/无 session 仍终止，分类入口可扩展且默认终止 |
+| `W-04` | 两份 `executor-http-v3` 副本按本节最小同步；D5 全量对账收敛仍为后续开放项（`REQ-0104-OQ3`）；不升协议版本、不新增端点或必须字段 |
 
 ## 12 待定与已接受风险
 

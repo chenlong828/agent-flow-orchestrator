@@ -35,7 +35,7 @@ describe("OpenAPI 契约结构", () => {
     expect(Object.keys(spec.paths)).toHaveLength(72);
     expect(operations).toHaveLength(98);
     expect(spec.info["x-api-count"]).toBe(97);
-    expect(spec.info.version).toBe("0.6.13");
+    expect(spec.info.version).toBe("0.6.14");
   });
 
   test("operation 介绍、schema 说明与 tag 齐全", () => {
@@ -206,13 +206,13 @@ describe("OpenAPI 契约结构", () => {
 
   test("components 完整，所有 $ref 都可解析", () => {
     expect(Object.keys(spec.components.parameters)).toHaveLength(12);
-    expect(Object.keys(spec.components.schemas)).toHaveLength(171);
+    expect(Object.keys(spec.components.schemas)).toHaveLength(174);
     expect(Object.keys(spec.components.responses)).toHaveLength(12);
 
     const refs = [...text.matchAll(/\$ref['"]?\s*:\s*['"]?#\/components\/([^'"]+)['"]?/g)].map(
       (match) => match[1]!,
     );
-    expect(refs.length).toBe(984);
+    expect(refs.length).toBe(991);
     const missing: string[] = [];
     for (const ref of new Set(refs)) {
       let current: any = spec.components;
@@ -358,10 +358,13 @@ describe("运行提示词契约", () => {
       "attempt",
       "state",
       "prompt",
+      "resumePrompt",
       "createdAt",
       "dispatchedAt",
       "finishedAt",
     ]);
+    expect(prompt.properties.resumePrompt.nullable).toBe(true);
+    expect(prompt.properties.resumePrompt.type).toBe("string");
     expect(prompt.properties.state.enum).toEqual(["queued", "dispatched", "done"]);
     expect(prompt.properties.dispatchedAt.nullable).toBe(true);
     expect(prompt.properties.finishedAt.nullable).toBe(true);
@@ -634,5 +637,103 @@ describe("Dashboard 统计契约（API-90）", () => {
     expect(spec.paths["/api/v1/stats/dashboard"].get.responses["400"].$ref).toBe(
       "#/components/responses/BadRequest",
     );
+  });
+});
+
+describe("外部中断、续跑提示词与人工暂停终止契约（REQ-0115）", () => {
+  test("API-45 停止运行：可选 RunCancelRequest、400/409 响应与 pause/terminate 语义", () => {
+    const operation = spec.paths["/api/v1/runs/{id}/cancel"].post;
+    expect(operation["x-api-id"]).toBe("API-45");
+    expect(operation.operationId).toBe("cancelRun");
+    expect(operation["x-component-method"]).toBe("run.cancel");
+    expect(operation.description).toContain("mode=pause");
+    expect(operation.description).toContain("mode=terminate");
+    expect(operation.requestBody.required).toBe(false);
+    expect(operation.requestBody.content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunCancelRequest",
+    );
+    expect(operation.responses["200"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunDetail",
+    );
+    expect(operation.responses["400"].$ref).toBe("#/components/responses/BadRequest");
+    expect(operation.responses["409"].$ref).toBe("#/components/responses/Conflict");
+
+    const request = spec.components.schemas.RunCancelRequest;
+    expect(request.type).toBe("object");
+    expect(request.required).toBeUndefined();
+    expect(Object.keys(request.properties)).toEqual(["mode"]);
+    expect(request.properties.mode.type).toBe("string");
+    expect(request.properties.mode.enum).toEqual(["pause", "terminate"]);
+    expect(request.properties.mode.default).toBe("terminate");
+    expect(request.properties.mode.description).toContain("pause");
+    expect(request.properties.mode.description).toContain("terminate");
+  });
+
+  test("API-54 继续执行：可选 RunResumeRequest、400 响应与提示词/409 语义", () => {
+    const operation = spec.paths["/api/v1/runs/{id}/nodes/{nodeId}/resume"].post;
+    expect(operation["x-api-id"]).toBe("API-54");
+    expect(operation.operationId).toBe("resumeRunNode");
+    expect(operation["x-component-method"]).toBe("run.resumeNode");
+    expect(operation.description).toContain("waiting_resume");
+    expect(operation.description).toContain("16384");
+    expect(operation.description).toContain("external");
+    expect(operation.description).toContain("manual_pause");
+    expect(operation.requestBody.required).toBe(false);
+    expect(operation.requestBody.content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/RunResumeRequest",
+    );
+    expect(operation.responses["400"].$ref).toBe("#/components/responses/BadRequest");
+
+    const request = spec.components.schemas.RunResumeRequest;
+    expect(request.type).toBe("object");
+    expect(request.required).toBeUndefined();
+    expect(Object.keys(request.properties)).toEqual(["prompt"]);
+    expect(request.properties.prompt.type).toBe("string");
+    expect(request.properties.prompt.description).toContain("trim");
+    expect(request.properties.prompt.description).toContain("16384");
+    expect(request.properties.prompt.description).toContain("400");
+  });
+
+  test("RunInterruptKind 与运行/节点/提示词 DTO 新增字段", () => {
+    const kind = spec.components.schemas.RunInterruptKind;
+    expect(kind.type).toBe("string");
+    expect(kind.enum).toEqual(["timeout", "external", "manual_pause"]);
+    expect(kind.description).toContain("waiting_resume");
+
+    const summary = spec.components.schemas.RunSummary;
+    expect(summary.required).toContain("interruptKind");
+    expect(summary.properties.interruptKind.nullable).toBe(true);
+    expect(summary.properties.interruptKind.allOf[0].$ref).toBe(
+      "#/components/schemas/RunInterruptKind",
+    );
+    expect(summary.properties.humanWaitMs.description).toContain("外部");
+    expect(summary.properties.humanWaitMs.description).toContain("人工暂停");
+
+    const node = spec.components.schemas.RunNodeView;
+    expect(node.required).toContain("interruptKind");
+    expect(node.required).toContain("resumeCount");
+    expect(node.properties.interruptKind.nullable).toBe(true);
+    expect(node.properties.interruptKind.allOf[0].$ref).toBe(
+      "#/components/schemas/RunInterruptKind",
+    );
+    expect(node.properties.resumeCount).toMatchObject({
+      type: "integer",
+      minimum: 0,
+      default: 0,
+    });
+    expect(node.properties.error.description).toContain("manual_pause");
+    expect(node.properties.error.description).toContain("external_gateway_auth_failed");
+
+    const error = spec.components.schemas.RunError;
+    for (const code of [
+      "manual_pause",
+      "external_gateway_auth_failed",
+      "external_upstream_unavailable",
+      "external_network_failed",
+    ]) {
+      expect(error.properties.code.description).toContain(code);
+    }
+    expect(spec.components.schemas.RunState.description).toContain("外部可续跑中断");
+    expect(spec.components.schemas.RunNodeState.description).toContain("人工暂停");
   });
 });

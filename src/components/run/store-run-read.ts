@@ -89,6 +89,29 @@ async function listRunInitiators(db: Db, runIds: string[]): Promise<RunInitiator
   );
 }
 
+/** 列表中断原因批量读取：仅 waiting_resume 的 run 取当前节点 interrupt_kind，缺失回退 timeout。 */
+async function listRunInterruptKinds(
+  db: Db,
+  runIds: string[],
+): Promise<{ run_id: string; interrupt_kind: string | null }[]> {
+  if (runIds.length === 0) return [];
+  return db.query<{ run_id: string; interrupt_kind: string | null }>(
+    `select distinct on (r.id) r.id as run_id, n.interrupt_kind
+       from workflow_run r
+       left join run_node n
+         on n.run_id = r.id
+        and n.node_id = r.current_node_id
+        and n.visit = (
+          select max(n2.visit)
+            from run_node n2
+           where n2.run_id = r.id and n2.node_id = r.current_node_id
+        )
+      where r.id = any($1::uuid[]) and r.state = 'waiting_resume'
+      order by r.id`,
+    [runIds],
+  );
+}
+
 /** 耗时派生：按当前页 runIds 批量读取全部 run_node 行（与列表查询次数无关）。 */
 async function listRunTimingNodes(db: Db, runIds: string[]): Promise<RunNodeRow[]> {
   if (runIds.length === 0) return [];
@@ -167,6 +190,7 @@ export function createRunReads() {
 
     listRunInitiators,
     listRuns,
+    listRunInterruptKinds,
     listRunTimingNodes,
     listRunTimingTasks,
     listRunTimingAttempts,

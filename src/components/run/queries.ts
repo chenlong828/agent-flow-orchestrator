@@ -6,6 +6,7 @@ import type { ErrorView } from "./internal.ts";
 import type {
   RunDetail,
   RunInitiatorLink,
+  RunInterruptKind,
   RunNodePromptList,
   RunNodePromptView,
   RunNodeRow,
@@ -19,7 +20,7 @@ import type { RunRuntime } from "./runtime.ts";
 import { advanceAfterResult, applyResult } from "./results.ts";
 import { ensureAbsolutePath } from "./validate.ts";
 import { scheduleInstance } from "./run-queue.ts";
-import { toNodeView, toRunSummary } from "./store.ts";
+import { normalizeInterruptKind, toNodeView, toRunSummary } from "./store.ts";
 import { computeRunTiming } from "./run-timing.ts";
 
 function errorView(value: unknown): ErrorView {
@@ -39,9 +40,10 @@ function detailOf(
   nodes: Parameters<typeof toNodeView>[0][],
   initiator: RunInitiatorLink | undefined,
   timing: RunTiming,
+  interruptKind: RunInterruptKind | null,
 ): RunDetail {
   return {
-    ...toRunSummary(run, initiator, timing),
+    ...toRunSummary(run, initiator, timing, interruptKind),
     graph: graphOf(run.graph_snapshot),
     workspacePath: run.workspace_path,
     taskSpacePath: run.task_space_path,
@@ -51,6 +53,49 @@ function detailOf(
     error: errorView(run.error),
     nodes: nodes.map(toNodeView),
   };
+}
+
+function currentInterruptKind(row: RunRow, nodes: RunNodeRow[]): RunInterruptKind | null {
+  if (row.state !== "waiting_resume") return null;
+  const current = nodes
+    .filter((node) => node.node_id === row.current_node_id)
+    .sort((left, right) => right.visit - left.visit)[0];
+  return normalizeInterruptKind(current?.interrupt_kind ?? null);
+}
+
+/**
+ * 运行级 interruptKind：仅 waiting_resume 派生，旧数据/缺失回退 timeout。
+ * 详情复用已加载 nodes（0 额外查询）；列表仅当本页含 waiting_resume 时固定 1 条批量查询（无 N+1）。
+ */
+async function interruptKindsOf(
+  runtime: RunRuntime,
+  rows: RunRow[],
+  preloadedNodes?: RunNodeRow[],
+): Promise<Map<string, RunInterruptKind | null>> {
+  const kinds = new Map<string, RunInterruptKind | null>();
+  if (preloadedNodes !== undefined) {
+    for (const row of rows) kinds.set(row.id, currentInterruptKind(row, preloadedNodes));
+    return kinds;
+  }
+  const waiting: RunRow[] = [];
+  for (const row of rows) {
+    if (row.state === "waiting_resume") {
+      waiting.push(row);
+      kinds.set(row.id, "timeout");
+    } else {
+      kinds.set(row.id, null);
+    }
+  }
+  if (waiting.length === 0) return kinds;
+  const stored = await runtime.store.listRunInterruptKinds(
+    runtime.deps.db,
+    waiting.map((row) => row.id),
+  );
+  const byId = new Map(stored.map((item) => [item.run_id, item.interrupt_kind]));
+  for (const row of waiting) {
+    kinds.set(row.id, normalizeInterruptKind(byId.get(row.id) ?? null));
+  }
+  return kinds;
 }
 
 /** 一次批量读取本页 run 的触发来源关联，查询次数与页大小无关。 */
@@ -279,7 +324,14 @@ export function createQueries(runtime: RunRuntime) {
       const initiators = await initiatorsOf(runtime, [run.id]);
       const now = runtime.deps.clock.now();
       const timings = await timingsOf(runtime, [run], now, nodes);
-      return detailOf(run, nodes, initiators.get(run.id), timings.get(run.id)!);
+      const interruptKinds = await interruptKindsOf(runtime, [run], nodes);
+      return detailOf(
+        run,
+        nodes,
+        initiators.get(run.id),
+        timings.get(run.id)!,
+        interruptKinds.get(run.id) ?? null,
+      );
     },
 
     async listNodePrompts(input: { runId: string; nodeId: string }): Promise<RunNodePromptList> {
@@ -321,8 +373,14 @@ export function createQueries(runtime: RunRuntime) {
       const now = runtime.deps.clock.now();
       const initiators = await initiatorsOf(runtime, rows.map((row) => row.id));
       const timings = await timingsOf(runtime, rows, now);
+      const interruptKinds = await interruptKindsOf(runtime, rows);
       const items = rows.map((row) =>
-        toRunSummary(row, initiators.get(row.id), timings.get(row.id)!),
+        toRunSummary(
+          row,
+          initiators.get(row.id),
+          timings.get(row.id)!,
+          interruptKinds.get(row.id) ?? null,
+        ),
       );
       return { items, total, limit: page.limit, offset: page.offset };
     },

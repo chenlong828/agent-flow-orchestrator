@@ -53,7 +53,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("9 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("10 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -67,6 +67,7 @@ describe("数据库结构", () => {
       "0007_task_usage.sql",
       "0008_run_input_media_types.sql",
       "0009_harness_proxy.sql",
+      "0010_external_interrupt_resume_and_pause.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(
@@ -197,9 +198,11 @@ describe("数据库结构", () => {
     ]);
 
     const keys = await db.query<{ conname: string; contype: string }>(
+      // PostgreSQL 18 起把 NOT NULL 也登记为 pg_constraint（contype = 'n'）；非空约束已在列信息中断言。
       `select conname, contype
          from pg_constraint
         where conrelid = 'task_usage'::regclass
+          and contype <> 'n'
         order by conname`,
     );
     expect(keys).toEqual([

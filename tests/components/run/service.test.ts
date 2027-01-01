@@ -177,34 +177,40 @@ type FakeSchedulerOptions = {
   lastPollAt?: string | null;
 };
 
+let fakeTaskSequence = 0;
+
 function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
   cancelled: string[];
   cancelledTasks: string[];
+  pausedTasks: string[];
   enqueued: EnqueueInput[];
-  resumed: { taskId: string; sessionId: string }[];
+  resumed: { taskId: string; sessionId: string; resumePrompt?: string }[];
+  markDispatched: (taskId: string) => void;
 } {
-  let counter = 0;
   type FakeTask = {
     state: "queued" | "dispatched" | "done";
     outcome?: TaskSnapshot["outcome"];
     error?: TaskSnapshot["error"];
+    paused?: boolean;
   };
   const tasks = new Map<string, FakeTask>();
   const cancelled: string[] = [];
   const cancelledTasks: string[] = [];
+  const pausedTasks: string[] = [];
   const enqueued: EnqueueInput[] = [];
-  const resumed: { taskId: string; sessionId: string }[] = [];
+  const resumed: { taskId: string; sessionId: string; resumePrompt?: string }[] = [];
   return {
     cancelled,
     cancelledTasks,
+    pausedTasks,
     enqueued,
     resumed,
     enqueue: async (input: EnqueueInput) => {
       enqueued.push(input);
       return {
         taskIds: input.tasks.map(() => {
-          counter += 1;
-          const id = `0191f2f0-9999-7000-8000-${String(counter).padStart(12, "0")}`;
+          fakeTaskSequence += 1;
+          const id = `0191f2f0-9999-7000-8000-${String(fakeTaskSequence).padStart(12, "0")}`;
           tasks.set(id, { state: "queued" });
           return id;
         }),
@@ -227,8 +233,19 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
       }
       return { taskId: result.taskId, accepted: true };
     },
-    resumeTask: async (_clientId: string, taskId: string, sessionId: string) => {
-      resumed.push({ taskId, sessionId });
+    resumeTask: async (
+      _clientId: string,
+      taskId: string,
+      sessionId: string,
+      resumeOptions?: { resumePrompt?: string },
+    ) => {
+      resumed.push({
+        taskId,
+        sessionId,
+        ...(resumeOptions?.resumePrompt === undefined
+          ? {}
+          : { resumePrompt: resumeOptions.resumePrompt }),
+      });
       tasks.set(taskId, { state: "queued" });
       return {
         taskId,
@@ -242,6 +259,10 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
         updatedAt: "",
       };
     },
+    markDispatched: (taskId: string) => {
+      const task = tasks.get(taskId);
+      if (task !== undefined) task.state = "dispatched";
+    },
     inspect: async (taskId: string) => {
       const task = tasks.get(taskId);
       return {
@@ -253,6 +274,7 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
         state: (task?.state ?? "queued") as "queued" | "dispatched" | "done",
         ...(task?.outcome === undefined ? {} : { outcome: task.outcome }),
         ...(task?.error === undefined ? {} : { error: task.error }),
+        paused: task?.paused === true,
         skillSetDigest: "",
         createdAt: "",
         updatedAt: "",
@@ -264,7 +286,36 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
     },
     cancelTasks: async (taskIds: string[]) => {
       cancelledTasks.push(...taskIds);
+      for (const id of taskIds) {
+        const task = tasks.get(id);
+        if (task === undefined) continue;
+        task.paused = false;
+        if (task.state === "queued") {
+          task.state = "done";
+          task.outcome = "cancelled";
+          task.error = undefined;
+        }
+      }
       return { requested: taskIds.length };
+    },
+    pauseTasks: async (taskIds: string[]) => {
+      pausedTasks.push(...taskIds);
+      let requested = 0;
+      for (const id of taskIds) {
+        const task = tasks.get(id);
+        if (task === undefined) continue;
+        if (task.state === "queued") {
+          task.state = "done";
+          task.outcome = "cancelled";
+          task.error = { class: "cancelled", code: "manual_pause", message: "人工暂停" };
+          task.paused = true;
+          requested += 1;
+        } else if (task.state === "dispatched") {
+          task.paused = true;
+          requested += 1;
+        }
+      }
+      return { requested };
     },
     poll: async () => ({ tasks: [], stop: false, cancelInstances: [], nextPollAfterMs: 0 }),
     requestStop: async () => {},
@@ -279,8 +330,10 @@ function fakeScheduler(options: FakeSchedulerOptions = {}): SchedulerHandle & {
   } as unknown as SchedulerHandle & {
     cancelled: string[];
     cancelledTasks: string[];
+    pausedTasks: string[];
     enqueued: EnqueueInput[];
-    resumed: { taskId: string; sessionId: string }[];
+    resumed: { taskId: string; sessionId: string; resumePrompt?: string }[];
+    markDispatched: (taskId: string) => void;
   };
 }
 
@@ -2019,5 +2072,875 @@ describe("回退与重启恢复（REQ-0011）", () => {
     await driveSucceeded(h, first.runId, 2);
     expect((await h.runService.get(first.runId)).state).toBe("done");
     expect((await h.runService.get(second.runId)).state).toBe("running");
+  });
+});
+
+type H = Awaited<ReturnType<typeof makeHarness>>;
+
+async function reportAttempt(
+  h: H,
+  taskId: string,
+  attempt: number,
+  status: TaskResult["status"],
+  message: string,
+  options: {
+    sessionId?: string;
+    error?: TaskResult["error"];
+    signals?: NonNullable<TaskResult["signals"]>;
+  } = {},
+) {
+  await attachLog(h.runService, taskId, undefined, attempt);
+  return h.runService.handleTaskResult(h.clientId, {
+    taskId,
+    attempt,
+    status,
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+    message,
+    truncated: false,
+    stopReason: null,
+    usage: null,
+    ...(options.signals === undefined ? {} : { signals: options.signals }),
+    error:
+      status === "succeeded"
+        ? null
+        : (options.error ?? { class: "runtime", code: status, message }),
+  });
+}
+
+async function startRunAt(h: H, workspace: string, intentMarkdown = "开始"):
+  Promise<{ runId: string; taskId: string }> {
+  const started = await h.runService.start({
+    workflowId: h.workflowId,
+    harnessId: h.harnessId,
+    workspacePath: workspace,
+    intentMarkdown,
+    actor: null,
+  });
+  const taskId = await dispatchedTaskId(h.runService, started.runId);
+  return { runId: started.runId, taskId };
+}
+
+async function startAndReachN2(
+  h: H,
+  workspace: string,
+  intentMarkdown = "外部中断",
+): Promise<{ runId: string; taskId: string }> {
+  const started = await h.runService.start({
+    workflowId: h.workflowId,
+    harnessId: h.harnessId,
+    workspacePath: workspace,
+    intentMarkdown,
+    actor: null,
+  });
+  await driveSucceeded(h, started.runId, 1);
+  const taskId = await dispatchedTaskId(h.runService, started.runId);
+  return { runId: started.runId, taskId };
+}
+
+function externalError(code: string, message = "外部模型服务失败"): NonNullable<TaskResult["error"]> {
+  return { class: "runtime", code, message };
+}
+
+describe("CMP-run-orchestrator 外部可续跑交互与人工暂停（REQ-0115）", () => {
+  test("外部可续跑结果进入 waiting_resume(external)；无 session/未命中清单保持既有终态", async () => {
+    const h = await makeHarness(graphLinear, "/work/ext-route");
+    const target = await startAndReachN2(h, "/work/ext-route");
+    const n2Prompt = h.scheduler.enqueued.at(-1)!.tasks[0]!.prompt;
+    expect(n2Prompt.length).toBeGreaterThan(0);
+
+    const ack = await reportAttempt(h, target.taskId, 1, "failed", "模型网关认证失败", {
+      sessionId: "session-ext",
+      error: externalError("external_gateway_auth_failed", "-32603: turn failed: 401"),
+    });
+    expect(ack).toEqual({ taskId: target.taskId, accepted: true });
+
+    const waiting = await h.runService.get(target.runId);
+    expect(waiting.state).toBe("waiting_resume");
+    expect(waiting.outcome).toBeNull();
+    expect(waiting.finishedAt).toBeNull();
+    expect(waiting.error).toBeNull();
+    expect(waiting.interruptKind).toBe("external");
+    const waitingNode = waiting.nodes.find((node) => node.nodeId === "n2");
+    expect(waitingNode).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "external",
+      taskId: target.taskId,
+      finishedAt: null,
+      resumeCount: 0,
+      error: {
+        code: "external_gateway_auth_failed",
+        message: "-32603: turn failed: 401",
+      },
+    });
+    expect(h.scheduler.resumed).toEqual([]);
+
+    const list = await h.runService.list({
+      states: ["waiting_resume"],
+      page: { limit: 10, offset: 0 },
+    });
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).toMatchObject({
+      runId: target.runId,
+      state: "waiting_resume",
+      interruptKind: "external",
+    });
+
+    // 未命中清单（prompt_failed）即使带 session 也保持既有 failed 终态。
+    const unlisted = await makeHarness(graphLinear, "/work/ext-unlisted");
+    const unlistedTarget = await startAndReachN2(unlisted, "/work/ext-unlisted");
+    await reportAttempt(unlisted, unlistedTarget.taskId, 1, "failed", "内部失败", {
+      sessionId: "session-unlisted",
+      error: { class: "runtime", code: "prompt_failed", message: "内部失败" },
+    });
+    const unlistedDetail = await unlisted.runService.get(unlistedTarget.runId);
+    expect(unlistedDetail.state).toBe("done");
+    expect(unlistedDetail.outcome).toBe("failed");
+    expect(unlistedDetail.interruptKind).toBeNull();
+    expect(unlistedDetail.nodes.find((node) => node.nodeId === "n2")?.state).toBe("failed");
+    expect(unlistedDetail.nodes.find((node) => node.nodeId === "n2")?.error?.code).toBe("prompt_failed");
+
+    // 外部码但无 session：保持既有 failed 终态，不伪造 session。
+    const noSession = await makeHarness(graphLinear, "/work/ext-no-session");
+    const noSessionTarget = await startAndReachN2(noSession, "/work/ext-no-session");
+    await reportAttempt(noSession, noSessionTarget.taskId, 1, "failed", "外部失败无会话", {
+      error: externalError("external_network_failed", "网络失败"),
+    });
+    const noSessionDetail = await noSession.runService.get(noSessionTarget.runId);
+    expect(noSessionDetail.state).toBe("done");
+    expect(noSessionDetail.outcome).toBe("failed");
+    expect(noSessionDetail.nodes.find((node) => node.nodeId === "n2")?.state).toBe("failed");
+    expect(noSessionDetail.nodes.find((node) => node.nodeId === "n2")?.error?.code).toBe(
+      "external_network_failed",
+    );
+
+    // status=failed + error.class=timeout 也归入既有超时可续跑分支。
+    const timeoutClass = await makeHarness(graphLinear, "/work/timeout-class");
+    const timeoutTarget = await startAndReachN2(timeoutClass, "/work/timeout-class");
+    await reportAttempt(timeoutClass, timeoutTarget.taskId, 1, "failed", "超时失败", {
+      sessionId: "session-timeout-class",
+      error: { class: "timeout", code: "idle_timeout", message: "空闲超时" },
+    });
+    const timeoutDetail = await timeoutClass.runService.get(timeoutTarget.runId);
+    expect(timeoutDetail.state).toBe("waiting_resume");
+    expect(timeoutDetail.interruptKind).toBe("timeout");
+    expect(timeoutDetail.nodes.find((node) => node.nodeId === "n2")?.interruptKind).toBe("timeout");
+    expect(timeoutDetail.nodes.find((node) => node.nodeId === "n2")?.error?.code).toBe("idle_timeout");
+  });
+
+  test("续跑提示词校验/归一/下发/幂等/多次续跑与 resumeCount", async () => {
+    const h = await makeHarness(graphLinear, "/work/resume-prompt");
+    const target = await startAndReachN2(h, "/work/resume-prompt");
+    const originalPrompt = h.scheduler.enqueued.at(-1)!.tasks[0]!.prompt;
+
+    await reportAttempt(h, target.taskId, 1, "failed", "外部中断", {
+      sessionId: "session-prompt",
+      error: externalError("external_network_failed"),
+    });
+    const waiting = await h.runService.get(target.runId);
+    expect(waiting.state).toBe("waiting_resume");
+
+    await expect(
+      h.runService.resumeNode({ runId: target.runId, nodeId: "n2", actor: null, prompt: 123 as never }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "prompt", reason: "必须是字符串" },
+    });
+    await expect(
+      h.runService.resumeNode({ runId: target.runId, nodeId: "n2", actor: null, prompt: null as never }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "prompt", reason: "必须是字符串" },
+    });
+    await expect(
+      h.runService.resumeNode({
+        runId: target.runId,
+        nodeId: "n2",
+        actor: null,
+        prompt: "中".repeat(5462),
+      }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "prompt", reason: "不能超过 16384 字节" },
+    });
+    expect(h.scheduler.resumed).toEqual([]);
+    expect((await h.runService.get(target.runId)).state).toBe("waiting_resume");
+
+    const firstResume = await h.runService.resumeNode({
+      runId: target.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "  首轮提示\n第二行  ",
+    });
+    expect(firstResume.state).toBe("running");
+    expect(firstResume.nodes.find((node) => node.nodeId === "n2")).toMatchObject({
+      state: "dispatched",
+      interruptKind: null,
+      resumeCount: 1,
+      taskId: target.taskId,
+    });
+    expect(h.scheduler.resumed).toEqual([
+      { taskId: target.taskId, sessionId: "session-prompt", resumePrompt: "首轮提示\n第二行" },
+    ]);
+    expect(h.scheduler.enqueued.at(-1)!.tasks[0]!.prompt).toBe(originalPrompt);
+
+    // 已派发状态重复续跑幂等：忽略新提示词，不重复重开；非法提示词仍先返回 400。
+    const duplicate = await h.runService.resumeNode({
+      runId: target.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "应被忽略",
+    });
+    expect(duplicate.state).toBe("running");
+    expect(duplicate.nodes.find((node) => node.nodeId === "n2")?.resumeCount).toBe(1);
+    expect(h.scheduler.resumed).toHaveLength(1);
+    await expect(
+      h.runService.resumeNode({
+        runId: target.runId,
+        nodeId: "n2",
+        actor: null,
+        prompt: { text: "非法" } as never,
+      }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "prompt", reason: "必须是字符串" },
+    });
+
+    // 第二次外部中断：空白提示词归一为默认继续（不下发 resumePrompt）。
+    await reportAttempt(h, target.taskId, 2, "failed", "上游不可用", {
+      sessionId: "session-prompt",
+      error: externalError("external_upstream_unavailable"),
+    });
+    expect((await h.runService.get(target.runId)).interruptKind).toBe("external");
+    const secondResume = await h.runService.resumeNode({
+      runId: target.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: " \n\t ",
+    });
+    expect(secondResume.state).toBe("running");
+    expect(secondResume.nodes.find((node) => node.nodeId === "n2")?.resumeCount).toBe(2);
+    expect(h.scheduler.resumed).toHaveLength(2);
+    expect(Object.hasOwn(h.scheduler.resumed[1]!, "resumePrompt")).toBe(false);
+
+    // 第三次外部中断 + 16384 字节边界提示词可接受。
+    await reportAttempt(h, target.taskId, 3, "failed", "网络失败", {
+      sessionId: "session-prompt",
+      error: externalError("external_network_failed"),
+    });
+    const boundaryPrompt = "a".repeat(16384);
+    const thirdResume = await h.runService.resumeNode({
+      runId: target.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: boundaryPrompt,
+    });
+    expect(thirdResume.state).toBe("running");
+    expect(thirdResume.nodes.find((node) => node.nodeId === "n2")?.resumeCount).toBe(3);
+    expect(h.scheduler.resumed[2]).toEqual({
+      taskId: target.taskId,
+      sessionId: "session-prompt",
+      resumePrompt: boundaryPrompt,
+    });
+
+    // 多次续跑后某次为清单外失败：按本次实际结果终态失败，不因之前可续跑放宽。
+    await reportAttempt(h, target.taskId, 4, "failed", "确定性失败", {
+      sessionId: "session-prompt",
+      error: { class: "runtime", code: "prompt_failed", message: "确定性失败" },
+    });
+    const terminal = await h.runService.get(target.runId);
+    expect(terminal.state).toBe("done");
+    expect(terminal.outcome).toBe("failed");
+    expect(terminal.interruptKind).toBeNull();
+    expect(terminal.nodes.find((node) => node.nodeId === "n2")?.error?.code).toBe("prompt_failed");
+  });
+
+  test("人工暂停运行中：waiting_resume(manual_pause)、释放执行位、幂等、迟到 cancelled 与续跑", async () => {
+    const h = await makeHarness(graphLinear, "/work/pause-running");
+    const runA = await startRunAt(h, "/work/pause-running", "甲");
+    h.scheduler.markDispatched(runA.taskId);
+
+    const other = await h.runService.start({
+      workflowId: h.workflowId,
+      harnessId: h.harnessId,
+      workspacePath: "/work/pause-running",
+      intentMarkdown: "丙",
+      actor: null,
+    });
+    expect(other.state).toBe("queued");
+
+    const paused = await h.runService.cancel(runA.runId, "alice", "pause");
+    expect(paused.state).toBe("waiting_resume");
+    expect(paused.outcome).toBeNull();
+    expect(paused.finishedAt).toBeNull();
+    expect(paused.error).toBeNull();
+    expect(paused.interruptKind).toBe("manual_pause");
+    expect(paused.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "manual_pause",
+      taskId: runA.taskId,
+      finishedAt: null,
+      resumeCount: 0,
+      error: { code: "manual_pause", message: "人工暂停（alice）" },
+    });
+    expect(h.scheduler.pausedTasks).toEqual([runA.taskId]);
+    expect(h.scheduler.cancelledTasks).toEqual([]);
+    expect((await h.scheduler.inspect(runA.taskId)).paused).toBe(true);
+
+    // 暂停释放执行位：同工作区下一条 queued run 被选中运行。
+    const selected = await h.runService.get(other.runId);
+    expect(selected.state).toBe("running");
+    expect(selected.nodes.find((node) => node.nodeId === "n1")?.state).toBe("dispatched");
+
+    // 重复暂停 no-op：保留原 actor 原因与任务状态。
+    const repeated = await h.runService.cancel(runA.runId, "bob", "pause");
+    expect(repeated.state).toBe("waiting_resume");
+    expect(repeated.nodes.find((node) => node.nodeId === "n1")?.error?.message).toBe("人工暂停（alice）");
+    expect(h.scheduler.pausedTasks).toEqual([runA.taskId]);
+
+    // 在途任务尚未结算前续跑：task_not_resumable，等待态保持不变。
+    await expect(
+      h.runService.resumeNode({ runId: runA.runId, nodeId: "n1", actor: null }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+    expect((await h.runService.get(runA.runId)).state).toBe("waiting_resume");
+
+    // 迟到 cancelled 结果视为暂停成功：保持 waiting_resume(manual_pause)，补写 session。
+    const cancelledAck = await reportAttempt(h, runA.taskId, 1, "cancelled", "已取消", {
+      sessionId: "session-pause-running",
+      error: { class: "cancelled", code: "manual_pause", message: "人工暂停" },
+    });
+    expect(cancelledAck).toEqual({ taskId: runA.taskId, accepted: true });
+    const afterCancel = await h.runService.get(runA.runId);
+    expect(afterCancel.state).toBe("waiting_resume");
+    expect(afterCancel.outcome).toBeNull();
+    expect(afterCancel.finishedAt).toBeNull();
+    expect(afterCancel.interruptKind).toBe("manual_pause");
+    expect(afterCancel.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "manual_pause",
+      finishedAt: null,
+      error: { code: "manual_pause", message: "人工暂停（alice）" },
+    });
+    const sessionRow = await ctx.db.one<{ session_id: string | null }>(
+      "select session_id from run_node where run_id = $1 and node_id = 'n1' and visit = 1",
+      [runA.runId],
+    );
+    expect(sessionRow?.session_id).toBe("session-pause-running");
+    expect((await h.scheduler.inspect(runA.taskId)).paused).toBe(true);
+
+    // 执行位仍被 other 占用：续跑先排队；other 结束后按持久化提示词重开。
+    const resumedQueued = await h.runService.resumeNode({
+      runId: runA.runId,
+      nodeId: "n1",
+      actor: null,
+      prompt: "继续处理",
+    });
+    expect(resumedQueued.state).toBe("queued");
+    expect(resumedQueued.nodes.find((node) => node.nodeId === "n1")?.state).toBe("queued");
+    expect(h.scheduler.resumed).toEqual([]);
+    const queuedRow = await ctx.db.one<{ resume_prompt: string | null; interrupt_kind: string | null }>(
+      "select resume_prompt, interrupt_kind from run_node where run_id = $1 and node_id = 'n1' and visit = 1",
+      [runA.runId],
+    );
+    expect(queuedRow).toEqual({ resume_prompt: "继续处理", interrupt_kind: "manual_pause" });
+
+    const terminatedOther = await h.runService.cancel(other.runId, "tester");
+    expect(terminatedOther.state).toBe("done");
+    expect(terminatedOther.outcome).toBe("cancelled");
+    const runningA = await h.runService.get(runA.runId);
+    expect(runningA.state).toBe("running");
+    expect(runningA.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "dispatched",
+      interruptKind: null,
+      resumeCount: 1,
+      taskId: runA.taskId,
+    });
+    expect(h.scheduler.resumed).toEqual([
+      { taskId: runA.taskId, sessionId: "session-pause-running", resumePrompt: "继续处理" },
+    ]);
+  });
+
+  test("暂停后迟到结果实际结果优先：succeeded 推进、timeout/external 更新原因、其他失败终态", async () => {
+    // succeeded：清除临时暂停等待并正常推进。
+    const h1 = await makeHarness(graphLinear, "/work/pause-late-succeeded");
+    const r1 = await startRunAt(h1, "/work/pause-late-succeeded");
+    h1.scheduler.markDispatched(r1.taskId);
+    await h1.runService.cancel(r1.runId, "alice", "pause");
+    expect((await h1.runService.get(r1.runId)).state).toBe("waiting_resume");
+    await reportAttempt(h1, r1.taskId, 1, "succeeded", "暂停前已完成", {
+      sessionId: "session-late-succeeded",
+    });
+    const succeeded = await h1.runService.get(r1.runId);
+    expect(succeeded.state).toBe("running");
+    expect(succeeded.outcome).toBeNull();
+    expect(succeeded.interruptKind).toBeNull();
+    expect(succeeded.nodes.find((node) => node.nodeId === "n1")?.state).toBe("succeeded");
+    expect(succeeded.nodes.find((node) => node.nodeId === "n2")?.state).toBe("dispatched");
+    expect(succeeded.nodes.find((node) => node.nodeId === "n1")?.resumeCount).toBe(0);
+
+    // 迟到 external 失败：结果优先，更新 interruptKind/error 并保留 session 供续跑。
+    const h2 = await makeHarness(graphLinear, "/work/pause-late-external");
+    const r2 = await startRunAt(h2, "/work/pause-late-external");
+    h2.scheduler.markDispatched(r2.taskId);
+    await h2.runService.cancel(r2.runId, "alice", "pause");
+    await reportAttempt(h2, r2.taskId, 1, "failed", "外部网络失败", {
+      sessionId: "session-late-external",
+      error: externalError("external_network_failed", "网络失败"),
+    });
+    const external = await h2.runService.get(r2.runId);
+    expect(external.state).toBe("waiting_resume");
+    expect(external.interruptKind).toBe("external");
+    expect(external.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "external",
+      error: { code: "external_network_failed", message: "网络失败" },
+    });
+    const resumedExternal = await h2.runService.resumeNode({
+      runId: r2.runId,
+      nodeId: "n1",
+      actor: null,
+    });
+    expect(resumedExternal.state).toBe("running");
+    expect(h2.scheduler.resumed).toEqual([
+      { taskId: r2.taskId, sessionId: "session-late-external" },
+    ]);
+
+    // 迟到 timeout：更新为 timeout 原因。
+    const h3 = await makeHarness(graphLinear, "/work/pause-late-timeout");
+    const r3 = await startRunAt(h3, "/work/pause-late-timeout");
+    h3.scheduler.markDispatched(r3.taskId);
+    await h3.runService.cancel(r3.runId, "alice", "pause");
+    await reportAttempt(h3, r3.taskId, 1, "timeout", "执行超时", {
+      sessionId: "session-late-timeout",
+      error: { class: "timeout", code: "prompt_timeout", message: "提示超时" },
+    });
+    const timeout = await h3.runService.get(r3.runId);
+    expect(timeout.state).toBe("waiting_resume");
+    expect(timeout.interruptKind).toBe("timeout");
+    expect(timeout.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      interruptKind: "timeout",
+      error: { code: "prompt_timeout", message: "提示超时" },
+    });
+
+    // 迟到非可续跑失败 / 无 session 超时：实际结果终态失败。
+    const h4 = await makeHarness(graphLinear, "/work/pause-late-failed");
+    const r4 = await startRunAt(h4, "/work/pause-late-failed");
+    h4.scheduler.markDispatched(r4.taskId);
+    await h4.runService.cancel(r4.runId, "alice", "pause");
+    await reportAttempt(h4, r4.taskId, 1, "failed", "确定性失败", {
+      sessionId: "session-late-failed",
+      error: { class: "runtime", code: "prompt_failed", message: "确定性失败" },
+    });
+    const failed = await h4.runService.get(r4.runId);
+    expect(failed.state).toBe("done");
+    expect(failed.outcome).toBe("failed");
+    expect(failed.nodes.find((node) => node.nodeId === "n1")?.error?.code).toBe("prompt_failed");
+
+    const h5 = await makeHarness(graphLinear, "/work/pause-late-timeout-nosession");
+    const r5 = await startRunAt(h5, "/work/pause-late-timeout-nosession");
+    h5.scheduler.markDispatched(r5.taskId);
+    await h5.runService.cancel(r5.runId, "alice", "pause");
+    await reportAttempt(h5, r5.taskId, 1, "timeout", "超时无会话", {
+      error: { class: "timeout", code: "timeout", message: "超时无会话" },
+    });
+    const timeoutNoSession = await h5.runService.get(r5.runId);
+    expect(timeoutNoSession.state).toBe("done");
+    expect(timeoutNoSession.outcome).toBe("failed");
+    expect(timeoutNoSession.nodes.find((node) => node.nodeId === "n1")?.state).toBe("failed");
+  });
+
+  test("暂停 no-op 状态矩阵：waiting_resume / waiting_confirm / done 保持原状", async () => {
+    // waiting_resume（外部中断）保持原 interruptKind/error/task。
+    const h1 = await makeHarness(graphLinear, "/work/pause-noop-resume");
+    const r1 = await startAndReachN2(h1, "/work/pause-noop-resume");
+    await reportAttempt(h1, r1.taskId, 1, "failed", "外部中断", {
+      sessionId: "session-noop",
+      error: externalError("external_gateway_auth_failed", "认证失败"),
+    });
+    const pausedWaiting = await h1.runService.cancel(r1.runId, "bob", "pause");
+    expect(pausedWaiting.state).toBe("waiting_resume");
+    expect(pausedWaiting.interruptKind).toBe("external");
+    expect(pausedWaiting.nodes.find((node) => node.nodeId === "n2")).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "external",
+      taskId: r1.taskId,
+      error: { code: "external_gateway_auth_failed", message: "认证失败" },
+    });
+    expect(h1.scheduler.pausedTasks).toEqual([]);
+
+    // waiting_confirm（确认点）保持确认请求/verdict/session。
+    const h2 = await makeHarness(graphLinear, "/work/pause-noop-confirm");
+    const r2 = await startAndReachN2(h2, "/work/pause-noop-confirm");
+    await reportAttempt(h2, r2.taskId, 1, "succeeded", "需要确认", {
+      sessionId: "session-confirm-noop",
+      signals: [{
+        seq: 1,
+        at: "2026-11-18T00:00:00.000Z",
+        kind: "confirmation_request",
+        data: { question: "是否继续？" },
+      }],
+    });
+    const beforeConfirm = await h2.runService.get(r2.runId);
+    expect(beforeConfirm.state).toBe("waiting_confirm");
+    const pausedConfirm = await h2.runService.cancel(r2.runId, "bob", "pause");
+    expect(pausedConfirm.state).toBe("waiting_confirm");
+    expect(pausedConfirm.nodes.find((node) => node.nodeId === "n2")).toMatchObject({
+      state: "waiting_confirm",
+      verdict: { kind: "confirmation_request", question: "是否继续？" },
+      taskId: r2.taskId,
+    });
+    expect(h2.scheduler.pausedTasks).toEqual([]);
+    const decided = await h2.runService.decide({
+      runId: r2.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: "继续",
+      actor: null,
+    });
+    expect(decided.state).toBe("running");
+
+    // done 幂等 no-op。
+    const doneRun = await makeHarness(graphLinear, "/work/pause-noop-done");
+    const startedDone = await doneRun.runService.start({
+      workflowId: doneRun.workflowId,
+      harnessId: doneRun.harnessId,
+      workspacePath: "/work/pause-noop-done",
+      intentMarkdown: "完成",
+      actor: null,
+    });
+    await driveSucceeded(doneRun, startedDone.runId, 3);
+    expect((await doneRun.runService.get(startedDone.runId)).state).toBe("done");
+    const pausedDone = await doneRun.runService.cancel(startedDone.runId, "bob", "pause");
+    expect(pausedDone.state).toBe("done");
+    expect(pausedDone.outcome).toBe("succeeded");
+    expect(doneRun.scheduler.pausedTasks).toEqual([]);
+  });
+
+  test("暂停 queued：无任务 409；续跑排队窗口撤回；确认答复排队退回 waiting_confirm", async () => {
+    // queued 且当前节点无 task：409 pause_not_supported，不改状态。
+    const h1 = await makeHarness(graphLinear, "/work/pause-queued-empty");
+    await startRunAt(h1, "/work/pause-queued-empty", "甲");
+    const second = await h1.runService.start({
+      workflowId: h1.workflowId,
+      harnessId: h1.harnessId,
+      workspacePath: "/work/pause-queued-empty",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    expect(second.state).toBe("queued");
+    expect(second.nodes[0]).toMatchObject({ state: "queued", taskId: null });
+    await expect(
+      h1.runService.cancel(second.runId, "alice", "pause"),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "pause_not_supported" } });
+    const stillQueued = await h1.runService.get(second.runId);
+    expect(stillQueued.state).toBe("queued");
+    expect(stillQueued.nodes[0]).toMatchObject({ state: "queued", taskId: null });
+    expect(h1.scheduler.pausedTasks).toEqual([]);
+    const terminated = await h1.runService.cancel(second.runId, "alice", "terminate");
+    expect(terminated.state).toBe("done");
+    expect(terminated.outcome).toBe("cancelled");
+
+    // 续跑排队窗口撤回：恢复原 interruptKind/error，丢弃待下发提示词，续跑次数不增。
+    const h2 = await makeHarness(graphLinear, "/work/pause-queued-resume");
+    const runA = await startAndReachN2(h2, "/work/pause-queued-resume");
+    await reportAttempt(h2, runA.taskId, 1, "timeout", "超时", {
+      sessionId: "session-queued",
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+    expect((await h2.runService.get(runA.runId)).state).toBe("waiting_resume");
+    const runB = await h2.runService.start({
+      workflowId: h2.workflowId,
+      harnessId: h2.harnessId,
+      workspacePath: "/work/pause-queued-resume",
+      intentMarkdown: "乙",
+      actor: null,
+    });
+    expect(runB.state).toBe("running");
+
+    const queuedResume = await h2.runService.resumeNode({
+      runId: runA.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "待下发提示",
+    });
+    expect(queuedResume.state).toBe("queued");
+    expect(queuedResume.nodes.find((node) => node.nodeId === "n2")?.state).toBe("queued");
+    expect(h2.scheduler.resumed).toEqual([]);
+    const queuedBefore = await ctx.db.one<{
+      resume_prompt: string | null;
+      interrupt_kind: string | null;
+      state: string;
+    }>(
+      "select state, interrupt_kind, resume_prompt from run_node where run_id = $1 and node_id = 'n2' and visit = 1",
+      [runA.runId],
+    );
+    expect(queuedBefore).toEqual({
+      state: "queued",
+      interrupt_kind: "timeout",
+      resume_prompt: "待下发提示",
+    });
+    await expect(
+      h2.runService.resumeNode({
+        runId: runA.runId,
+        nodeId: "n2",
+        actor: null,
+        prompt: 42 as never,
+      }),
+    ).rejects.toMatchObject({ code: "validation_error", details: { field: "prompt" } });
+    const duplicateQueued = await h2.runService.resumeNode({
+      runId: runA.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "覆盖尝试",
+    });
+    expect(duplicateQueued.state).toBe("queued");
+    const unchangedPrompt = await ctx.db.one<{ resume_prompt: string | null }>(
+      "select resume_prompt from run_node where run_id = $1 and node_id = 'n2' and visit = 1",
+      [runA.runId],
+    );
+    expect(unchangedPrompt?.resume_prompt).toBe("待下发提示");
+
+    const withdrawn = await h2.runService.cancel(runA.runId, "carol", "pause");
+    expect(withdrawn.state).toBe("waiting_resume");
+    expect(withdrawn.interruptKind).toBe("timeout");
+    expect(withdrawn.nodes.find((node) => node.nodeId === "n2")).toMatchObject({
+      state: "waiting_resume",
+      interruptKind: "timeout",
+      taskId: runA.taskId,
+      finishedAt: null,
+      resumeCount: 0,
+      error: { code: "timeout", message: "超时" },
+    });
+    const withdrawnRow = await ctx.db.one<{
+      resume_prompt: string | null;
+      interrupt_kind: string | null;
+      task_id: string | null;
+    }>(
+      "select task_id, interrupt_kind, resume_prompt from run_node where run_id = $1 and node_id = 'n2' and visit = 1",
+      [runA.runId],
+    );
+    expect(withdrawnRow).toEqual({
+      task_id: runA.taskId,
+      interrupt_kind: "timeout",
+      resume_prompt: null,
+    });
+    expect(h2.scheduler.pausedTasks).toEqual([]);
+    expect(h2.scheduler.resumed).toEqual([]);
+    expect((await h2.runService.get(runB.runId)).state).toBe("running");
+
+    const resumedAgain = await h2.runService.resumeNode({
+      runId: runA.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "新提示",
+    });
+    expect(resumedAgain.state).toBe("queued");
+    const terminatedB = await h2.runService.cancel(runB.runId, "tester");
+    expect(terminatedB.state).toBe("done");
+    expect(terminatedB.outcome).toBe("cancelled");
+    const resumedRunning = await h2.runService.get(runA.runId);
+    expect(resumedRunning.state).toBe("running");
+    expect(resumedRunning.nodes.find((node) => node.nodeId === "n2")?.resumeCount).toBe(1);
+    expect(h2.scheduler.resumed).toEqual([
+      { taskId: runA.taskId, sessionId: "session-queued", resumePrompt: "新提示" },
+    ]);
+
+    // 确认答复排队：暂停退回 waiting_confirm，丢弃待派发答复但保留确认问题与会话。
+    const h3 = await makeHarness(graphLinear, "/work/pause-queued-confirm");
+    const confirmRun = await startAndReachN2(h3, "/work/pause-queued-confirm");
+    await reportAttempt(h3, confirmRun.taskId, 1, "succeeded", "需要确认", {
+      sessionId: "session-confirm-queued",
+      signals: [{
+        seq: 1,
+        at: "2026-11-18T00:00:00.000Z",
+        kind: "confirmation_request",
+        data: { question: "是否修改？" },
+      }],
+    });
+    expect((await h3.runService.get(confirmRun.runId)).state).toBe("waiting_confirm");
+    const busy = await h3.runService.start({
+      workflowId: h3.workflowId,
+      harnessId: h3.harnessId,
+      workspacePath: "/work/pause-queued-confirm",
+      intentMarkdown: "占用",
+      actor: null,
+    });
+    expect(busy.state).toBe("running");
+    const queuedAnswer = await h3.runService.decide({
+      runId: confirmRun.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: "允许",
+      actor: null,
+    });
+    expect(queuedAnswer.state).toBe("queued");
+    const answerRow = await ctx.db.one<{ pending_answer: unknown; session_id: string | null; verdict: unknown }>(
+      "select pending_answer, session_id, verdict from run_node where run_id = $1 and node_id = 'n2' and visit = 1",
+      [confirmRun.runId],
+    );
+    expect(answerRow?.pending_answer).not.toBeNull();
+    expect(answerRow?.session_id).toBe("session-confirm-queued");
+    expect(answerRow?.verdict).toMatchObject({ kind: "confirmation_request", question: "是否修改？" });
+    const enqueuedBeforePause = h3.scheduler.enqueued.length;
+
+    const reverted = await h3.runService.cancel(confirmRun.runId, "dave", "pause");
+    expect(reverted.state).toBe("waiting_confirm");
+    expect(reverted.nodes.find((node) => node.nodeId === "n2")).toMatchObject({
+      state: "waiting_confirm",
+      taskId: confirmRun.taskId,
+      verdict: { kind: "confirmation_request", question: "是否修改？" },
+    });
+    const revertedRow = await ctx.db.one<{
+      pending_answer: unknown;
+      verdict: unknown;
+      session_id: string | null;
+      task_id: string | null;
+      interrupt_kind: string | null;
+      resume_prompt: string | null;
+    }>(
+      `select pending_answer, verdict, session_id, task_id, interrupt_kind, resume_prompt
+         from run_node where run_id = $1 and node_id = 'n2' and visit = 1`,
+      [confirmRun.runId],
+    );
+    expect(revertedRow).toEqual({
+      pending_answer: null,
+      verdict: { kind: "confirmation_request", question: "是否修改？" },
+      session_id: "session-confirm-queued",
+      task_id: confirmRun.taskId,
+      interrupt_kind: null,
+      resume_prompt: null,
+    });
+    expect(h3.scheduler.enqueued).toHaveLength(enqueuedBeforePause);
+    expect(h3.scheduler.pausedTasks).toEqual([]);
+
+    const decidedAgain = await h3.runService.decide({
+      runId: confirmRun.runId,
+      nodeId: "n2",
+      decision: "pass",
+      comment: "允许",
+      actor: null,
+    });
+    expect(decidedAgain.state).toBe("queued");
+    await h3.runService.cancel(busy.runId, "tester");
+    const dispatchedConfirm = await h3.runService.get(confirmRun.runId);
+    expect(dispatchedConfirm.state).toBe("running");
+    const newTask = h3.scheduler.enqueued.at(-1)!.tasks[0]!;
+    expect(newTask.resumeSessionId).toBe("session-confirm-queued");
+    expect(newTask.prompt).toContain("[人工确认]");
+    expect(newTask.prompt).toContain("允许");
+  });
+
+  test("暂停无会话：保持 waiting_resume、resume 409 session_missing、可彻底终止", async () => {
+    const h = await makeHarness(graphLinear, "/work/pause-no-session");
+    const target = await startRunAt(h, "/work/pause-no-session");
+    h.scheduler.markDispatched(target.taskId);
+    await h.runService.cancel(target.runId, "alice", "pause");
+    const ack = await reportAttempt(h, target.taskId, 1, "cancelled", "已取消", {
+      error: { class: "cancelled", code: "manual_pause", message: "人工暂停" },
+    });
+    expect(ack.accepted).toBe(true);
+    const waiting = await h.runService.get(target.runId);
+    expect(waiting.state).toBe("waiting_resume");
+    expect(waiting.interruptKind).toBe("manual_pause");
+    expect(waiting.nodes.find((node) => node.nodeId === "n1")?.finishedAt).toBeNull();
+    const nodeRow = await ctx.db.one<{ session_id: string | null }>(
+      "select session_id from run_node where run_id = $1 and node_id = 'n1' and visit = 1",
+      [target.runId],
+    );
+    expect(nodeRow?.session_id).toBeNull();
+
+    await expect(
+      h.runService.resumeNode({ runId: target.runId, nodeId: "n1", actor: null }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "session_missing" } });
+    expect((await h.runService.get(target.runId)).state).toBe("waiting_resume");
+
+    const terminated = await h.runService.cancel(target.runId, "alice", "terminate");
+    expect(terminated.state).toBe("done");
+    expect(terminated.outcome).toBe("cancelled");
+    expect(terminated.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "failed",
+      error: { code: "cancelled", message: "运行已取消" },
+    });
+  });
+
+  test("彻底终止覆盖暂停意图、幂等与重启恢复不自动续跑/终止", async () => {
+    // 先暂停（已收到迟到 cancelled 并保留暂停标记），再彻底终止必须清掉暂停意图。
+    const h = await makeHarness(graphLinear, "/work/terminate-over-pause");
+    const target = await startRunAt(h, "/work/terminate-over-pause");
+    h.scheduler.markDispatched(target.taskId);
+    await h.runService.cancel(target.runId, "eve", "pause");
+    await reportAttempt(h, target.taskId, 1, "cancelled", "已取消", {
+      sessionId: "session-stop",
+      error: { class: "cancelled", code: "manual_pause", message: "人工暂停" },
+    });
+    expect((await h.scheduler.inspect(target.taskId)).paused).toBe(true);
+    const terminated = await h.runService.cancel(target.runId, "frank", "terminate");
+    expect(terminated.state).toBe("done");
+    expect(terminated.outcome).toBe("cancelled");
+    expect(terminated.nodes.find((node) => node.nodeId === "n1")).toMatchObject({
+      state: "failed",
+      error: { code: "cancelled", message: "运行已取消" },
+    });
+    expect(h.scheduler.cancelledTasks).toContain(target.taskId);
+    expect((await h.scheduler.inspect(target.taskId)).paused).toBe(false);
+    // 先终止后暂停：done 上 no-op。
+    const pausedAfterDone = await h.runService.cancel(target.runId, "frank", "pause");
+    expect(pausedAfterDone.state).toBe("done");
+    expect(pausedAfterDone.outcome).toBe("cancelled");
+    // 再终止幂等。
+    const repeatedTerminate = await h.runService.cancel(target.runId, "frank", "terminate");
+    expect(repeatedTerminate.state).toBe("done");
+    expect(repeatedTerminate.outcome).toBe("cancelled");
+    await expect(
+      h.runService.resumeNode({ runId: target.runId, nodeId: "n1", actor: null }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "node_not_waiting_resume" } });
+
+    // 重启恢复：waiting_resume 保持不变，不自动续跑/不自动终止。
+    const h2 = await makeHarness(graphLinear, "/work/restart-waiting");
+    const waiting = await startAndReachN2(h2, "/work/restart-waiting");
+    await reportAttempt(h2, waiting.taskId, 1, "failed", "外部中断", {
+      sessionId: "session-restart-waiting",
+      error: externalError("external_upstream_unavailable"),
+    });
+    expect((await h2.runService.get(waiting.runId)).state).toBe("waiting_resume");
+    await h2.runService.resumePending();
+    const stillWaiting = await h2.runService.get(waiting.runId);
+    expect(stillWaiting.state).toBe("waiting_resume");
+    expect(stillWaiting.interruptKind).toBe("external");
+    expect(h2.scheduler.resumed).toEqual([]);
+    expect(h2.scheduler.cancelledTasks).toEqual([]);
+
+    // 重启恢复：续跑排队提示词持久化，执行位释放后按原提示词重开。
+    const h3 = await makeHarness(graphLinear, "/work/restart-queued");
+    const queuedRun = await startAndReachN2(h3, "/work/restart-queued");
+    await reportAttempt(h3, queuedRun.taskId, 1, "timeout", "超时", {
+      sessionId: "session-restart-queued",
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+    const busy = await h3.runService.start({
+      workflowId: h3.workflowId,
+      harnessId: h3.harnessId,
+      workspacePath: "/work/restart-queued",
+      intentMarkdown: "占用",
+      actor: null,
+    });
+    const queued = await h3.runService.resumeNode({
+      runId: queuedRun.runId,
+      nodeId: "n2",
+      actor: null,
+      prompt: "重启提示",
+    });
+    expect(queued.state).toBe("queued");
+    await h3.runService.resumePending();
+    expect((await h3.runService.get(queuedRun.runId)).state).toBe("queued");
+    expect(h3.scheduler.resumed).toEqual([]);
+    const stoppedBusy = await h3.runService.cancel(busy.runId, "tester");
+    expect(stoppedBusy.state).toBe("done");
+    expect(stoppedBusy.outcome).toBe("cancelled");
+    const resumed = await h3.runService.get(queuedRun.runId);
+    expect(resumed.state).toBe("running");
+    expect(resumed.nodes.find((node) => node.nodeId === "n2")?.resumeCount).toBe(1);
+    expect(h3.scheduler.resumed).toEqual([
+      { taskId: queuedRun.taskId, sessionId: "session-restart-queued", resumePrompt: "重启提示" },
+    ]);
   });
 });

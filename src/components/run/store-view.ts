@@ -1,4 +1,5 @@
 import { toIso, toIsoOrNull } from "../../core/kernel/index.ts";
+import { RUN_INTERRUPT_KINDS, type RunInterruptKind } from "../scheduler/index.ts";
 import { intentPreviewOf } from "./intent-preview.ts";
 import type {
   RunInitiatorLink,
@@ -19,6 +20,13 @@ function nameOrNull(value: string | null | undefined): string | null {
   return value === undefined || value === null || value === "" ? null : value;
 }
 
+/** 中断原因归一：未知/旧数据缺失回退 timeout，保证 waiting_resume 对外始终有可展示原因。 */
+export function normalizeInterruptKind(value: unknown): RunInterruptKind {
+  return typeof value === "string" && (RUN_INTERRUPT_KINDS as readonly string[]).includes(value)
+    ? (value as RunInterruptKind)
+    : "timeout";
+}
+
 /** 发起方只读判定：trigger_execution 关联或 created_by='trigger' → trigger；非空 actor → manual；否则 unknown。 */
 function initiatorTypeOf(actor: string | null, linked: boolean): RunInitiatorType {
   if (linked || actor === "trigger") return "trigger";
@@ -31,6 +39,7 @@ export function toRunSummary(
   row: RunRow,
   initiator: RunInitiatorLink | undefined,
   timing: RunTiming,
+  interruptKind: RunInterruptKind | null,
 ): RunSummary {
   const actor = row.created_by ?? null;
   return {
@@ -44,6 +53,7 @@ export function toRunSummary(
     instanceId: row.instance_id,
     state: row.state,
     outcome: row.outcome,
+    interruptKind,
     currentNodeId: row.current_node_id,
     archiveState: row.archive_state,
     hidden: row.hidden,
@@ -70,6 +80,8 @@ export function toNodeView(row: RunNodeRow): RunNodeView {
     nodeType: row.node_type,
     visit: row.visit,
     state: row.state,
+    interruptKind: row.state === "waiting_resume" ? normalizeInterruptKind(row.interrupt_kind) : null,
+    resumeCount: row.resume_count,
     taskId: row.task_id,
     verdict: parseJson(row.verdict),
     enterReason: parseJson(row.enter_reason),

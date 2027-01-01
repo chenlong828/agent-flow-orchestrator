@@ -4,7 +4,7 @@ import {
   toIso,
   toIsoOrNull,
 } from "../../core/kernel/index.ts";
-import { createCancelHandler, createTaskCancelHandler } from "./control.ts";
+import { createCancelHandler, createTaskCancelHandler, createTaskPauseHandler } from "./control.ts";
 import type { SchedulerDeps } from "./deps.ts";
 import { createEnqueueHandler } from "./enqueue.ts";
 import { snapshot } from "./mappers.ts";
@@ -33,6 +33,7 @@ function promptView(row: TaskRow): TaskPromptView {
     attempt: row.attempt,
     state: row.state,
     prompt: row.prompt,
+    resumePrompt: row.resume_prompt,
     createdAt: toIso(row.created_at),
     dispatchedAt: toIsoOrNull(row.dispatched_at),
     finishedAt: toIsoOrNull(row.finished_at),
@@ -53,6 +54,7 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
     requestStop: async (clientId) => tracker.requestStop(ensureClientId(clientId)),
     cancelInstances: createCancelHandler(deps, store, waiters.notifyAll),
     cancelTasks: createTaskCancelHandler(deps, store, waiters.notifyAll),
+    pauseTasks: createTaskPauseHandler(deps, store, waiters.notifyAll),
     inspect: async (taskId): Promise<TaskSnapshot> => {
       const row = await store.findById(ensureUuid(taskId, "taskId"));
       if (row === null) throw new TaskNotFoundError(taskId);

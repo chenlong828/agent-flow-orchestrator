@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: AgentFlow B1+B3+B4 编排服务 API
-  version: 0.6.13
+  version: 0.6.14
   description: |
     AgentFlow B1+B3+B4 控制面的 HTTP JSON 契约，覆盖 Harness、工具、Skill、专家、
     工作流定义、工作流整体包、运行编排、预定义任务与触发器绑定、Dashboard 只读统计、引用页与健康检查。业务端点统一以 `/api/v1` 为前缀，`/healthz` 不参与版本。
@@ -2134,16 +2134,27 @@ paths:
       operationId: cancelRun
       x-api-id: API-45
       x-component-method: run.cancel
-      description: 取消运行；只对目标运行的任务发起任务级取消，不影响同工作区其他运行；重复取消幂等，已结束的运行原样返回。
+      description: "停止运行。`mode=pause` 为暂停等待恢复：仅人主动选择，保留任务与会话，运行进入 `waiting_resume`（按状态矩阵执行、幂等，不自动续跑，不影响同工作区其他运行，暂停后释放工作区执行位）；`mode=terminate` 或缺省为彻底终止：保持既有终态取消语义（运行 `done(cancelled)`，节点 `failed` 且错误码 `cancelled`，不可续跑）。重复调用与已结束运行均幂等返回当前详情；参数非法返回 400，运行不存在返回 404。"
+      requestBody:
+        required: false
+        description: 可选停止方式；空体、无 Content-Type、{} 或省略 mode 按 terminate 处理，兼容旧调用。
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RunCancelRequest"
       responses:
         '200':
-          description: 取消后的运行详情。
+          description: 停止后的运行详情。
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/RunDetail"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
         '404':
           "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
         '500':
           "$ref": "#/components/responses/InternalError"
         '503':
@@ -2194,11 +2205,18 @@ paths:
     post:
       tags:
       - Run
-      summary: API-54 继续执行超时节点
+      summary: API-54 继续执行可续跑节点
       operationId: resumeRunNode
       x-api-id: API-54
       x-component-method: run.resumeNode
-      description: "仅 `waiting_resume` 节点可调用：节点进入 `queued`，取得工作区执行位后再把同一任务的已超时 attempt 重开为下一 attempt，并写入节点回传的 `sessionId`，client 用 `session/resume` 继续。空闲且无更高优先级时可能立即重开；同一任务、同一节点 visit 不变；重复调用幂等（已排队/已派发返回当前详情），非等待状态返回 409 `invalid_state`。"
+      description: "仅 `waiting_resume` 节点可调用，支持执行超时、外部可续跑中断（`external_*`）与人工暂停（`manual_pause`）三类中断：节点进入 `queued`，取得工作区执行位后再把同一任务的上一 attempt 重开为下一 attempt，并沿用节点回传的 `sessionId`，client 用 `session/resume` 继续。请求体可选 `{prompt?}`：trim 后为空或不传表示默认继续（沿用原任务提示词）；非空字符串持久化为 `resumePrompt` 并随任务下发（≤16384 UTF-8 字节）；非字符串或超长返回 400 `validation_error`（field=`prompt`），且校验先于幂等/状态检查。空闲且无更高优先级时可能立即重开；同一任务、同一节点 visit 不变，`prompt` 不改写原 `task.prompt`，续跑次数递增；重复调用幂等（已排队/已派发返回当前详情并忽略新提示词）。非等待状态返回 409 `invalid_state`，原因包括 `node_not_waiting_resume`/`task_missing`/`session_missing`/`task_not_resumable`/`harness_missing`/`instance_not_dispatchable`。"
+      requestBody:
+        required: false
+        description: 可选续跑提示词；空体、无 Content-Type、{} 或省略 prompt 均合法（默认继续）。
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RunResumeRequest"
       responses:
         '200':
           description: 续跑后的运行详情。
@@ -2206,6 +2224,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/RunDetail"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
         '404':
           "$ref": "#/components/responses/NotFound"
         '409':
@@ -5921,7 +5941,7 @@ components:
       - waiting_confirm
       - waiting_resume
       - done
-      description: 运行状态闭集。
+      description: 运行状态闭集；`waiting_resume` 表示当前节点因执行超时、外部可续跑中断或人工暂停进入中断等待继续（不占用工作区执行位，等待人续跑或彻底终止）。
     RunOutcome:
       type: string
       enum:
@@ -5939,7 +5959,7 @@ components:
       - succeeded
       - rejected
       - failed
-      description: 节点编排状态闭集；任务生命周期与 attempt 以调度器为准。
+      description: 节点编排状态闭集；`waiting_resume` 包含执行超时、外部可续跑中断与人工暂停三类中断等待继续；任务生命周期与 attempt 以调度器为准。
     RunArchiveState:
       type: string
       enum:
@@ -5956,7 +5976,7 @@ components:
       properties:
         code:
           type: string
-          description: 错误码，例如 `cancelled`、`visit_limit_exceeded`、`verdict_invalid`。
+          description: 错误码，例如 `cancelled`、`manual_pause`、`external_gateway_auth_failed`、`external_upstream_unavailable`、`external_network_failed`、`visit_limit_exceeded`、`verdict_invalid`。
         message:
           type: string
           description: 面向排障的错误说明。
@@ -6056,8 +6076,33 @@ components:
           format: uuid
           description: 新建运行 ID（UUIDv7）。
       description: 启动运行响应；详情通过 GET /runs/{id} 获取。
+    RunInterruptKind:
+      type: string
+      enum:
+      - timeout
+      - external
+      - manual_pause
+      description: "`waiting_resume` 的中断原因：`timeout`=执行超时，`external`=外部模型服务/网络中断，`manual_pause`=人工暂停。旧数据缺失时按 `timeout` 兼容；仅 `state=waiting_resume` 时非 null，其他状态为 null。"
+    RunCancelRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+          - pause
+          - terminate
+          default: terminate
+          description: "停止方式：`pause`=暂停等待恢复（保留任务与会话，运行进入 `waiting_resume`，仅人主动选择，按状态矩阵幂等，不影响同工作区其他运行）；`terminate` 或缺省=彻底终止为 `cancelled` 终态。"
+      description: 停止运行的可选请求体；空体、无 Content-Type、{} 或省略 `mode` 时按 `terminate`（既有彻底终止行为）处理。
+    RunResumeRequest:
+      type: object
+      properties:
+        prompt:
+          type: string
+          description: "可选续跑提示词：会先 `trim()`，空串/纯空白等同缺省（默认继续，沿用原任务提示词）；非空值 trim 后不得超过 16384 UTF-8 字节，否则 400 `validation_error`（field=`prompt`）；非字符串同样 400。"
+      description: 续跑节点等待状态的可选请求体；空体、无 Content-Type、{} 或省略 `prompt` 均表示默认继续（不携带提示词）。
     RunNodePrompt:
-      description: 节点一次实际下发的提示词；prompt 是 task.prompt 原文。
+      description: 节点一次实际下发的提示词；prompt 是 task.prompt 原文，resumePrompt 是当前任务最近一次续跑提示词（空/缺省为 null）。
       type: object
       required:
       - visit
@@ -6065,6 +6110,7 @@ components:
       - attempt
       - state
       - prompt
+      - resumePrompt
       - createdAt
       - dispatchedAt
       - finishedAt
@@ -6080,7 +6126,7 @@ components:
         attempt:
           type: integer
           minimum: 1
-          description: 当前尝试序号；超时续跑递增，prompt 不变。
+          description: 当前尝试序号；续跑重开时递增，prompt 仍是原 task.prompt 不变。
         state:
           type: string
           enum:
@@ -6090,7 +6136,11 @@ components:
           description: 调度器视角的任务状态。
         prompt:
           type: string
-          description: 下发时的 prompt 原文，不重新组装、不截断。
+          description: 下发时的原任务 prompt 原文（task.prompt），不重新组装、不截断，不因续跑提示词而改写。
+        resumePrompt:
+          type: string
+          nullable: true
+          description: 当前任务最近一次续跑提示词（task.resume_prompt，已归一化）；未填写或默认继续为 null。
         createdAt:
           type: string
           format: date-time
@@ -6129,6 +6179,8 @@ components:
       - nodeType
       - visit
       - state
+      - interruptKind
+      - resumeCount
       - taskId
       - verdict
       - message
@@ -6157,6 +6209,16 @@ components:
           description: 该节点的第几轮执行。
         state:
           "$ref": "#/components/schemas/RunNodeState"
+        interruptKind:
+          allOf:
+          - "$ref": "#/components/schemas/RunInterruptKind"
+          nullable: true
+          description: 节点中断原因；仅节点 `state=waiting_resume` 时非 null（旧数据/缺失回退 `timeout`），其他状态为 null。
+        resumeCount:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 该节点 visit 内已成功重开的续跑次数（≥0；旧数据/缺失按 0）；确认答复新任务、回退重入新 visit、未回报重发 requeue 不计入。
         taskId:
           type: string
           format: uuid
@@ -6174,7 +6236,7 @@ components:
           allOf:
           - "$ref": "#/components/schemas/RunError"
           nullable: true
-          description: 节点错误。
+          description: 节点错误；等待继续时错误码为超时码、`external_gateway_auth_failed`/`external_upstream_unavailable`/`external_network_failed` 或 `manual_pause`。
         expertName:
           type: string
           nullable: true
@@ -6203,6 +6265,7 @@ components:
       - instanceId
       - state
       - outcome
+      - interruptKind
       - currentNodeId
       - archiveState
       - hidden
@@ -6257,6 +6320,11 @@ components:
           - "$ref": "#/components/schemas/RunOutcome"
           nullable: true
           description: 终态结果；未结束为 null。
+        interruptKind:
+          allOf:
+          - "$ref": "#/components/schemas/RunInterruptKind"
+          nullable: true
+          description: 运行中断原因；仅 `state=waiting_resume` 时取当前节点中断原因（旧数据/缺失回退 `timeout`），其他状态为 null。
         currentNodeId:
           type: string
           nullable: true
@@ -6326,7 +6394,7 @@ components:
           type: integer
           minimum: 0
           nullable: true
-          description: 人工确认/等待耗时（整数毫秒，非负，可 null）：含 confirm 节点人工等待（auto_confirm=true 自动通过不计，回退重入按其它已完成节点 finished_at 修正起点）、执行中确认点等待（上次 task 结束到续跑 task.answered_at）、超时等待继续（上次 attempt 结算到 task.answered_at，进行中以响应时刻 now 计时）与进行中等待；证据不足或 ≥2 次已结算前序 attempt 不可还原时为 null。
+          description: 人工确认/等待耗时（整数毫秒，非负，可 null）：含 confirm 节点人工等待（auto_confirm=true 自动通过不计，回退重入按其它已完成节点 finished_at 修正起点）、执行中确认点等待（上次 task 结束到续跑 task.answered_at）、超时/外部中断/人工暂停等待继续（上次 attempt 结算到 task.answered_at，进行中以响应时刻 now 计时）与进行中等待；证据不足（如暂停任务尚未结算/从未派发无 attempt）或 ≥2 次已结算前序 attempt 不可还原时为 null。
         otherWaitMs:
           type: integer
           minimum: 0

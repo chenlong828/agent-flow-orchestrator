@@ -101,6 +101,8 @@ externalRefs:
 | R3 | `TC-RUN-084` | 回退重入（confirm reject）：新 visit 任务计入 `agentRunMs`，预建 `queued` 行不计人工，重入 `confirm` 的 `wait_start` 按其它已完成节点最晚 `finished_at` 修正 |
 | N1 | `TC-RUN-087` | 调度 requeue 未结算 attempt → `agentRunMs=null` 且 `otherWaitMs=null`，不估算、不显示 0 |
 
+`REQ-0115` 补充（2027-01-01）：外部可续跑中断与人工暂停等待均沿用同一 `waiting_resume` 等待公式（已结算前序 attempt 的 `settled_at` → `task.answered_at`/`now`）；人工暂停任务尚未结算/无前序 attempt 证据时 `humanWaitMs`/`otherWaitMs` 返回 `null`，不估算；≥2 次已结算前序 attempt 仍返回 `null`（既有 `REQ-0105` 限制）；`resumePrompt` 不参与耗时公式。回归断言见 `tests/components/run/run-timing.test.ts` 新增「外部中断与人工暂停等待继续沿用等待公式；暂停任务未结算期间 humanWaitMs=null」与 `tests/components/http-gateway/run-interrupt.test.ts` 计时字段回归。
+
 补充用例（同文件，均通过）：`TC-RUN-080`（进行中 `running`：`now` 动态、同一响应统一 `now`、时钟前进增长）、`TC-RUN-082`（执行中确认点等待/决策后续跑新 task/多轮不重复/等待中取消）、`TC-RUN-083`（执行中确认点 reject 续跑还原人工等待）、`TC-RUN-085`（超时等待继续：等待中/恢复后两 attempt 累计/二次恢复 `humanWaitMs=null`）、`TC-RUN-086`（排队无 task → `agentRunMs=0`；确认点决策后工作区忙排队人工等待截止 `answered_at`）、`TC-RUN-088`（历史节点执行过但无归属 task → `agentRunMs=null`；无执行证据 → `agentRunMs=0`）、`TC-RUN-089`（列表/详情耗时按页批量查询，额外查询数与页大小无关，列表 6 条/详情 5 条，无 N+1）。
 
 测试落点：`tests/components/http-gateway/run-list-timing.test.ts`（`TC-RUN-079`–`089`，11 条）与 `tests/components/run/run-timing.test.ts`（10 条纯函数单测：倒挂/负值 clamp、confirm 重入起点、多轮确认点、超时多阶段、requeue、缺失锚点、queued 决策窗口、同 visit 多 task、`otherWaitMs` 下限 0 等）；查询计数与回归在 `run-list-filters.test.ts`（`TC-RUN-078`）及既有运行列表/队列测试；2026-12-29 T3 实跑：timing 11 条、纯函数 10 条通过，全量 `636 pass / 1 skip / 0 fail`。
@@ -111,3 +113,4 @@ externalRefs:
 - 不覆盖持久化耗时聚合/事件表、历史数据回填或对多次超时恢复（≥2 已结算前序 attempt）/requeue/历史 task 归属缺失的恢复（`REQ-0105-OQ3`，当前返回 `null`）。
 - 不覆盖调度器 requeue 修复、取消运行中未结算 task 的终态截断（见已知边界）、运行状态机/调度/执行面语义变更。
 - 不覆盖按耗时/时间字段排序或过滤、导出、推送；不新增端点/API 编号/DB 迁移/索引/缓存。
+- 不覆盖 `run-timing` 公式变更或多次恢复证据不足限制的放宽（`REQ-0115` 保持既有公式与 `null` 口径，登记于根 `docs/plan/risks.md`/`REQ-0105-OQ3`）。

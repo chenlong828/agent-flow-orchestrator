@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { InvalidStateError, TaskNotFoundError, ValidationError, type Clock } from "../../../src/core/kernel/index.ts";
 import { createHarnessNodeDirectory } from "../../../src/components/harness/index.ts";
 import { createScheduler } from "../../../src/components/scheduler/index.ts";
-import type { TaskDraft, TaskResult } from "../../../src/components/scheduler/index.ts";
+import type { TaskDraft, TaskError, TaskResult } from "../../../src/components/scheduler/index.ts";
 import { closeTestDb, resetBusinessData } from "../../helpers/test-db.ts";
 import { createTestContext, type TestContext } from "../../helpers/app.ts";
 
@@ -76,7 +76,10 @@ function mutableClock(): { clock: Clock; advance(ms: number): void } {
   };
 }
 
-function schedulerWith(clock: Clock, options: { maxAttempts?: number; retryDelayMs?: number } = {}) {
+function schedulerWith(
+  clock: Clock,
+  options: { maxAttempts?: number; retryDelayMs?: number; cancelSettleMs?: number } = {},
+) {
   return createScheduler({
     db: ctx.db,
     clock,
@@ -86,6 +89,7 @@ function schedulerWith(clock: Clock, options: { maxAttempts?: number; retryDelay
     node: createHarnessNodeDirectory(ctx.harnessRead),
     maxAttempts: options.maxAttempts ?? 3,
     retryDelayMs: options.retryDelayMs ?? 0,
+    ...(options.cancelSettleMs === undefined ? {} : { cancelSettleMs: options.cancelSettleMs }),
   });
 }
 
@@ -105,6 +109,59 @@ function poll(
   return scheduler.poll(clientId, report(free, extra.running ?? [], extra.finished ?? []), {
     holdMs: 0,
   });
+}
+
+async function readTaskRow(taskId: string) {
+  const row = await ctx.db.one<{
+    prompt: string;
+    state: string;
+    outcome: string | null;
+    error: unknown;
+    resume_prompt: string | null;
+    cancel_requested_at: string | null;
+    pause_requested_at: string | null;
+  }>(
+    `select prompt, state, outcome, error, resume_prompt, cancel_requested_at, pause_requested_at
+       from task where id = $1`,
+    [taskId],
+  );
+  if (row === null) throw new Error(`task ${taskId} not found`);
+  return row;
+}
+
+async function readAttemptResumePrompts(taskId: string) {
+  const rows = await ctx.db.query<{ attempt: number; resume_prompt: string | null }>(
+    `select attempt, resume_prompt from task_attempt where task_id = $1 order by attempt`,
+    [taskId],
+  );
+  return rows.map((row) => ({ attempt: row.attempt, resume_prompt: row.resume_prompt }));
+}
+
+async function enqueueSingleTask(
+  env: { instanceId: string; skillId: string },
+  prompt: string,
+  options: { runId?: string; nodeId?: string; scheduler?: ReturnType<typeof createScheduler> } = {},
+): Promise<string> {
+  const scheduler = options.scheduler ?? ctx.scheduler;
+  const enqueued = await scheduler.enqueue({
+    tasks: [{
+      instanceId: env.instanceId,
+      taskSpacePath: taskSpaceOf(env.instanceId),
+      nodeId: options.nodeId ?? "n1",
+      prompt,
+      timeoutMs: 1000,
+      skillIds: [env.skillId],
+      ...(options.runId === undefined ? {} : { runId: options.runId }),
+    }],
+  });
+  return enqueued.taskIds[0]!;
+}
+
+async function prepareResumeClient(clientId: string): Promise<{ instanceId: string; skillId: string }> {
+  await bindNode(clientId);
+  const instanceId = await enroll(clientId);
+  const skillId = await createSkill(`续跑技能-${clientId}`);
+  return { instanceId, skillId };
 }
 
 describe("任务派发与容量（S-01/S-04/S-05/S-06）", () => {
@@ -1608,5 +1665,737 @@ describe("任务用量持久化（REQ-0104）", () => {
       await ctx.db.query("drop trigger if exists task_usage_fail_write on task_usage");
       await ctx.db.query("drop function if exists fail_task_usage_write()");
     }
+  });
+});
+
+describe("续跑提示词与重开资格（REQ-0115）", () => {
+  test("resumePrompt 非字符串/超 16384 字节拒绝；trim 后空按默认；校验先于幂等", async () => {
+    const clientId = "node-resume-prompt-validate";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "提示词校验任务");
+    await poll(ctx.scheduler, clientId, 1);
+    expect(
+      await ctx.scheduler.acceptResult(clientId, {
+        taskId,
+        attempt: 1,
+        status: "timeout",
+        sessionId: "sess-1",
+        message: "超时",
+        truncated: false,
+        stopReason: null,
+        usage: null,
+        error: { class: "timeout", code: "prompt_timeout", message: "超时" },
+      }),
+    ).toEqual({ taskId, accepted: true });
+
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: 123 as never }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "resumePrompt", reason: "必须是字符串" },
+    });
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: "a".repeat(16385) }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "resumePrompt", reason: "不能超过 16384 字节" },
+    });
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: "中".repeat(5462) }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "resumePrompt", reason: "不能超过 16384 字节" },
+    });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "done",
+      outcome: "failed",
+      attempt: 1,
+    });
+
+    const exact = "a".repeat(16384);
+    expect(
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: `  ${exact}  ` }),
+    ).toMatchObject({ taskId, state: "queued", attempt: 2, paused: false });
+    expect((await readTaskRow(taskId)).resume_prompt).toBe(exact);
+
+    // 已排队幂等态也先做提示词校验。
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: false as never }),
+    ).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "resumePrompt", reason: "必须是字符串" },
+    });
+    // 同 session 重复续跑幂等：返回当前快照，忽略新提示词。
+    expect(
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-1", { resumePrompt: "不应覆盖" }),
+    ).toMatchObject({ state: "queued", attempt: 2 });
+    expect((await readTaskRow(taskId)).resume_prompt).toBe(exact);
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "other-session", { resumePrompt: "x" }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+  });
+
+  test("resumePrompt 随重开写入、随 attempt 快照、默认清空且不改写原 prompt", async () => {
+    const clientId = "node-resume-prompt-snapshot";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "原始任务提示词");
+    const first = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect("resumePrompt" in first).toBe(false);
+    expect(await readAttemptResumePrompts(taskId)).toEqual([{ attempt: 1, resume_prompt: null }]);
+    expect((await ctx.scheduler.inspect(taskId)).paused).toBe(false);
+
+    const timeoutResult = (attempt: number): TaskResult => ({
+      taskId,
+      attempt,
+      status: "timeout",
+      sessionId: "sess-snap",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "timeout", code: "idle_timeout", message: "空闲超时" },
+    });
+
+    expect(await ctx.scheduler.acceptResult(clientId, timeoutResult(1))).toEqual({
+      taskId,
+      accepted: true,
+    });
+    expect(
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-snap", {
+        resumePrompt: "第一次续跑提示",
+      }),
+    ).toMatchObject({ state: "queued", attempt: 2, paused: false });
+    const second = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect(second).toMatchObject({
+      taskId,
+      attempt: 2,
+      prompt: "原始任务提示词",
+      resumeSessionId: "sess-snap",
+      resumePrompt: "第一次续跑提示",
+    });
+    expect((await readTaskRow(taskId)).prompt).toBe("原始任务提示词");
+    expect((await readTaskRow(taskId)).resume_prompt).toBe("第一次续跑提示");
+
+    await ctx.scheduler.acceptResult(clientId, timeoutResult(2));
+    await ctx.scheduler.resumeTask(clientId, taskId, "sess-snap", {
+      resumePrompt: "  第二次续跑提示  ",
+    });
+    const third = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect(third).toMatchObject({
+      attempt: 3,
+      resumePrompt: "第二次续跑提示",
+      prompt: "原始任务提示词",
+    });
+
+    await ctx.scheduler.acceptResult(clientId, timeoutResult(3));
+    expect(
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-snap", { resumePrompt: "  \n\t " }),
+    ).toMatchObject({ state: "queued", attempt: 4 });
+    expect((await readTaskRow(taskId)).resume_prompt).toBeNull();
+    const fourth = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect(fourth.attempt).toBe(4);
+    expect("resumePrompt" in fourth).toBe(false);
+    expect(fourth.prompt).toBe("原始任务提示词");
+    expect(await readAttemptResumePrompts(taskId)).toEqual([
+      { attempt: 1, resume_prompt: null },
+      { attempt: 2, resume_prompt: "第一次续跑提示" },
+      { attempt: 3, resume_prompt: "第二次续跑提示" },
+      { attempt: 4, resume_prompt: null },
+    ]);
+  });
+
+  test("同 attempt 重发不覆盖已有 task_attempt.resume_prompt 快照", async () => {
+    const clientId = "node-resume-prompt-resent";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "重发任务");
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId,
+      attempt: 1,
+      status: "timeout",
+      sessionId: "sess-resent",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+    await ctx.scheduler.resumeTask(clientId, taskId, "sess-resent", { resumePrompt: "重发提示" });
+    expect((await poll(ctx.scheduler, clientId, 1)).tasks[0]).toMatchObject({
+      taskId,
+      attempt: 2,
+      resumePrompt: "重发提示",
+    });
+    await ctx.db.query(
+      "update task_attempt set resume_prompt = $3 where task_id = $1 and attempt = $2",
+      [taskId, 2, "审计快照"],
+    );
+    const resent = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect(resent).toMatchObject({ taskId, attempt: 2, resumePrompt: "重发提示" });
+    expect(await readAttemptResumePrompts(taskId)).toEqual([
+      { attempt: 1, resume_prompt: null },
+      { attempt: 2, resume_prompt: "审计快照" },
+    ]);
+  });
+
+  test("resumeTask 传入 tx 在调用方事务内写入 resumePrompt，回滚不生效", async () => {
+    const clientId = "node-resume-prompt-tx";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "事务重开");
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId,
+      attempt: 1,
+      status: "timeout",
+      sessionId: "sess-tx",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+
+    await expect(
+      ctx.db.transaction(async (tx) => {
+        await ctx.scheduler.resumeTask(clientId, taskId, "sess-tx", {
+          resumePrompt: "事务回滚提示",
+          tx,
+        });
+        const inside = await tx.one<{ state: string; resume_prompt: string | null }>(
+          "select state, resume_prompt from task where id = $1",
+          [taskId],
+        );
+        expect(inside).toEqual({ state: "queued", resume_prompt: "事务回滚提示" });
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "done",
+      outcome: "failed",
+      attempt: 1,
+    });
+    expect((await readTaskRow(taskId)).resume_prompt).toBeNull();
+
+    await ctx.db.transaction(async (tx) => {
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-tx", {
+        resumePrompt: "事务提交提示",
+        tx,
+      });
+    });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "queued",
+      attempt: 2,
+    });
+    expect((await readTaskRow(taskId)).resume_prompt).toBe("事务提交提示");
+  });
+
+  test("仅 timeout 类、清单外部码（class=runtime）与人工暂停 cancelled 可重开；其余拒绝", async () => {
+    const clientId = "node-reopen-policy";
+    const env = await prepareResumeClient(clientId);
+    const acceptedCases: {
+      label: string;
+      status: "failed" | "timeout";
+      error: TaskError;
+    }[] = [
+      {
+        label: "timeout 状态",
+        status: "timeout",
+        error: { class: "timeout", code: "prompt_timeout", message: "超时" },
+      },
+      {
+        label: "timeout 类别",
+        status: "failed",
+        error: { class: "timeout", code: "custom_timeout", message: "类别超时" },
+      },
+      {
+        label: "runtime + timeout 码",
+        status: "failed",
+        error: { class: "runtime", code: "idle_timeout", message: "旧码超时" },
+      },
+      {
+        label: "external_gateway_auth_failed",
+        status: "failed",
+        error: { class: "runtime", code: "external_gateway_auth_failed", message: "401" },
+      },
+      {
+        label: "external_upstream_unavailable",
+        status: "failed",
+        error: { class: "runtime", code: "external_upstream_unavailable", message: "503" },
+      },
+      {
+        label: "external_network_failed",
+        status: "failed",
+        error: { class: "runtime", code: "external_network_failed", message: "ECONNRESET" },
+      },
+    ];
+    for (const item of acceptedCases) {
+      const taskId = await enqueueSingleTask(env, `可重开-${item.label}`);
+      await poll(ctx.scheduler, clientId, 1);
+      expect(
+        await ctx.scheduler.acceptResult(clientId, {
+          taskId,
+          attempt: 1,
+          status: item.status,
+          sessionId: "sess-policy",
+          message: item.error.message,
+          truncated: false,
+          stopReason: null,
+          usage: null,
+          error: item.error,
+        }),
+      ).toEqual({ taskId, accepted: true });
+      expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+        state: "done",
+        outcome: "failed",
+        error: item.error,
+        paused: false,
+      });
+      expect(
+        await ctx.scheduler.resumeTask(clientId, taskId, "sess-policy", { resumePrompt: "继续" }),
+      ).toMatchObject({ taskId, state: "queued", attempt: 2, paused: false });
+      expect((await ctx.scheduler.inspect(taskId)).error).toBeUndefined();
+      await ctx.scheduler.cancelTasks([taskId]);
+    }
+
+    const rejectedCases: {
+      label: string;
+      status: "failed" | "cancelled" | "succeeded";
+      error: TaskError | null;
+    }[] = [
+      {
+        label: "prompt_failed 未命中清单",
+        status: "failed",
+        error: { class: "runtime", code: "prompt_failed", message: "失败" },
+      },
+      {
+        label: "workspace 失败",
+        status: "failed",
+        error: { class: "workspace", code: "workspace_missing", message: "目录不可写" },
+      },
+      {
+        label: "外部码但类别非 runtime",
+        status: "failed",
+        error: { class: "protocol", code: "external_gateway_auth_failed", message: "协议" },
+      },
+      {
+        label: "未知外部码",
+        status: "failed",
+        error: { class: "runtime", code: "external_unknown", message: "未知外部错误" },
+      },
+      {
+        label: "重派耗尽",
+        status: "failed",
+        error: { class: "scheduler", code: "dispatch_attempts_exhausted", message: "重派耗尽" },
+      },
+      {
+        label: "无暂停标记的取消",
+        status: "cancelled",
+        error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已取消" },
+      },
+      { label: "成功任务", status: "succeeded", error: null },
+    ];
+    for (const item of rejectedCases) {
+      const taskId = await enqueueSingleTask(env, `不可重开-${item.label}`);
+      await poll(ctx.scheduler, clientId, 1);
+      expect(
+        await ctx.scheduler.acceptResult(clientId, {
+          taskId,
+          attempt: 1,
+          status: item.status,
+          message: "",
+          truncated: false,
+          stopReason: null,
+          usage: null,
+          error: item.error,
+        }),
+      ).toEqual({ taskId, accepted: true });
+      await expect(
+        ctx.scheduler.resumeTask(clientId, taskId, "sess-reject", { resumePrompt: "继续" }),
+      ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+      expect(await ctx.scheduler.inspect(taskId)).toMatchObject({ state: "done", attempt: 1 });
+    }
+
+    const doneTaskId = await enqueueSingleTask(env, "归属校验任务");
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId: doneTaskId,
+      attempt: 1,
+      status: "succeeded",
+      message: "完成",
+      truncated: false,
+      stopReason: "end_turn",
+      usage: null,
+      error: null,
+    });
+    await expect(
+      ctx.scheduler.resumeTask("other-client", doneTaskId, "sess-x"),
+    ).rejects.toBeInstanceOf(TaskNotFoundError);
+    await expect(
+      ctx.scheduler.resumeTask(clientId, "0191f2f0-6666-7000-8000-000000000001", "sess-x"),
+    ).rejects.toBeInstanceOf(TaskNotFoundError);
+  });
+
+  test("提示词历史返回原 prompt 与当前 resumePrompt，续跑不改写原 prompt", async () => {
+    const clientId = "node-resume-prompt-view";
+    const env = await prepareResumeClient(clientId);
+    const runId = "0191f2f0-8888-7000-8000-000000000009";
+    const taskId = await enqueueSingleTask(env, "初始节点提示词", { runId, nodeId: "n1" });
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId,
+      attempt: 1,
+      status: "timeout",
+      sessionId: "sess-view",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+    await ctx.scheduler.resumeTask(clientId, taskId, "sess-view", { resumePrompt: "人工续跑提示" });
+    const firstView = await ctx.scheduler.listTaskPrompts({ runId, nodeId: "n1" });
+    expect(firstView).toHaveLength(1);
+    expect(firstView[0]).toMatchObject({
+      taskId,
+      attempt: 2,
+      state: "queued",
+      prompt: "初始节点提示词",
+      resumePrompt: "人工续跑提示",
+    });
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId,
+      attempt: 2,
+      status: "timeout",
+      sessionId: "sess-view",
+      message: "超时",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "timeout", code: "timeout", message: "超时" },
+    });
+    await ctx.scheduler.resumeTask(clientId, taskId, "sess-view");
+    const secondView = await ctx.scheduler.listTaskPrompts({ runId, nodeId: "n1" });
+    expect(secondView).toHaveLength(1);
+    expect(secondView[0]).toMatchObject({
+      taskId,
+      attempt: 3,
+      prompt: "初始节点提示词",
+      resumePrompt: null,
+    });
+  });
+});
+
+describe("人工暂停、彻底终止与对账（REQ-0115）", () => {
+  test("pauseTasks 校验与 queued：直接结算 done(cancelled) manual_pause、幂等、可重开", async () => {
+    const clientId = "node-pause-queued";
+    const env = await prepareResumeClient(clientId);
+    await expect(ctx.scheduler.pauseTasks([])).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "taskIds" },
+    });
+    await expect(ctx.scheduler.pauseTasks(["not-uuid"])).rejects.toMatchObject({
+      code: "validation_error",
+      details: { field: "taskIds" },
+    });
+
+    const taskId = await enqueueSingleTask(env, "排队暂停");
+    expect((await ctx.scheduler.inspect(taskId)).paused).toBe(false);
+    expect(await ctx.scheduler.pauseTasks([taskId, taskId])).toEqual({ requested: 1 });
+    const snapshot = await ctx.scheduler.inspect(taskId);
+    expect(snapshot).toMatchObject({
+      taskId,
+      state: "done",
+      outcome: "cancelled",
+      paused: true,
+      error: { class: "cancelled", code: "manual_pause", message: "人工暂停" },
+    });
+    expect(snapshot.finishedAt).toBeDefined();
+    const row = await readTaskRow(taskId);
+    expect(row.cancel_requested_at).toBeNull();
+    expect(row.pause_requested_at).not.toBeNull();
+    expect((await poll(ctx.scheduler, clientId, 1)).tasks).toEqual([]);
+
+    expect(await ctx.scheduler.pauseTasks([taskId])).toEqual({ requested: 0 });
+    expect(await ctx.scheduler.inspect(taskId)).toEqual(snapshot);
+
+    expect(await ctx.scheduler.resumeTask(clientId, taskId, "sess-paused")).toMatchObject({
+      taskId,
+      state: "queued",
+      attempt: 2,
+      paused: false,
+    });
+    const reopened = await readTaskRow(taskId);
+    expect(reopened.pause_requested_at).toBeNull();
+    expect(reopened.resume_prompt).toBeNull();
+    expect(reopened.outcome).toBeNull();
+    expect(reopened.error).toBeNull();
+  });
+
+  test("pauseTasks dispatched：打取消+暂停标记、持续下发 cancelInstances、结算后保留暂停标记可重开", async () => {
+    const clientId = "node-pause-dispatched";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "运行中暂停");
+    await poll(ctx.scheduler, clientId, 1);
+
+    expect(await ctx.scheduler.pauseTasks([taskId])).toEqual({ requested: 1 });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      taskId,
+      state: "dispatched",
+      attempt: 1,
+      paused: true,
+    });
+    const row = await readTaskRow(taskId);
+    expect(row.cancel_requested_at).not.toBeNull();
+    expect(row.pause_requested_at).not.toBeNull();
+
+    const polled = await poll(ctx.scheduler, clientId, 1);
+    expect(polled.tasks).toEqual([]);
+    expect(polled.cancelInstances).toEqual([env.instanceId]);
+    expect(await ctx.scheduler.pauseTasks([taskId])).toEqual({ requested: 1 });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "dispatched",
+      paused: true,
+    });
+    await expect(
+      ctx.scheduler.resumeTask(clientId, taskId, "sess-dispatched", { resumePrompt: "稍后续跑" }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+
+    expect(
+      await ctx.scheduler.acceptResult(clientId, {
+        taskId,
+        attempt: 1,
+        status: "cancelled",
+        sessionId: "sess-dispatched",
+        message: "已停止",
+        truncated: false,
+        stopReason: null,
+        usage: null,
+        error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已停止" },
+      }),
+    ).toEqual({ taskId, accepted: true });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "done",
+      outcome: "cancelled",
+      paused: true,
+      error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已停止" },
+    });
+    expect((await readTaskRow(taskId)).pause_requested_at).not.toBeNull();
+    expect((await poll(ctx.scheduler, clientId, 0)).cancelInstances).toEqual([]);
+
+    expect(
+      await ctx.scheduler.resumeTask(clientId, taskId, "sess-dispatched", {
+        resumePrompt: "暂停后续跑",
+      }),
+    ).toMatchObject({ taskId, state: "queued", attempt: 2, paused: false });
+    expect((await readTaskRow(taskId)).pause_requested_at).toBeNull();
+    const reopened = (await poll(ctx.scheduler, clientId, 1)).tasks[0]!;
+    expect(reopened).toMatchObject({
+      taskId,
+      attempt: 2,
+      resumeSessionId: "sess-dispatched",
+      resumePrompt: "暂停后续跑",
+    });
+    expect(
+      await ctx.scheduler.acceptResult(clientId, {
+        taskId,
+        attempt: 1,
+        status: "cancelled",
+        message: "",
+        truncated: false,
+        stopReason: null,
+        usage: null,
+        error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已取消" },
+      }),
+    ).toEqual({ taskId, accepted: false });
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "dispatched",
+      attempt: 2,
+    });
+  });
+
+  test("done 任务 pauseTasks 幂等不改；cancelTasks 清暂停标记且之后不可因暂停重开", async () => {
+    const clientId = "node-pause-cancel";
+    const env = await prepareResumeClient(clientId);
+    const doneTaskId = await enqueueSingleTask(env, "已完成任务");
+    await poll(ctx.scheduler, clientId, 1);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId: doneTaskId,
+      attempt: 1,
+      status: "succeeded",
+      message: "完成",
+      truncated: false,
+      stopReason: "end_turn",
+      usage: null,
+      error: null,
+    });
+    expect(await ctx.scheduler.pauseTasks([doneTaskId])).toEqual({ requested: 0 });
+    expect(await ctx.scheduler.inspect(doneTaskId)).toMatchObject({
+      state: "done",
+      outcome: "succeeded",
+      paused: false,
+    });
+
+    const dispatchedTaskId = await enqueueSingleTask(env, "取消中任务");
+    await poll(ctx.scheduler, clientId, 1);
+    expect(await ctx.scheduler.pauseTasks([dispatchedTaskId])).toEqual({ requested: 1 });
+    expect(await ctx.scheduler.cancelTasks([dispatchedTaskId])).toEqual({ requested: 1 });
+    const dispatchedRow = await readTaskRow(dispatchedTaskId);
+    expect(dispatchedRow.cancel_requested_at).not.toBeNull();
+    expect(dispatchedRow.pause_requested_at).toBeNull();
+    expect((await ctx.scheduler.inspect(dispatchedTaskId)).paused).toBe(false);
+    await ctx.scheduler.acceptResult(clientId, {
+      taskId: dispatchedTaskId,
+      attempt: 1,
+      status: "cancelled",
+      message: "",
+      truncated: false,
+      stopReason: null,
+      usage: null,
+      error: { class: "cancelled", code: "cancelled_by_scheduler", message: "已取消" },
+    });
+    await expect(
+      ctx.scheduler.resumeTask(clientId, dispatchedTaskId, "sess-cancel"),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+
+    const pausedTaskId = await enqueueSingleTask(env, "暂停后终止任务");
+    expect(await ctx.scheduler.pauseTasks([pausedTaskId])).toEqual({ requested: 1 });
+    expect((await ctx.scheduler.inspect(pausedTaskId)).paused).toBe(true);
+    expect(await ctx.scheduler.cancelTasks([pausedTaskId])).toEqual({ requested: 0 });
+    expect((await ctx.scheduler.inspect(pausedTaskId)).paused).toBe(false);
+    await expect(
+      ctx.scheduler.resumeTask(clientId, pausedTaskId, "sess-cancel-2"),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+  });
+
+  test("pauseTasks 传入 tx 加入调用方事务：回滚不留标记，提交生效且不自行唤醒", async () => {
+    const clientId = "node-pause-tx";
+    const env = await prepareResumeClient(clientId);
+    const taskId = await enqueueSingleTask(env, "事务暂停");
+    await poll(ctx.scheduler, clientId, 1);
+
+    await expect(
+      ctx.db.transaction(async (tx) => {
+        expect(await ctx.scheduler.pauseTasks([taskId], { tx })).toEqual({ requested: 1 });
+        const inside = await tx.one<{
+          pause_requested_at: string | null;
+          cancel_requested_at: string | null;
+        }>("select pause_requested_at, cancel_requested_at from task where id = $1", [taskId]);
+        expect(inside?.pause_requested_at).not.toBeNull();
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
+    const rolledBack = await readTaskRow(taskId);
+    expect(rolledBack.pause_requested_at).toBeNull();
+    expect(rolledBack.cancel_requested_at).toBeNull();
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "dispatched",
+      paused: false,
+    });
+
+    let settled = false;
+    const running = [
+      { taskId, instanceId: env.instanceId, startedAt: "2026-11-11T00:00:00.000Z" },
+    ];
+    const pending = ctx.scheduler
+      .poll(clientId, report(0, running), { holdMs: 2000 })
+      .then((decision) => {
+        settled = true;
+        return decision;
+      });
+    await Bun.sleep(80);
+    expect(settled).toBe(false);
+    await ctx.db.transaction(async (tx) => {
+      expect(await ctx.scheduler.pauseTasks([taskId], { tx })).toEqual({ requested: 1 });
+    });
+    await Bun.sleep(80);
+    expect(settled).toBe(false);
+    ctx.scheduler.notifyClient(clientId);
+    const decision = await pending;
+    expect(settled).toBe(true);
+    expect(decision.tasks).toEqual([]);
+    expect(decision.cancelInstances).toEqual([env.instanceId]);
+    expect(await ctx.scheduler.inspect(taskId)).toMatchObject({
+      state: "dispatched",
+      paused: true,
+    });
+  });
+
+  test("对账：暂停中的 dispatched 任务超时自行结算 cancelled(manual_pause) 可重开；普通取消保持 error=null", async () => {
+    const clientId = "node-pause-reconcile";
+    const env = await prepareResumeClient(clientId);
+    const { clock, advance } = mutableClock();
+    const scheduler = schedulerWith(clock);
+
+    const pausedTaskId = await enqueueSingleTask(env, "暂停对账任务", { scheduler });
+    expect((await poll(scheduler, clientId, 1)).tasks.map((task) => task.taskId)).toEqual([
+      pausedTaskId,
+    ]);
+    expect(await scheduler.pauseTasks([pausedTaskId])).toEqual({ requested: 1 });
+    advance(60000);
+    await poll(scheduler, clientId, 0);
+    expect(await scheduler.inspect(pausedTaskId)).toMatchObject({
+      state: "dispatched",
+      paused: true,
+    });
+    advance(1);
+    const settledPoll = await poll(scheduler, clientId, 0);
+    expect(settledPoll.cancelInstances).toEqual([]);
+    expect(await scheduler.inspect(pausedTaskId)).toMatchObject({
+      state: "done",
+      outcome: "cancelled",
+      paused: true,
+      error: { class: "cancelled", code: "manual_pause", message: "人工暂停，任务已停止" },
+    });
+    expect((await readTaskRow(pausedTaskId)).pause_requested_at).not.toBeNull();
+    expect(await scheduler.resumeTask(clientId, pausedTaskId, "sess-reconcile")).toMatchObject({
+      state: "queued",
+      attempt: 2,
+      paused: false,
+    });
+    await scheduler.cancelTasks([pausedTaskId]);
+
+    const cancelledTaskId = await enqueueSingleTask(env, "普通取消对账任务", { scheduler });
+    expect((await poll(scheduler, clientId, 1)).tasks.map((task) => task.taskId)).toEqual([
+      cancelledTaskId,
+    ]);
+    expect(await scheduler.cancelTasks([cancelledTaskId])).toEqual({ requested: 1 });
+    advance(60001);
+    await poll(scheduler, clientId, 0);
+    const cancelledSnapshot = await scheduler.inspect(cancelledTaskId);
+    expect(cancelledSnapshot).toMatchObject({
+      state: "done",
+      outcome: "cancelled",
+      paused: false,
+    });
+    expect(cancelledSnapshot.error).toBeUndefined();
+    await expect(
+      scheduler.resumeTask(clientId, cancelledTaskId, "sess-reconcile-2"),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
+  });
+
+  test("对账：未回报重派耗尽仍为 failed(scheduler/dispatch_attempts_exhausted)，不可重开", async () => {
+    const clientId = "node-exhausted-reconcile";
+    const env = await prepareResumeClient(clientId);
+    const { clock, advance } = mutableClock();
+    const scheduler = schedulerWith(clock, { maxAttempts: 1 });
+
+    const taskId = await enqueueSingleTask(env, "耗尽任务", { scheduler });
+    expect((await poll(scheduler, clientId, 1)).tasks[0]).toMatchObject({ taskId, attempt: 1 });
+    advance(1000 + 60000 + 1);
+    await poll(scheduler, clientId, 0);
+    expect(await scheduler.inspect(taskId)).toMatchObject({
+      state: "done",
+      outcome: "failed",
+      paused: false,
+      error: {
+        class: "scheduler",
+        code: "dispatch_attempts_exhausted",
+        message: "任务在未回报状态下的重派次数已用尽",
+      },
+    });
+    await expect(
+      scheduler.resumeTask(clientId, taskId, "sess-exhausted", { resumePrompt: "重试" }),
+    ).rejects.toMatchObject({ code: "invalid_state", details: { reason: "task_not_resumable" } });
   });
 });

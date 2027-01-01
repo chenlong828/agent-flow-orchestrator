@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # 系统架构
@@ -11,7 +11,7 @@ updated: 2026-12-31
 
 ## 1 系统形态
 
-- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**9** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个可选代理列与 check 约束，默认 NULL 兼容既有数据）。
+- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**10** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个可选代理列与 check 约束，默认 NULL 兼容既有数据；`0010_external_interrupt_resume_and_pause.sql` 为 `run_node` 加法新增 `interrupt_kind`/`resume_count`/`resume_prompt`、`task` 新增 `resume_prompt`/`pause_requested_at`、`task_attempt` 新增 `resume_prompt` 及 check 约束，仅回填既有 `waiting_resume` 节点 `interrupt_kind=timeout`，不改历史终态）。
 - **对外契约**：产品 API 以 `/api/v1` 为基础路径，另有 `/healthz`；执行面端点位于 `/api/v1/executor/*`（7 个）；开发者文档为 `/docs`（Swagger UI）与 `/openapi.yaml`。本仓库不提供 CLI、SDK/库或产品 UI。
 - **协作项目**：`agent-flow-ui` 消费产品 API；`agent-flow-client` 通过执行面协议执行节点任务并回传结果、会话日志与归档。两者都是独立项目，只按 REST 契约交互。
 - **安全边界**：产品 API 无登录/鉴权，默认只监听 `127.0.0.1`，`X-Actor` 只用于显示、不是身份。执行面使用 Bearer 凭据；`EXECUTOR_AUTH=off` 的开发期身份旁路仅限本机开发，对外暴露前必须开启。
@@ -22,17 +22,17 @@ updated: 2026-12-31
 2. **工作流定义**：保存并校验图（阶段、节点、边、布局与视口）；可导出/导入 DSL，或以整体包迁移工作流、专家与 Skill 原包。
 3. **启动运行**：以工作流、Harness、client 工作区绝对路径、启动诉求与可选初始资料（图片与通用附件）创建 run，启动时冻结图快照；按工作区登记/复用实例并进入运行队列。
 4. **节点推进**：run 取得工作区执行位后，把当前节点交给调度器；执行端通过 `P-01` 轮询取任务，在 client 工作区执行，经 `P-04` 上传会话日志后再经 `P-02` 交结果。
-5. **结果语义**：`review` 判定失败或 `confirm` 驳回时，沿回退边重跑祖先节点；`confirm` 等待外部决策；超时可续跑；终态 run 下发归档指令，执行端经 `P-05` 上传 task-space 归档。
+5. **结果语义**：`review` 判定失败或 `confirm` 驳回时，沿回退边重跑祖先节点；`confirm` 等待外部决策；超时与明确外部原因可续跑失败（外部模型网关认证失效/上游不可用/网络异常，清单可扩展且默认终止）带 `sessionId` 时由节点/run 进入 `waiting_resume`，人工可带/不带可选续跑提示词继续同一 task/session；停止时人可选“暂停等待恢复”（`cancel {mode:"pause"}` 保留任务/会话进入 `waiting_resume(manual_pause)`）或“彻底终止”（既有终态）；终态 run 下发归档指令，执行端经 `P-05` 上传 task-space 归档。
 6. **定时执行**：触发器按周期产生触发事实，预定义任务按触发器内的绑定启动运行，并记录启动执行结果。
 7. **观测与统计**：可读取运行详情、节点提示词记录、会话日志、session 事件/SSE 与运行文件；client 工作区可单独浏览、读取文本与创建目录；`GET /api/v1/stats/dashboard`（`API-90`）对运行、节点、任务、耗时、token 与资产/调度快照做只读聚合（固定批量查询、统一 `now`、无 N+1），数据权威为 PostgreSQL，token 原始采集来自 `af-client` 的结果上报。
 
 ### 1.2 关键规则
 
-- 同一工作区（`instance_id`）同一时刻最多一个 `running` run，其余处于 `queued` / `waiting_confirm` / `waiting_resume`；不同工作区可并行。排队顺序为已答复（`answered_at` 升序）→ 续跑（`continuation_at` 降序）→ 就绪（`queued_at` 升序）。
+- 同一工作区（`instance_id`）同一时刻最多一个 `running` run，其余处于 `queued` / `waiting_confirm` / `waiting_resume`；不同工作区可并行。排队顺序为已答复（`answered_at` 升序）→ 续跑（`continuation_at` 降序）→ 就绪（`queued_at` 升序）。`waiting_resume` 区分 `interruptKind`：`timeout`/`external`/`manual_pause`（旧/缺失按 `timeout` 归一）；仅超时/清单外部可续跑结果（均带 session）、人主动暂停与续跑排队窗口撤回可进入，无 session/未命中清单/内部失败/未提及特殊情况仍既有终态；暂停仅来自人主动 `cancel {mode:"pause"}`，彻底终止保持既有 `cancelled` 终态并清暂停意图。
 - 同一个 run 同一时刻最多一个活动节点，节点串行推进；回退重跑使 `visit` 加一，历史节点行保留。
 - 启动后图快照与名称不再改变；run 进入终态时清空活跃引用，历史读取 `*_ref_id` / `*_name` / `graph_snapshot`。
 - 执行面采用 at-least-once 语义：只有“未回报”的任务会重派；执行端上报的失败、超时与技能包摘要不匹配直接结算，不自动重派。
-- `CMP-scheduler` 拥有 `task` / `task_attempt` / `task_usage`（结果被接受时幂等写入 token 用量）；`CMP-run-orchestrator` 拥有 `workflow_run` / `run_node` / `run_artifact` / `run_input`。二者不直接写对方的表；`CMP-run-orchestrator` 的耗时派生与 Dashboard 统计聚合（§4.13/§4.14）可按只读方式批量查询 `task`/`task_attempt`/`task_usage` 与资产快照表。
+- `CMP-scheduler` 拥有 `task` / `task_attempt` / `task_usage`（结果被接受时幂等写入 token 用量；重开资格、续跑提示词、暂停标记与 `resume-policy` 共享清单的唯一来源）；`CMP-run-orchestrator` 拥有 `workflow_run` / `run_node` / `run_artifact` / `run_input`。二者不直接写对方的表；`CMP-run-orchestrator` 的耗时派生与 Dashboard 统计聚合（§4.13/§4.14）可按只读方式批量查询 `task`/`task_attempt`/`task_usage` 与资产快照表。
 - Skill 包、运行日志、归档与初始资料（图片与通用附件）的字节经 `FileStore` 存取；其他组件不直接读写存储根。
 
 ## 2 契约边界原则
@@ -75,12 +75,12 @@ updated: 2026-12-31
 | `CMP-workflow` | 维护工作流聚合、唯一当前定义、图校验与专家引用投影 | `workflow`、`workflow_definition`、`workflow_expert_ref` | `platform`、`kernel` |
 | `CMP-bundle` | 把工作流图、节点绑定专家与专家装配的 Skill 原包打成整体包，并按包重建资产 | 无 | `workflow`、`expert`、`skill`、`kernel`、`fflate` |
 | `CMP-catalog` | 组合跨资产的列表/详情/文档/整包/引用只读投影，并实现 `ReferenceGuard` 的定义侧；Harness 节点状态按调度器 presence 派生 | 无 | 四类资产与工作流的公开读契约、`scheduler` 的 presence 读、`kernel` |
-| `CMP-scheduler` | 维护执行面任务列表（`queued`/`dispatched`/`done`）、派发裁决、重派与结果接受，并在结果被接受时幂等持久化 `task_usage` | `task`、`task_attempt`、`task_usage` | `instance`（读）、`kernel`（`SkillPackageSource` 端口）、`platform` |
+| `CMP-scheduler` | 维护执行面任务列表（`queued`/`dispatched`/`done`）、派发裁决、重派与结果接受（含外部可续跑码/人工暂停后的重开资格、续跑提示词下发与 `pauseTasks`/`cancelTasks` 暂停语义），并在结果被接受时幂等持久化 `task_usage` | `task`、`task_attempt`、`task_usage` | `instance`（读）、`kernel`（`SkillPackageSource` 端口）、`platform` |
 | `CMP-instance` | 维护执行实例：工作区路径、client 绑定与可用性状态 | `instance` | `platform`、`kernel` |
 | `CMP-client-workspace` | 维护客户端工作区登记（名称 + 路径），并通过 client 文件端口提供目录浏览、文本读取与一级建目录用例 | `workspace` | `platform`、`kernel`、`harness`（读）、`scheduler`（presence 读） |
 | `CMP-trigger` | 维护定时触发器、结构化周期、下一次触发时间与持久触发事实；定时循环按到期产生事实 | `trigger_definition`、`trigger_occurrence` | `platform`、`kernel`（`PredefinedTaskReferenceReader` 端口） |
 | `CMP-predefined-task` | 维护可复用预定义任务、触发器任务绑定、触发执行记录与运行启动；提供预定义任务引用读取 | `predefined_task`、`trigger_task`、`trigger_execution` | `platform`、`kernel`、`trigger`、`run`、`workflow`（读）、`harness`（读） |
-| `CMP-run-orchestrator` | 维护工作区运行队列与单次运行的编排：启动快照、节点推进、判定与回退、人工确认、取消、初始资料、制品登记与归档指令、运行文件/session 产品读，以及 Dashboard 只读统计聚合（`API-90`，§4.14） | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志；统计聚合对 `task`/`task_attempt`/`task_usage` 与资产快照表只读 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
+| `CMP-run-orchestrator` | 维护工作区运行队列与单次运行的编排：启动快照、节点推进、判定与回退、人工确认、可续跑中断（超时/外部/人工暂停）与续跑提示词、停止（暂停等待恢复/彻底终止）、初始资料、制品登记与归档指令、运行文件/session 产品读，以及 Dashboard 只读统计聚合（`API-90`，§4.14） | `workflow_run`、`run_node`、`run_input`、`run_artifact`；`archive.root` 下的初始资料、归档与日志；统计聚合对 `task`/`task_attempt`/`task_usage` 与资产快照表只读 | `workflow`（读）、`expert`（读）、`harness`（读）、`instance`、`scheduler`、`kernel`（`ClientRunFiles`/`ClientSessionObservability` 端口）、`platform` |
 | `CMP-observability-client` | client 入站 HTTP 面的适配器（观测面 + 工作区文件面）：URL/token/SSRF/超时/流式与 DTO 映射；按请求解析 Harness 可选代理（SOCKS5/HTTP，未配置直连、失败不回退）并映射 `ClientObservabilityProxyError` | 无 | `kernel`（端口）、`platform`（内存地址目录与 `proxy-fetch`）、`harness`（client token 与 `clientProxy` 读）、fetch |
 | `CMP-http-gateway` | 把 HTTP 请求翻译为用例调用、映射 DTO/错误，处理 multipart/下载，并托管开发者 API 文档；含执行面 `executor` 路由、Dashboard 统计端点 `API-90` 与 Skill 单文件导入端点 `SKP-16` | 无 | `catalog`、四类资产与工作流写服务、`run`（含统计聚合）、`scheduler`、`client-workspace`、`trigger`、`predefined-task`、`kernel`（`SkillPackageSource` 端口）、`platform`（健康检查）、Bun HTTP/流 API |
 
@@ -112,7 +112,7 @@ run
   ├── expert                    （读：get 取 skillIds 与 enabled）
   ├── harness                   （读：get 取 clientId 与 enabled）
   ├── instance                  （getByBinding / enroll / get）
-  ├── scheduler                 （enqueue / resumeTask / cancelTasks / inspect / notifyClient）
+  ├── scheduler                 （enqueue / resumeTask / pauseTasks / cancelTasks / inspect / notifyClient；resume-policy 共享清单/判定函数）
   ├── platform                  （Db、Clock、ID 实现）
   └── kernel                    （FileStore 端口、错误类型、分页）
 
@@ -168,7 +168,7 @@ config
   └── 无外部依赖（Bun TOML/文件 API）
 ```
 
-- 依赖方向只能向下；允许的跨组件依赖以本节图示与规则为准：`http-gateway` → `catalog`/领域写服务/`bundle`/`run`/`scheduler`/`client-workspace`/`trigger`/`predefined-task`/`platform`（健康检查）/`kernel`；`bundle` → `workflow`/`expert`/`skill`/`kernel`；`run` → `workflow`/`expert`/`harness`（读）/`instance`/`scheduler`/`platform`/`kernel`；`scheduler` → `instance`（读契约）/`platform`/`kernel`；`instance` → `platform`/`kernel`；`client-workspace` → `harness`（读）/`scheduler`（presence 读）/`platform`/`kernel`；`predefined-task` → `trigger`/`run`/`workflow`（读）/`harness`（读）/`platform`/`kernel`；`trigger` → `platform`/`kernel`；`catalog` → 领域读契约/`scheduler`（presence 读）/`kernel`；领域 → `platform`/`kernel`；`platform` → `kernel`；`main`/脚本 → `config`/`platform`；`config`/`kernel` → 无外部依赖。
+- 依赖方向只能向下；允许的跨组件依赖以本节图示与规则为准：`http-gateway` → `catalog`/领域写服务/`bundle`/`run`/`scheduler`/`client-workspace`/`trigger`/`predefined-task`/`platform`（健康检查）/`kernel`；`bundle` → `workflow`/`expert`/`skill`/`kernel`；`run` → `workflow`/`expert`/`harness`（读）/`instance`/`scheduler`/`platform`/`kernel`；`scheduler` → `instance`（读契约）/`platform`/`kernel`；`run` 可经 `scheduler` 公开入口使用 `resume-policy` 共享清单/判定函数；`instance` → `platform`/`kernel`；`client-workspace` → `harness`（读）/`scheduler`（presence 读）/`platform`/`kernel`；`predefined-task` → `trigger`/`run`/`workflow`（读）/`harness`（读）/`platform`/`kernel`；`trigger` → `platform`/`kernel`；`catalog` → 领域读契约/`scheduler`（presence 读）/`kernel`；领域 → `platform`/`kernel`；`platform` → `kernel`；`main`/脚本 → `config`/`platform`；`config`/`kernel` → 无外部依赖。
 - 禁止：领域组件互相导入写服务或 store；`http-gateway` 直接导入 store 或 `FileStore`；`catalog` 直接写表；循环依赖；同层横向写调用；`scheduler`/`instance` 互相写对方表；`instance` 导入 `scheduler`；`scheduler` 依赖 `workflow`/`run`；`run` 写 `task`/`task_attempt`/`task_usage` 表（§4.13/§4.14 只读统计/耗时派生查询 `task`/`task_attempt`/`task_usage` 与资产快照表除外，不修改写入语义）；`trigger` 依赖 `workflow`/`run`/`predefined-task`；`predefined-task` 直接读写 `trigger_definition`/`trigger_occurrence` 或其他组件的表。
 - `scheduler` 只在读侧依赖 `instance`：取 `workspacePath`、判定可派发、实例失败时 `block`；`instance` 不知道任务与派发。
 - `run-orchestrator` 是编排层：只通过 `workflow`/`expert`/`harness` 的读契约取快照与装配，通过 `scheduler` 的公开方法入队/重开/取消/对账；它拥有工作区 run 队列与执行位，但不拥有 `task`/`task_attempt`/`task_usage` 表（仅 §4.13 耗时派生与 §4.14 统计聚合只读查询），也不被 `scheduler` 感知（`scheduler → run-orchestrator` 是禁止边）。
@@ -214,7 +214,7 @@ config
 ## 6 外部 REST 契约
 
 - 基础路径：`/api/v1`；健康检查：`/healthz`（不在 `/api/v1` 下）。
-- 97 个产品业务端点（`x-api-count=97`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90` 与 Skill 单文件导入 `SKP-16`）；OpenAPI 当前 98 个 operation、72 个 path（含 `/healthz`）、171 个 schema、版本 `0.6.13`。
+- 97 个产品业务端点（`x-api-count=97`）：分类与明细见 [`components/http-gateway/spec.md`](components/http-gateway/spec.md) §4（含 Dashboard 只读统计 `API-90` 与 Skill 单文件导入 `SKP-16`）；OpenAPI 当前 98 个 operation、72 个 path（含 `/healthz`）、174 个 schema、版本 `0.6.14`。
 - 执行面 7 个端点（`EXE-01`–`EXE-07`）不计入产品业务端点，契约见 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md)。
 - 开发者文档：Swagger UI `/docs`、静态资源 `/docs/*`、OpenAPI `/openapi.yaml`；由 `CMP-http-gateway` 直接提供，不在 `docs/` 维护副本，不计入业务端点。
 - 通用约定：JSON 请求/响应；UUIDv7；ISO-8601 UTC 时间；列表响应 `{items,total,limit,offset}`；按资源 `revision` 的 `If-Match` 并发控制（缺失 428、旧版本 409）。没有登录鉴权与 CORS，只应监听本机或受控网络。

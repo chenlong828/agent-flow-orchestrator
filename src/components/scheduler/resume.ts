@@ -7,7 +7,7 @@ import type { SchedulerDeps } from "./deps.ts";
 import { snapshot } from "./mappers.ts";
 import type { SchedulerStore, TaskRow } from "./store.ts";
 import type { ResumeTaskOptions, TaskSnapshot } from "./types.ts";
-import { ensureClientId, ensureUuid } from "./validate.ts";
+import { ensureClientId, ensureUuid, normalizeResumePrompt } from "./validate.ts";
 
 function ensureSessionId(value: unknown): string {
   if (typeof value !== "string" || value.length < 1 || value.length > 200) {
@@ -55,12 +55,14 @@ function reopenTask(
   store: SchedulerStore,
   id: string,
   sessionId: string,
+  resumePrompt: string | null,
   options: ResumeTaskOptions,
 ): Promise<number | null> {
   const now = deps.clock.now();
   const write = (tx: NonNullable<ResumeTaskOptions["tx"]>) =>
     store.reopen(tx, id, {
       resumeSessionId: sessionId,
+      resumePrompt,
       answeredAt: options.answeredAt ?? now,
       ...(options.runId === undefined ? {} : { runId: options.runId }),
       now,
@@ -83,11 +85,20 @@ export function createResumeHandler(
     const client = ensureClientId(clientId);
     const id = ensureUuid(taskId, "taskId");
     const sessionId = ensureSessionId(resumeSessionId);
+    // 校验先于幂等/状态判断：非法提示词在已排队/已派发任务上也必须拒绝。
+    const resumePrompt = normalizeResumePrompt(options.resumePrompt);
 
     const found = resumeState(await readTask(store, id, options.tx), client, id, sessionId);
     if (found.kind === "already") return snapshot(found.row);
 
-    const attempt = await reopenTask(deps, store, id, sessionId, options);
+    const attempt = await reopenTask(
+      deps,
+      store,
+      id,
+      sessionId,
+      resumePrompt ?? null,
+      options,
+    );
     if (attempt === null) {
       const fresh = await readTask(store, id, options.tx);
       if (fresh === null) throw new TaskNotFoundError(id);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateDraft } from "../../../src/components/scheduler/validate.ts";
+import { normalizeResumePrompt, validateDraft } from "../../../src/components/scheduler/validate.ts";
 import type { ResultSignalContract, TaskDraft } from "../../../src/components/scheduler/index.ts";
 
 const baseDraft: TaskDraft = {
@@ -83,5 +83,37 @@ describe("TaskDraft.confirmation 校验", () => {
     const draft = validateDraft({ ...baseDraft, resultSignal });
     expect(draft.confirmation).toBeUndefined();
     expect(draft.resultSignal).toEqual(resultSignal);
+  });
+});
+
+describe("续跑提示词归一化校验（REQ-0115）", () => {
+  test("缺省、空串与纯空白归一为 undefined", () => {
+    expect(normalizeResumePrompt(undefined)).toBeUndefined();
+    expect(normalizeResumePrompt("")).toBeUndefined();
+    expect(normalizeResumePrompt(" \n\t ")).toBeUndefined();
+  });
+
+  test("trim 后保留内容；16384 字节边界内（含多字节）接受", () => {
+    expect(normalizeResumePrompt("  继续执行  ")).toBe("继续执行");
+    expect(normalizeResumePrompt("a".repeat(16384))).toHaveLength(16384);
+    expect(normalizeResumePrompt(` ${"a".repeat(16384)} `)).toHaveLength(16384);
+    // 中文每字 3 字节：5461 字 = 16383 字节，接受。
+    expect(normalizeResumePrompt("中".repeat(5461))).toBe("中".repeat(5461));
+  });
+
+  test("非字符串与超极限拒绝", () => {
+    expect(() => normalizeResumePrompt(123)).toThrow("字段 resumePrompt 不合法：必须是字符串");
+    expect(() => normalizeResumePrompt(null)).toThrow("字段 resumePrompt 不合法：必须是字符串");
+    expect(() => normalizeResumePrompt("a".repeat(16385))).toThrow(
+      "字段 resumePrompt 不合法：不能超过 16384 字节",
+    );
+    expect(() => normalizeResumePrompt("中".repeat(5462))).toThrow(
+      "字段 resumePrompt 不合法：不能超过 16384 字节",
+    );
+  });
+
+  test("TaskDraft 不新增 resumePrompt 字段（仅续跑重开时携带）", () => {
+    const draft = validateDraft({ ...baseDraft, resumePrompt: "不应保留" } as TaskDraft);
+    expect("resumePrompt" in draft).toBe(false);
   });
 });

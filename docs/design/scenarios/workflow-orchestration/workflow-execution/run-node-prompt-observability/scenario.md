@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-27
+updated: 2027-01-01
 flow: FLOW-RUN-006
 scenario: SCN-0309
 domain: 工作流编排
@@ -68,7 +68,7 @@ externalRefs: []
 4. 普通节点：每个 `visit` 一条，`prompt` 与 `task.prompt` 原文一致；start 节点含 `[启动诉求原文]`，其余节点不含；带初始资料（图片或通用附件）的 run 各节点 `prompt` 含与启动绑定一致的 `[初始资料]` 通用清单原文（无初始资料时不出现）。
 5. 确认点续跑：模型返回 `confirmation_request` → 节点 `waiting_confirm`；人工 `decide` 后续跑同一 session，服务端新建 task 并替换 `run_node.task_id`。查询返回**同一 `visit` 两条**：第 1 条是初始下发，第 2 条含 `[人工确认]`、问题与人的回答。
 6. 回退重跑：review 判定 fail 后目标节点以 `visit+1` 重跑；查询返回 `visit` 升序的多条，新轮次 prompt 含 `[本次进入]`。节点 `resetContextOnReentry` 未开启时新轮次不含 `[专家]`；开启重置时新轮次同时含 `[专家]` 块（位于进入块之后、前有空行），两条 prompt 保留各自下发原文，差异可观察。
-7. 超时续跑：同一 task `attempt` 递增、`prompt` 不变，仍只有一条 item，时间戳显示当前 attempt。
+7. 超时/外部中断/人工暂停续跑（`REQ-0115`）：同一 task `attempt` 递增、`prompt` 仍为原 `task.prompt` 不变，仍只有一条 item，时间戳显示当前 attempt；`resumePrompt` 对应当前任务最近一次续跑提示词（无则为 `null`），续跑时携带/清空随 `task.resume_prompt` 更新；历史各 attempt 快照保留在 `task_attempt.resume_prompt` 不在列表展开。
 8. 同一工作区重叠的两次 run：每次查询只含本次 run 的 task，不带另一 run 的历史。
 
 失败路径：
@@ -96,12 +96,14 @@ externalRefs: []
 | R3 | `TC-RUN-035` | review fail 后目标节点返回 `visit: [1, 2]`，第 2 条含 `[本次进入]` 且两条 prompt 不同；结束第一次 run 后同工作区再启动，第二次 run 只返回 1 条且含本次 task-space、taskId 与第一次不重叠 |
 | N1 | `TC-RUN-036` | `confirm` 与图中未派发节点 `200 items: []`；图外节点与未知 run `404`；非法 nodeId `400`；`POST .../prompts` `404`；查询前后 run/node/task 状态与 `updated_at` 不变 |
 
+补充用例（`REQ-0115`，2027-01-01，普通描述标题）：`RunNodePrompt.resumePrompt` 当前值/无提示词为 `null`、续跑不改写原 `prompt`、`attempt` 递增、历史 attempt 快照保留在 `task_attempt.resume_prompt`；断言见 `tests/components/http-gateway/run-interrupt.test.ts`「续跑提示词…与节点 prompt 追溯」与 `tests/components/scheduler/service.test.ts`「提示词历史返回原 prompt 与当前 resumePrompt，续跑不改写原 prompt」。
+
 补充用例：`TC-RUN-045` 同工作区时间重叠的两个运行提示词互不串数据（`REQ-0011`）；`TC-RUN-056` 回退重入重置与继续的提示词历史差异——重置节点新 `visit` 的 prompt 含 `[本次进入]` 与 `[专家]`、继续节点只含 `[本次进入]` 不含 `[专家]`，且查询返回的原文与下发任务一致。测试落点：`tests/components/http-gateway/run-prompts.test.ts`；scheduler 端口测试在 `tests/components/scheduler/service.test.ts`；`RunDetail.intentMarkdown` 的组件级断言在 `tests/components/run/service.test.ts`；OpenAPI 结构在 `tests/components/http-gateway/openapi.test.ts`。
 
 ## 6 覆盖边界
 
 - 不覆盖 UI 的节点弹层、「专家」Tab、Skill 面板与折叠/懒加载交互；这些由 UI 项目按 [`proposal.md`](../../../../../../agent-flow-ui/docs/works/2026-12-11-run-node-expert-request/proposal.md) 接入。
 - 不覆盖按 `visit` 过滤、分页、搜索、下载与编辑；本轮端点只整包返回。
-- 不覆盖 prompt 组成规则本身（`composeNodePrompt` 的专家块、进入原因、确认块），只证明读接口返回的是下发时原文。
+- 不覆盖 prompt 组成规则本身（`composeNodePrompt` 的专家块、进入原因、确认块），只证明读接口返回的是下发时原文；续跑提示词在 client 侧如何组装发送文本（固定模板/默认原 prompt）由 `af-client` `SCN-0001` 与 `WS-TC-0129` 覆盖。
 - 不覆盖 `task` 持久化 `visit`；run 归属已由 `task.run_id` 支持，`visit` 仍由 `run_node.task_id` 锚点归属。
 - 不覆盖鉴权、脱敏与按用户隔离；端点权限与 run 详情一致。

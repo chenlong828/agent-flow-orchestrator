@@ -10,8 +10,10 @@ export type {
   RunService,
   RunSessionEvent,
   RunSessionEventPage,
+  RunInterruptKind,
   RunSessionView,
   RunState,
+  RunStopMode,
   RunSubagent,
   RunSubagentDetail,
   RunSubagentEvent,
@@ -30,3 +32,4 @@ export type {
 } from "./stats-types.ts";
 export { createRunService } from "./service.ts";
 export { createRunReferenceReader } from "./references.ts";
+export { normalizeResumePromptInput } from "./validate.ts";

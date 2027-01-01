@@ -1,5 +1,10 @@
 import { SessionLogMissingError } from "../../core/kernel/index.ts";
-import type { TaskResult, TaskSignal } from "../scheduler/index.ts";
+import {
+  isResumableExternalError,
+  isResumableTimeoutError,
+  type TaskResult,
+  type TaskSignal,
+} from "../scheduler/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 import { advanceToReady } from "./advance.ts";
 import { nodeById } from "./graph-checks.ts";
@@ -8,14 +13,72 @@ import type { RunNodeRow, RunRow } from "./types.ts";
 import { confirmationOf, confirmationSignalOf, reviewSignalOf, reviewVerdictOf } from "./signals.ts";
 import type { RunRuntime } from "./runtime.ts";
 import { markRunReady, scheduleInstance } from "./run-queue.ts";
+import { normalizeInterruptKind } from "./store-view.ts";
+
+type ResultError = { class?: string; code: string; message: string } | null;
 
 type ResultView = {
   status: string;
   message: string;
-  error: ErrorView;
+  error: ResultError;
   sessionId?: string;
   signals?: TaskSignal[];
 };
+
+function resumableKindOf(result: ResultView): "timeout" | "external" | null {
+  if (result.status === "timeout" || isResumableTimeoutError(result.error)) return "timeout";
+  if (result.status === "failed" && isResumableExternalError(result.error)) return "external";
+  return null;
+}
+
+function hasSessionId(value: string | undefined): value is string {
+  return value !== undefined && value !== "";
+}
+
+/** 人工暂停后任务实际回报 cancelled 视为暂停成功，保持等待继续而不是终态化。 */
+function isManuallyPausedWaiting(run: RunRow, row: RunNodeRow): boolean {
+  return (
+    run.state === "waiting_resume"
+    && row.state === "waiting_resume"
+    && normalizeInterruptKind(row.interrupt_kind) === "manual_pause"
+  );
+}
+
+async function keepPausedWaiting(
+  runtime: RunRuntime,
+  row: RunNodeRow,
+  result: ResultView,
+): Promise<void> {
+  if (!hasSessionId(result.sessionId)) return;
+  if (row.session_id !== null && row.session_id !== "") return;
+  const now = runtime.deps.clock.now();
+  await runtime.deps.db.transaction((tx) =>
+    runtime.store.setNodeSessionId(tx, {
+      runId: row.run_id,
+      nodeId: row.node_id,
+      visit: row.visit,
+      sessionId: result.sessionId as string,
+      now,
+    }),
+  );
+}
+
+/** 暂停后迟到结果为 succeeded：实际结果优先，先清掉临时等待态让后续推进照常进行。 */
+async function clearWaitingResumeForSuccess(
+  runtime: RunRuntime,
+  run: RunRow,
+  row: RunNodeRow,
+): Promise<void> {
+  if (run.state !== "waiting_resume") return;
+  const now = runtime.deps.clock.now();
+  await runtime.deps.db.transaction((tx) =>
+    runtime.store.setRunProgress(tx, run.id, {
+      state: "running",
+      currentNodeId: row.node_id,
+      now,
+    }),
+  );
+}
 
 async function applyReview(
   runtime: RunRuntime,
@@ -76,6 +139,7 @@ export async function applyResult(
     return;
   }
   if (result.status === "succeeded") {
+    await clearWaitingResumeForSuccess(runtime, run, row);
     const confirmation = confirmationOf(confirmationSignalOf(result.signals));
     if (confirmation !== null) {
       await applyConfirmation(runtime, run, row, { node, result, confirmation });
@@ -93,6 +157,10 @@ export async function applyResult(
     return;
   }
   if (result.status === "cancelled") {
+    if (isManuallyPausedWaiting(run, row)) {
+      await keepPausedWaiting(runtime, row, result);
+      return;
+    }
     await runtime.settleNode(run, node, row, {
       state: "failed",
       message: result.message,
@@ -102,17 +170,19 @@ export async function applyResult(
     await runtime.finish(run.id, "cancelled", { code: "cancelled", message: "任务已取消" }, null);
     return;
   }
-  // 超时且有 session：不进终态，等人工用同一 task/session 续跑。
+  // 明确清单内的超时/外部可续跑中断且有 session：不进终态，等人工用同一 task/session 续跑；
+  // 未命中清单、缺 session 或内部确定性失败继续走既有 failed 终态（结果优先覆盖暂停）。
+  const resumableKind = resumableKindOf(result);
   if (
-    result.status === "timeout"
-    && result.sessionId !== undefined
-    && result.sessionId !== ""
+    resumableKind !== null
+    && hasSessionId(result.sessionId)
     && result.error !== null
   ) {
     await runtime.setNodeWaitingResume(run, node, row, {
       message: result.message,
       error: result.error,
       sessionId: result.sessionId,
+      interruptKind: resumableKind,
     });
     return;
   }
@@ -155,7 +225,14 @@ async function settleRunTask(
   const fresh = await runtime.loadRun(runId);
   const node = nodeById(runtime.graphFor(fresh), row.node_id);
   if (node === null) return;
-  await applyResult(runtime, fresh, row, result);
+  // 锁内重读节点行：暂停等并发操作可能已把节点置为 waiting_resume。
+  const freshRow = await runtime.store.findNode(
+    runtime.deps.db,
+    fresh.id,
+    row.node_id,
+    row.visit,
+  );
+  await applyResult(runtime, fresh, freshRow ?? row, result);
   const latest = await runtime.loadRun(runId);
   if (latest.state === "done" || latest.state === "waiting_confirm" || latest.state === "waiting_resume") {
     await scheduleInstance(runtime, latest.instance_id);

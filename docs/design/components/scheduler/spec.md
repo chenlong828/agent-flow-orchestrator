@@ -3,14 +3,14 @@ layer: design
 module: scheduler
 status: active
 component: CMP-scheduler
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # `CMP-scheduler` 组件规格
 
 > 范围：执行面任务列表与派发裁决，即 [`executor-http-v3`](../../contracts/executor-http-v3.md) 的 `S-01`–`S-08` 在调度器侧的落点。
 > 不包含：任务来源与 prompt 组成（[`CMP-run-orchestrator`](../run-orchestrator/spec.md) 负责）、HTTP 传输（`CMP-http-gateway`）、实例登记与可用性（`CMP-instance`）、技能包字节与摘要计算（`CMP-skill`）。
-> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）；2026-12-21 增加任务调度优先级、按实例 run 串行、按实例 digest 与任务级取消（`REQ-0011`）；2026-12-29 增加结果 token 用量持久化 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，迁移 `0007_task_usage.sql`）。
+> 状态：`active`，2026-11-11 实现并通过测试（`tests/components/scheduler`、执行面场景测试）；2026-12-21 增加任务调度优先级、按实例 run 串行、按实例 digest 与任务级取消（`REQ-0011`）；2026-12-29 增加结果 token 用量持久化 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，迁移 `0007_task_usage.sql`）；2027-01-01 增加外部可续跑中断重开资格、续跑提示词、人工暂停/彻底终止任务语义与迁移 `0010_external_interrupt_resume_and_pause.sql`（`REQ-0115`，见 §2/§4.10）。
 
 ## 1 主目标
 
@@ -40,7 +40,7 @@ updated: 2026-12-29
 不变量：
 
 - `taskId` 由本组件生成（UUIDv7），全生命周期唯一；同一 `taskId` 的不可变快照写入后不再改变（`S-05`）。
-- `Task.state` 三值闭集 `queued` / `dispatched` / `done`（`S-01`）；`outcome` 只在 `done` 时存在，取 `succeeded` / `failed` / `cancelled` / `timeout`。`done` 默认终态；只有 `resumeTask` 能把 `done` 且 `error.class=timeout` 的任务重开为下一 attempt。
+- `Task.state` 三值闭集 `queued` / `dispatched` / `done`（`S-01`）；`outcome` 只在 `done` 时存在，取 `succeeded` / `failed` / `cancelled` / `timeout`。`done` 默认终态；只有 `resumeTask` 能按 §4.10 资格把 `done` 任务重开为下一 attempt（超时类、清单内三外部码（`class=runtime`）或人工暂停 `cancelled`+`pause_requested_at`）。
 - 同一 `taskId` 同一时刻最多一条 `dispatched` 事实；结果只接受一次（`S-08`）。
 - `cancelRequestedAt` 是取消请求的标记，不是第四个状态：置位后任务仍按 `dispatched → done` 收敛，由 `poll` 的 `cancelInstances` 与 client 的 `cancelled` 结果兑现。
 - 任务归属的 `clientId` 来自实例绑定，任务表不单独存「可改派给谁」的字段；跨 client 改派不是本组件的隐式行为（见 §4.7）。
@@ -121,6 +121,7 @@ type TaskEnvelope = {
   resultSignal?: ResultSignalContract;
   confirmation?: ResultSignalContract;
   resumeSessionId?: string;
+  resumePrompt?: string;               // 加法（REQ-0115）：仅在 task.resume_prompt 非 NULL 时出现，trim 后非空 ≤16384 字节
 };
 
 type DispatchDecision = {
@@ -180,6 +181,7 @@ type TaskSnapshot = {
   outcome?: TaskOutcome;
   error?: TaskError;
   skillSetDigest: string;
+  paused: boolean;             // 加法（REQ-0115）：pause_requested_at !== null；旧/普通任务 false
   createdAt: string;
   updatedAt: string;
 };
@@ -189,6 +191,7 @@ type TaskSnapshot = {
 type ResumeTaskOptions = {
   answeredAt?: Date;       // 人工答复时间；缺省为当前时钟
   runId?: string;          // 任务所属 run；已有 run_id 时保留
+  resumePrompt?: string;   // 加法（REQ-0115）：续跑可选人工提示词；缺省/空白=默认继续，trim 后 ≤16384 UTF-8 字节
   tx?: Db;                 // 调用方事务；传入时不唤醒，由调用方提交后唤醒
 };
 
@@ -205,7 +208,7 @@ type SchedulerService = {
   /** P-02：首份结果为准；未知任务 404。 */
   acceptResult(clientId: string, result: TaskResult): Promise<ResultAck>;
 
-  /** 人工续跑：把 done(timeout) 的同一 task 重开为下一 attempt，写入 resumeSessionId 与 answeredAt。 */
+  /** 人工续跑：把满足重开资格（超时类/外部可续跑码/人工暂停）的同一 task 重开为下一 attempt，写入 resumeSessionId、可选 resumePrompt 与 answeredAt。 */
   resumeTask(
     clientId: string,
     taskId: string,
@@ -219,8 +222,11 @@ type SchedulerService = {
   /** 对实例发起取消；任务在跑则进入取消请求态，未下发则直接取消。 */
   cancelInstances(instanceIds: string[]): Promise<{ requested: number }>;
 
-  /** 只取消列出的任务；不同实例/其他任务不受影响。 */
+  /** 只取消列出的任务；不同实例/其他任务不受影响；额外清空这些任务的暂停标记（彻底终止覆盖暂停意图）。 */
   cancelTasks(taskIds: string[]): Promise<{ requested: number }>;
+
+  /** 人工暂停等待恢复（REQ-0115）：只对列出的任务打暂停/取消标记，不自行唤醒；`requested` 为实际命中的 queued+dispatched 行数。 */
+  pauseTasks(taskIds: string[], options?: { tx?: Db }): Promise<{ requested: number }>;
 
   /** 排障与验收读口；不进入对外 REST 契约。 */
   inspect(taskId: string): Promise<TaskSnapshot>;
@@ -236,7 +242,8 @@ type TaskPromptView = {
   taskId: string;
   attempt: number;
   state: TaskState;
-  prompt: string;
+  prompt: string;             // 原 task.prompt，不因续跑提示词改写
+  resumePrompt: string | null; // 加法（REQ-0115）：当前任务行 task.resume_prompt
   createdAt: string;
   dispatchedAt: string | null;
   finishedAt: string | null;
@@ -260,7 +267,7 @@ type SchedulerPromptRead = {
 | `notifyClient` | 唤醒指定 client 的长轮询 | `clientId` | `void` | `ValidationError`（clientId 非法） | 进程内唤醒，无持久化 |
 | `poll` | 派发与对账 | `clientId`、`ClientReport`、`PollOptions`（含 `capabilities?`） | `DispatchDecision` | `ValidationError`、`DatabaseUnavailableError` | 同 `clientId` 串行（单飞）；派发预留与任务状态同事务；把能力头记入 presence |
 | `acceptResult` | 接受结果并结算（含 `task_usage` 持久化） | `clientId`、`TaskResult` | `ResultAck` | `TaskNotFoundError`、`ValidationError`、`DatabaseUnavailableError` | 结算事务后经独立事务 upsert `task_usage`（异常吞掉、不影响接受/结算）；首份为准，后到只回 `accepted=false`；已结算 attempt 的迟到结果同样 `accepted=false` |
-| `resumeTask` | 人工重开超时任务 | `clientId`、`taskId`、`resumeSessionId`、可选 `ResumeTaskOptions`（`answeredAt`/`runId`/`tx`） | `TaskSnapshot` | `TaskNotFoundError`、`InvalidStateError`（非 done(timeout) 或非本 client）、`ValidationError`（sessionId 长度） | 单事务；同一任务 `attempt+1`、`resume_session_id`、`answered_at` 写入、`continuation_at` 清空；幂等：已 queued/dispatched 且 session 相同直接返回；传 `tx` 时不唤醒 |
+| `resumeTask` | 人工重开可续跑任务（超时类/外部清单码/人工暂停） | `clientId`、`taskId`、`resumeSessionId`、可选 `ResumeTaskOptions`（`answeredAt`/`runId`/`resumePrompt`/`tx`） | `TaskSnapshot` | `TaskNotFoundError`、`InvalidStateError`（`task_not_resumable`：非可重开 done/非本 client/暂停任务待结算）、`ValidationError`（sessionId 长度、`resumePrompt` 非字符串/超 16384 字节） | 单事务；校验提示词先于幂等/状态检查；提示词空/空白归一为缺省、重开写入 trim 后 `resume_prompt` 或 NULL 覆盖旧值；同一任务 `attempt+1`、`resume_session_id`、`answered_at` 写入、`continuation_at`/`pause_requested_at` 清空；幂等：已 queued/dispatched 且 session 相同直接返回（不改提示词/attempt）；传 `tx` 时不唤醒 |
 | `requestStop` | 置位停止电平 | `clientId` | `void` | 无 | 幂等 |
 | `cancelInstances` | 取消实例任务 | `instanceIds` | `{requested}` | `ValidationError` | 幂等；按实例去重 |
 | `cancelTasks` | 只取消列出的任务 | `taskIds` | `{requested}` | `ValidationError`（非 UUID/空数组） | 幂等；`queued` 直接取消，`dispatched` 只置取消标记；不触碰其他任务 |
@@ -282,12 +289,12 @@ type SchedulerPromptRead = {
 enqueue ──▶ queued ──dispatch──▶ dispatched ──settle──▶ done
                 ▲                    │
                 └──requeue（attempt+1）┘
-done(timeout) ──resumeTask──▶ queued（attempt+1，resumeSessionId）
+done(timeout / 外部可续跑码 / 人工暂停 cancelled) ──resumeTask（可带 resumePrompt）──▶ queued（attempt+1，resumeSessionId）
 ```
 
 - `queued`：可派发。`notBefore` 未到（退避中）或实例不可派发（retired / 未登记）时不派发。
 - `dispatched`：已下发且未结算。满足 §4.3 的重派条件时回到 `queued`。
-- `done`：终态，不可再改变；`outcome` 与 `error` 在结算时一次写入。
+- `done`：默认终态；`outcome` 与 `error` 在结算时一次写入。仅 `resumeTask` 可按 §4.10 重开资格把 `done` 重开为 `queued`（`attempt+1`，清 `outcome`/`error`/`pause_requested_at`，写 `resume_prompt`）；`pauseTasks` 也可对 `queued` 任务直接结算 `done(cancelled)` 并打暂停标记。
 - 未确认重发（`S-03`）不改变状态与 `attempt`：仍是 `dispatched`，下一次 poll 把同一 `taskId` 再放进 `tasks`。
 
 ### 4.2 契约职责落点
@@ -361,7 +368,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 - 失败原因仍按 `status`/`error.class`/`error.code` 写入任务，供上游展示与排障；只是不再自动回队。
 - 需要重跑时由上游新建任务（新 `taskId`、重新入队），或等 `S-02` 的未回报重派；不在调度器内隐式重试。
 - **未回报的重派不是失败重试**：`S-02` 的静默或 `timeoutMs + resultGraceMs` 过期（client 崩溃、响应丢失）仍会回队，否则任务会永久卡在 `dispatched`。回队次数上限 `taskMaxAttempts`（默认 3，可配置），用尽后 `done(failed)`。
-- **人工续跑不是自动重派**：`resumeTask` 只由上游在 `waiting_resume` 时显式调用；重开 `done(timeout)` 为下一 attempt，写 `resume_session_id`，不改快照的 prompt/taskSpace/workspace/timeout/skillSet。重开会递增 `attempt`，因此也会消耗 `taskMaxAttempts` 的未回报回队预算；client 正常回报的超时结果不受影响。
+- **人工续跑不是自动重派**：`resumeTask` 只由上游在 `waiting_resume` 时显式调用；按 §4.10 资格重开 `done`（超时类/外部清单码/人工暂停）为下一 attempt，写 `resume_session_id` 与可选 `resume_prompt`，不改快照的 prompt/taskSpace/workspace/timeout/skillSet（`task.prompt` 永不改写，人工提示词只在续跑 attempt 下发）。重开会递增 `attempt`，因此也会消耗 `taskMaxAttempts` 的未回报回队预算；client 正常回报的超时结果不受影响。
 - 「调度器误判重派、被 client 拒绝」不计入尝试次数：`failed(scheduler)` 直接结算。
 - 重派不改变快照；`attempt` 单调递增。
 - **结果 token 用量持久化**：接受结果后（结算事务已提交）按 `normalizeTaskUsage(result.usage)` 写入 `task_usage`；至少一个有效 token 字段才写，否则不写行（未采集）；按 `(task_id, attempt)` upsert（同 task 多 attempt 各自成行，重复/并发不重复累计）；写入失败被吞掉、不改变 `accepted`/任务结算/推进语义（`REQ-0104` / `dashboard-stats-v1` §5/§8）。
@@ -402,6 +409,21 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 - 带 `runId` 的任务按实例互斥：实例上存在任一下发中的任务（包括取消中的任务）时不下发新的 `runId` 任务；`runId` 任务下发后，在其结算前该实例不下发其他任务（含无 `runId` 的手工任务）。手工任务之间仍保持同 digest 并发。
 - `resumeTask` 重开任务时写入 `answered_at`（人工答复优先），清空 `continuation_at`，并可由调用方事务参与重开；`cancelTasks` 只影响列出的任务。
 
+### 4.10 外部可续跑重开资格、续跑提示词与人工暂停（`REQ-0115`，2027-01-01）
+
+> 需求见根 [`REQ-0115`](../../../../../docs/requirements/REQ-0115-external-interruption-resume-and-human-pause-terminate.md)、跨项目验证用例 [`WS-TC-0129`](../../../../../docs/test_matrix/WS-TC-0129-external-interruption-resume-and-human-pause-terminate.md)；迁移 `0010_external_interrupt_resume_and_pause.sql` 为纯加法（`task` 增 `resume_prompt` 与 `pause_requested_at`，`task_attempt` 增 `resume_prompt`）。
+
+- **共享策略唯一来源**：`src/components/scheduler/resume-policy.ts`（从 `scheduler/index.ts` 导出）定义 `MAX_RESUME_PROMPT_BYTES=16384`、`RESUMABLE_TIMEOUT_CODES=["timeout","prompt_timeout","idle_timeout"]`、`RESUMABLE_EXTERNAL_ERROR_CODES=["external_gateway_auth_failed","external_upstream_unavailable","external_network_failed"]`、`RUN_INTERRUPT_KINDS=["timeout","external","manual_pause"]`、`RunInterruptKind`、`isResumableTimeoutError`/`isResumableExternalError`/`isResumableTaskError`；运行编排与本组件均引用它，禁止第二套清单漂移。可扩展入口：新增 case 只扩展该清单并同步 client/UI/测试/文档，未命中默认拒绝重开/保持终态（`REQ-0115-OQ1`）。
+- **结果/错误闭集不变**：`TaskResult.status`、`TaskError.class`、`TaskOutcome`、`TaskState` 不变；三个外部码为 `status=failed` + `class=runtime` 的开放 `error.code`，按既有 `acceptResult` 正常校验/结算为 `done(failed)`，不 400 丢结果；旧 client 不产出该码、旧 scheduler 将其按 `failed` 终态接受。
+- **`resumeTask(clientId, taskId, resumeSessionId, options?)`**：校验顺序 `clientId` → `taskId` UUID → `resumeSessionId` 1–200 → `normalizeResumePrompt(options.resumePrompt)`；提示词校验先于幂等/状态检查：非 string（含 null/数字/布尔）→ `ValidationError("resumePrompt","必须是字符串")`；`trim()` 后空/空白归一为 `undefined`、不写值；trim 后 UTF-8 > 16384 → `ValidationError("resumePrompt","不能超过 16384 字节")`；否则写 trim 后字符串。幂等：任务 `queued`/`dispatched` 且 `resume_session_id === resumeSessionId` 直接返回当前快照（不改 `resume_prompt`/`attempt`，忽略新提示词），session 不同 → `InvalidStateError("task_not_resumable")`。
+- **重开资格（`store.reopen`，默认拒绝）**：`state='done'` 且满足任一才重开，否则 `InvalidStateError("task_not_resumable")`：① `outcome='failed'` 且（`error->>'class'='timeout'` 或 `error->>'code' ∈ RESUMABLE_TIMEOUT_CODES` 或（`error->>'class'='runtime'` 且 `error->>'code' ∈ RESUMABLE_EXTERNAL_ERROR_CODES`））；② `outcome='cancelled'` 且 `pause_requested_at is not null`（人工暂停任务）。`dispatch_attempts_exhausted`、普通 `failed`、`succeeded`、无 session 的外部失败等均不满足；调度器不校验 result `sessionId`（由 run 层判定）。
+- **重开写入**：`state='queued'`、`attempt=attempt+1`、`resume_session_id=$session`、`resume_prompt=$resumePrompt|null`（无提示词重开显式写 NULL 覆盖旧值）、`outcome=null`、`error=null`、`finished_at=null`、`dispatched_at=null`、`cancel_requested_at=null`、`pause_requested_at=null`、`answered_at=$answeredAt`、`continuation_at=null`、`run_id=coalesce(run_id,$runId)`、`not_before=$now`、`updated_at=$now`；`task.prompt` 永不改写；重开后旧 attempt 迟到结果仍按既有 `task_attempt.settled_at`/`attempt` 判定 `accepted=false`。
+- **下发与 attempt 快照**：`mappers.envelope` 仅在 `resume_prompt` 非 NULL 时输出 `resumePrompt`（`resume_session_id` 非空照旧输出 `resumeSessionId`）；`store.markDispatched` 将当前 `task.resume_prompt` 写入/更新到 `task_attempt.resume_prompt`（新 attempt 快照；attempt 1 普通任务为 NULL）；`markResent` 同 attempt 重发不覆盖已有 `task_attempt.resume_prompt`。`mappers.snapshot` 输出 `paused = (pause_requested_at !== null)`；`service.promptView` 输出 `resumePrompt = row.resume_prompt`（`prompt` 仍为原 `task.prompt`）。
+- **`pauseTasks(taskIds, {tx?})`（人工暂停等待恢复，仅由 run 层在 `cancel {mode:"pause"}` 时调用）**：入参同 `cancelTasks`（非空 UUID 数组、去重，非法 `ValidationError("taskIds","必须是非空 UUID 数组")`）；幂等写入：`state='queued'` → `state='done'`、`outcome='cancelled'`、`error='{"class":"cancelled","code":"manual_pause","message":"人工暂停"}'::jsonb`、`pause_requested_at=coalesce(...,now)`、`finished_at=coalesce(...,now)`（不置 `cancel_requested_at`）；`state='dispatched'` → `cancel_requested_at=coalesce(...,now)`、`pause_requested_at=coalesce(...,now)`（不结算，等待 client 回报或 `cancelSettleMs` 对账；`poll`/`cancelTargets` 继续下发 `cancelInstances` 且不重发/不占容量）；`state='done'` 不改。返回 `{requested}` 为本次命中的 queued+dispatched 行数；传 `tx` 时加入调用方事务且不自行唤醒（回滚不留标记、提交后由调用方 `notifyClient`），缺省自建事务后 `notifyAll()`。
+- **`cancelTasks`（彻底终止）**：既有行为保持（`queued` 直接 `done(cancelled)`、`dispatched` 置/保留取消标记、`requested` 只统计 queued+dispatched），额外清空目标任务的 `pause_requested_at`（含已结算 `done` 但带暂停标记的行，使彻底终止覆盖暂停意图，之后不可因暂停标记重开；该清理不计入 `requested`）。
+- **`acceptResult`/`reconcileUnreported`**：`acceptResult` 既有校验/首份结果/旧 attempt 拒绝不变；带 `pause_requested_at` 的任务收到 `status="cancelled"` → `done(cancelled)` 保留暂停标记（error 按 client 结果保存），收到其他 status 按既有结算但 reopen 资格不匹配（由 run 层按实际结果优先处理）。`reconcileUnreported`：`cancel_requested_at` 超 `cancelSettleMs` 自行结算 `done(cancelled)`，若 `pause_requested_at !== null` 写 `error={class:"cancelled",code:"manual_pause",message:"人工暂停，任务已停止"}`，否则保持既有 `error=null`；未回报重派耗尽仍 `done(failed)` + `scheduler/dispatch_attempts_exhausted` 且不可重开；普通静默/超时回队/重发/attempt 递增规则不变。`reopen`/`cancelTasks`/`resumeTask` 清空 `pause_requested_at`。
+- **验证**：`tests/db/external-interrupt-resume-migration.test.ts`（0010 存量升级默认值/回填 `waiting_resume` 节点 `interrupt_kind='timeout'`/历史终态不动/check 约束拒绝非法 `interrupt_kind`、负 `resume_count`、空/超 16384 字节与多字节边界/重复幂等）、`tests/components/scheduler/service.test.ts`（提示词校验/trim/边界/attempt 快照与覆盖/重开资格三外部码+超时+暂停与拒绝矩阵/幂等/旧 attempt 拒绝/`pauseTasks` queued+dispatched+done+tx/`cancelTasks` 清标记/对账暂停结算与耗尽/`snapshot.paused`/`promptView.resumePrompt`）、`tests/components/scheduler/validate.test.ts`（`normalizeResumePrompt`、`TaskDraft` 不带 `resumePrompt`）。
+
 ## 5 依赖与边界
 
 允许依赖：
@@ -432,7 +454,8 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 | `S-02` | 静默超过 `clientSilentMs` 回队；`timeoutMs + resultGraceMs` 过期回队；回队后 `attempt + 1`、快照不变 |
 | `S-06` | 同实例不同 digest 入队被拒；同实例已下发未结算任务同 digest 才派发；不同实例不同 digest 可按容量并发 |
 | `S-08` | 首份 `accepted=true`、第二份 `accepted=false`；未知 `taskId` → `TaskNotFoundError`；旧副本先到结果被接受；已结算 attempt 的迟到结果被拒绝 |
-| 人工续跑 | `done(timeout)` 经 `resumeTask` 变 `queued`、`attempt+1`、`resumeSessionId`；非 timeout 不可重开；重复调用幂等；重开后旧 attempt 结果被拒绝 |
+| 人工续跑 | `done` 满足超时类/三外部码/人工暂停资格经 `resumeTask` 变 `queued`、`attempt+1`、`resumeSessionId` 与可选 `resumePrompt`；普通 failed/succeeded/耗尽/非本 client 不可重开；重复调用幂等；重开后旧 attempt 结果被拒绝 |
+| 外部中断/提示词/暂停（`REQ-0115`） | 三个外部码（`class=runtime`）+人工暂停 `cancelled`（`pause_requested_at`）可重开，普通 failed/succeeded/耗尽/非本 client 拒绝；`resumePrompt` 校验/trim/空/非字符串/超 16384 字节、envelope 下发、`task.resume_prompt` 覆盖/无提示词写 NULL、`task_attempt.resume_prompt` 快照与 `markResent` 不覆盖、`prompt` 不变；`pauseTasks` queued 结算/`dispatched` 标记+取消下发/幂等/`tx` 回滚不唤醒；`cancelTasks` 清暂停标记（含已结算暂停行）；对账暂停结算写 `manual_pause` error、普通取消保持 `error=null`、耗尽仍 `dispatch_attempts_exhausted`；`snapshot.paused`；迁移 0010 兼容/约束/回填/重复 |
 | 结算策略 | 上表每类 `status`/`class` 各一例，均直接 `done` 且不再派发；未回报回队用尽 `taskMaxAttempts` 后 `done(failed)`；退避期不派发 |
 | 用量持久化 | 完整/旧格式/仅 total 的 `usage` 按 `(task_id, attempt)` 落库、缺 total 由分量求和；空值/缺失/非法/未知/部分合法安全；同 task 多 attempt 各自成行；失败/取消/超时带 usage 同样落库；重复上报不重复累计；写入失败不影响接受/结算/推进；断言见 `TC-EXU-001`–`004`、`TC-RUN-USAGE-001`–`005` |
 | 控制 | `stop` 后 `tasks` 为空且 `stop=true`；取消后 `cancelInstances` 持续到结算；未回报的取消任务在 `cancelSettleMs` 前不重发、不占容量，超时后自行 `done(cancelled)`；重复请求幂等；`cancelTasks` 只取消目标任务 |
@@ -447,6 +470,7 @@ type SkillSet = { digest: string; packages: SkillPackageRef[] };
 
 - 预算上限：源码 + 规格 + 测试 ≤120k token；当前规格约 12 KB。
 - 单独验证入口：`src/components/scheduler/service.ts` 的 `createScheduler`；命令 `bun test tests/components/scheduler`。
+- 测试环境说明：本机系统 PostgreSQL 为 18，仓库 `.local/pg` 指向不存在的 PG16/`.local/pgdata` 为 PG16 数据目录（既有环境问题，不属本组件产品变更）；调度器/迁移测试在每次命令内用 `initdb` 启动临时隔离 PG18（`TEST_DATABASE_URL` 指向临时库，结束停库并清理），不触碰 54330/共享库/3100/demo。`tests/db/schema.test.ts` 的 `pg_constraint` 查询加 `contype <> 'n'` 兼容 PG18 新增的内部 NOT NULL 行（非空仍由列信息断言覆盖），仅测试兼容，不影响产品迁移。
 - 当前状态：`active`。契约冻结在前（[`executor-http-v3`](../../contracts/executor-http-v3.md)）；实现在 [`2026-11-11-scheduler-layer-implementation`](../../../history/works/2026-11-11-scheduler-layer-implementation/result.md) 落盘，失败结果不自动重派按 2026-11-11 裁决；调度优先级、按实例 run 串行与任务级取消见 [`2026-12-21-workspace-run-scheduling`](../../../works/2026-12-21-workspace-run-scheduling/result.md)；结果 token 用量持久化 `task_usage` 于 2026-12-29 增加（`REQ-0104` / `dashboard-stats-v1`，迁移 `0007_task_usage.sql`）。
 
 ## 8 待定

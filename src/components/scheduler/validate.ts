@@ -1,5 +1,6 @@
 import { ValidationError } from "../../core/kernel/index.ts";
 import { MAX_PROMPT_BYTES } from "../../core/kernel/index.ts";
+import { MAX_RESUME_PROMPT_BYTES } from "./resume-policy.ts";
 import type { ClientReport, ResultSignalContract, TaskDraft, TaskError } from "./types.ts";
 
 const UUID_PATTERN =
@@ -151,6 +152,18 @@ export function validateDraft(draft: TaskDraft): TaskDraft {
     throw new ValidationError("tasks", "必须是对象数组");
   }
   return { ...validateDraftBase(draft), ...validateDraftOptional(draft) };
+}
+
+/** 归一化续跑提示词：缺省或 trim 后为空返回 undefined；非字符串或超长报校验错误。 */
+export function normalizeResumePrompt(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ValidationError("resumePrompt", "必须是字符串");
+  const trimmed = value.trim();
+  if (trimmed === "") return undefined;
+  if (new TextEncoder().encode(trimmed).byteLength > MAX_RESUME_PROMPT_BYTES) {
+    throw new ValidationError("resumePrompt", `不能超过 ${MAX_RESUME_PROMPT_BYTES} 字节`);
+  }
+  return trimmed;
 }
 
 const ERROR_CLASSES = [

@@ -56,6 +56,8 @@ export type ResumeTaskOptions = {
   answeredAt?: Date;
   /** 任务所属 run；已有 run_id 时保留。 */
   runId?: string;
+  /** 可选续跑提示词；trim 后为空按默认继续语义（不携带）。 */
+  resumePrompt?: string;
   /** 传入时在调用方事务内重开任务且不唤醒；由调用方提交后唤醒 client。 */
   tx?: Db;
 };
@@ -109,6 +111,8 @@ export type TaskEnvelope = {
   resultSignal?: ResultSignalContract;
   confirmation?: ResultSignalContract;
   resumeSessionId?: string;
+  /** 本次重开 attempt 的人工续跑提示词；仅任务行 resume_prompt 非 NULL 时出现。 */
+  resumePrompt?: string;
 };
 
 export type DispatchDecision = {
@@ -159,6 +163,8 @@ export type TaskSnapshot = {
   state: TaskState;
   outcome?: TaskOutcome;
   error?: TaskError;
+  /** 人工暂停标记：pause_requested_at 非空时为 true；旧/普通任务为 false。 */
+  paused: boolean;
   skillSetDigest: string;
   createdAt: string;
   updatedAt: string;
@@ -184,6 +190,8 @@ export type TaskPromptView = {
   attempt: number;
   state: TaskState;
   prompt: string;
+  /** 任务行当前续跑提示词；旧任务或默认继续为 null。 */
+  resumePrompt: string | null;
   createdAt: string;
   dispatchedAt: string | null;
   finishedAt: string | null;
@@ -212,5 +220,7 @@ export type SchedulerService = {
   cancelInstances(instanceIds: string[]): Promise<{ requested: number }>;
   /** 只取消列出的任务；不影响同实例其他任务。 */
   cancelTasks(taskIds: string[]): Promise<{ requested: number }>;
+  /** 人工暂停列出的任务：queued 直接结算 done(cancelled) 并打暂停标记；dispatched 打取消+暂停标记等待结算。 */
+  pauseTasks(taskIds: string[], options?: { tx?: Db }): Promise<{ requested: number }>;
   inspect(taskId: string): Promise<TaskSnapshot>;
 };

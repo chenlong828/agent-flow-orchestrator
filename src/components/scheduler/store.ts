@@ -1,4 +1,5 @@
 import type { Db } from "../../core/platform/index.ts";
+import { RESUMABLE_EXTERNAL_ERROR_CODES, RESUMABLE_TIMEOUT_CODES } from "./resume-policy.ts";
 import type { SkillSet, TaskError, TaskOutcome, TaskSignalBundle, TaskState } from "./types.ts";
 
 export type TaskRow = {
@@ -17,6 +18,7 @@ export type TaskRow = {
   skill_set_digest: string;
   result_signal: Record<string, unknown> | string | null;
   resume_session_id: string | null;
+  resume_prompt: string | null;
   answered_at: Date | string | null;
   continuation_at: Date | string | null;
   outcome: TaskOutcome | null;
@@ -24,6 +26,7 @@ export type TaskRow = {
   not_before: Date | string;
   dispatched_at: Date | string | null;
   cancel_requested_at: Date | string | null;
+  pause_requested_at: Date | string | null;
   finished_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -69,9 +72,10 @@ export type UsageWrite = {
 const SELECT = `
   select t.id, t.instance_id, t.run_id, i.client_id, t.node_id, t.attempt, t.state, t.prompt,
          t.workspace_path, t.task_space_path, t.timeout_ms, t.skill_set, t.skill_set_digest,
-         t.result_signal, t.resume_session_id, t.answered_at, t.continuation_at,
+         t.result_signal, t.resume_session_id, t.resume_prompt, t.answered_at, t.continuation_at,
          t.outcome, t.error, t.not_before,
-         t.dispatched_at, t.cancel_requested_at, t.finished_at, t.created_at, t.updated_at
+         t.dispatched_at, t.cancel_requested_at, t.pause_requested_at, t.finished_at,
+         t.created_at, t.updated_at
     from task t join instance i on i.id = t.instance_id`;
 
 async function insertTask(tx: Db, row: NewTaskRow): Promise<void> {
@@ -104,37 +108,39 @@ async function insertTask(tx: Db, row: NewTaskRow): Promise<void> {
 
 async function markDispatched(tx: Db, ids: string[], clientId: string, now: Date): Promise<void> {
   for (const id of ids) {
-    const updated = await tx.one<{ attempt: number }>(
+    const updated = await tx.one<{ attempt: number; resume_prompt: string | null }>(
       `update task
           set state = 'dispatched', dispatched_at = $2, updated_at = $2, cancel_requested_at = null
         where id = $1 and state = 'queued'
-        returning attempt`,
+        returning attempt, resume_prompt`,
       [id, now],
     );
     if (updated === null) continue;
     await tx.query(
-      `insert into task_attempt (task_id, attempt, client_id, dispatched_at)
-       values ($1, $2, $3, $4)
+      `insert into task_attempt (task_id, attempt, client_id, dispatched_at, resume_prompt)
+       values ($1, $2, $3, $4, $5)
        on conflict (task_id, attempt) do update
-         set client_id = excluded.client_id, dispatched_at = excluded.dispatched_at`,
-      [id, updated.attempt, clientId, now],
+         set client_id = excluded.client_id,
+             dispatched_at = excluded.dispatched_at,
+             resume_prompt = excluded.resume_prompt`,
+      [id, updated.attempt, clientId, now, updated.resume_prompt],
     );
   }
 }
 
 async function markResent(tx: Db, ids: string[], clientId: string, now: Date): Promise<void> {
   for (const id of ids) {
-    const updated = await tx.one<{ attempt: number }>(
+    const updated = await tx.one<{ attempt: number; resume_prompt: string | null }>(
       `update task set updated_at = $2 where id = $1 and state = 'dispatched'
-       returning attempt`,
+       returning attempt, resume_prompt`,
       [id, now],
     );
     if (updated === null) continue;
     await tx.query(
-      `insert into task_attempt (task_id, attempt, client_id, dispatched_at)
-       values ($1, $2, $3, $4)
+      `insert into task_attempt (task_id, attempt, client_id, dispatched_at, resume_prompt)
+       values ($1, $2, $3, $4, $5)
        on conflict (task_id, attempt) do update set client_id = excluded.client_id`,
-      [id, updated.attempt, clientId, now],
+      [id, updated.attempt, clientId, now, updated.resume_prompt],
     );
   }
 }
@@ -270,12 +276,16 @@ function createTaskWrites(db: Db) {
 /** 人工续跑与工作区失败的结算。 */
 function createTaskRecoveryWrites() {
   return {
-    /** 人工续跑：只允许把已超时的 done 任务重开为下一 attempt。 */
+    /**
+     * 人工续跑：只允许把满足可续跑资格的 done 任务重开为下一 attempt。
+     * 资格：timeout 类失败、清单内外部码（class=runtime）失败，或人工暂停的 cancelled（pause_requested_at 非空）。
+     */
     reopen: async (
       tx: Db,
       id: string,
       input: {
         resumeSessionId: string;
+        resumePrompt: string | null;
         answeredAt: Date;
         runId?: string;
         now: Date;
@@ -284,18 +294,35 @@ function createTaskRecoveryWrites() {
       const row = await tx.one<{ attempt: number }>(
         `update task
             set state = 'queued', attempt = attempt + 1, resume_session_id = $2,
+                resume_prompt = $3,
                 outcome = null, error = null, finished_at = null,
-                dispatched_at = null, cancel_requested_at = null,
+                dispatched_at = null, cancel_requested_at = null, pause_requested_at = null,
                 answered_at = $4, continuation_at = null,
                 run_id = coalesce(run_id, $5),
-                not_before = $3, updated_at = $3
-          where id = $1 and state = 'done' and outcome = 'failed'
+                not_before = $6, updated_at = $6
+          where id = $1 and state = 'done'
             and (
-              error->>'class' = 'timeout'
-              or error->>'code' in ('timeout', 'prompt_timeout', 'idle_timeout')
+              (
+                outcome = 'failed'
+                and (
+                  error->>'class' = 'timeout'
+                  or error->>'code' = any($7::text[])
+                  or (error->>'class' = 'runtime' and error->>'code' = any($8::text[]))
+                )
+              )
+              or (outcome = 'cancelled' and pause_requested_at is not null)
             )
           returning attempt`,
-        [id, input.resumeSessionId, input.now, input.answeredAt, input.runId ?? null],
+        [
+          id,
+          input.resumeSessionId,
+          input.resumePrompt,
+          input.answeredAt,
+          input.runId ?? null,
+          input.now,
+          [...RESUMABLE_TIMEOUT_CODES],
+          [...RESUMABLE_EXTERNAL_ERROR_CODES],
+        ],
       );
       return row?.attempt ?? null;
     },
@@ -352,7 +379,8 @@ function createTaskCancelWrites() {
       if (taskIds.length === 0) return 0;
       const rows = await tx.query<{ id: string }>(
         `update task
-            set state = 'done', outcome = 'cancelled', finished_at = $2, updated_at = $2
+            set state = 'done', outcome = 'cancelled', pause_requested_at = null,
+                finished_at = $2, updated_at = $2
           where id = any($1::uuid[]) and state = 'queued'
           returning id`,
         [taskIds, now],
@@ -364,7 +392,56 @@ function createTaskCancelWrites() {
       if (taskIds.length === 0) return 0;
       const rows = await tx.query<{ id: string }>(
         `update task
-            set cancel_requested_at = coalesce(cancel_requested_at, $2), updated_at = $2
+            set cancel_requested_at = coalesce(cancel_requested_at, $2),
+                pause_requested_at = null, updated_at = $2
+          where id = any($1::uuid[]) and state = 'dispatched'
+          returning id`,
+        [taskIds, now],
+      );
+      return rows.length;
+    },
+
+    /** 彻底终止覆盖暂停意图：已结算的暂停任务也要清掉暂停标记，之后不可因暂停标记重开。 */
+    clearPauseRequestedByTaskIds: async (tx: Db, taskIds: string[], now: Date): Promise<number> => {
+      if (taskIds.length === 0) return 0;
+      const rows = await tx.query<{ id: string }>(
+        `update task
+            set pause_requested_at = null, updated_at = $2
+          where id = any($1::uuid[]) and state = 'done' and pause_requested_at is not null
+          returning id`,
+        [taskIds, now],
+      );
+      return rows.length;
+    },
+  };
+}
+
+/** 人工暂停：queued 直接结算为 cancelled 并打暂停标记；dispatched 打取消+暂停标记等待结算。 */
+function createTaskPauseWrites() {
+  return {
+    pauseQueuedByTaskIds: async (tx: Db, taskIds: string[], now: Date): Promise<number> => {
+      if (taskIds.length === 0) return 0;
+      const rows = await tx.query<{ id: string }>(
+        `update task
+            set state = 'done', outcome = 'cancelled',
+                error = '{"class":"cancelled","code":"manual_pause","message":"人工暂停"}'::jsonb,
+                pause_requested_at = coalesce(pause_requested_at, $2),
+                finished_at = coalesce(finished_at, $2),
+                updated_at = $2
+          where id = any($1::uuid[]) and state = 'queued'
+          returning id`,
+        [taskIds, now],
+      );
+      return rows.length;
+    },
+
+    pauseDispatchedByTaskIds: async (tx: Db, taskIds: string[], now: Date): Promise<number> => {
+      if (taskIds.length === 0) return 0;
+      const rows = await tx.query<{ id: string }>(
+        `update task
+            set cancel_requested_at = coalesce(cancel_requested_at, $2),
+                pause_requested_at = coalesce(pause_requested_at, $2),
+                updated_at = $2
           where id = any($1::uuid[]) and state = 'dispatched'
           returning id`,
         [taskIds, now],
@@ -380,5 +457,6 @@ export function createSchedulerStore(db: Db) {
     ...createTaskWrites(db),
     ...createTaskRecoveryWrites(),
     ...createTaskCancelWrites(),
+    ...createTaskPauseWrites(),
   };
 }

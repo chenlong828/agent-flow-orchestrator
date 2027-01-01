@@ -1,14 +1,31 @@
 import { NotFoundError, ValidationError } from "../../../core/kernel/index.ts";
-import type {
-  RunListSort,
-  RunService,
-  RunState,
-  RunVisibility,
+import {
+  normalizeResumePromptInput,
+  type RunListSort,
+  type RunService,
+  type RunState,
+  type RunStopMode,
+  type RunVisibility,
 } from "../../run/index.ts";
-import { RUN_START_FIELDS, RUN_DECISION_FIELDS, RUN_VISIBILITY_FIELDS } from "../fields.ts";
+import {
+  RUN_START_FIELDS,
+  RUN_DECISION_FIELDS,
+  RUN_VISIBILITY_FIELDS,
+  RUN_CANCEL_FIELDS,
+  RUN_RESUME_FIELDS,
+} from "../fields.ts";
 import { pagePayload } from "../queries.ts";
 import { image, json } from "../respond.ts";
-import { actorFrom, assertAllowedFields, assertNodeId, assertUuid, parsePageQuery, queryValue, readJsonObject } from "../validation.ts";
+import {
+  actorFrom,
+  assertAllowedFields,
+  assertNodeId,
+  assertUuid,
+  parsePageQuery,
+  queryValue,
+  readJsonObject,
+  readOptionalJsonObject,
+} from "../validation.ts";
 import { runFileRaw, runRoot } from "./run-file-raw.ts";
 import type { RouteContext } from "./types.ts";
 
@@ -344,7 +361,15 @@ async function patchRunVisibility(ctx: RouteContext, runService: RunService): Pr
 
 async function cancelRun(ctx: RouteContext, runService: RunService, runId: string): Promise<Response> {
   if (ctx.request.method !== "POST") throw new NotFoundError("路径", ctx.path);
-  return json(await runService.cancel(runId, actorFrom(ctx.request, ctx.deps.actor)));
+  const body = await readOptionalJsonObject(ctx.request, RUN_CANCEL_FIELDS);
+  let mode: RunStopMode = "terminate";
+  if (body.mode !== undefined) {
+    if (body.mode !== "pause" && body.mode !== "terminate") {
+      throw new ValidationError("mode", "必须是 pause 或 terminate");
+    }
+    mode = body.mode;
+  }
+  return json(await runService.cancel(runId, actorFrom(ctx.request, ctx.deps.actor), mode));
 }
 
 async function decide(
@@ -376,11 +401,14 @@ async function resumeNode(
   nodeId: string,
 ): Promise<Response> {
   if (ctx.request.method !== "POST") throw new NotFoundError("路径", ctx.path);
+  const body = await readOptionalJsonObject(ctx.request, RUN_RESUME_FIELDS);
+  const prompt = body.prompt === undefined ? undefined : normalizeResumePromptInput(body.prompt);
   return json(
     await runService.resumeNode({
       runId,
       nodeId,
       actor: actorFrom(ctx.request, ctx.deps.actor) ?? null,
+      ...(prompt === undefined ? {} : { prompt }),
     }),
   );
 }

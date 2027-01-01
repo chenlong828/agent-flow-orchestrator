@@ -21,13 +21,16 @@ export async function reconcileUnreported(input: ReconcileInput): Promise<void> 
     const cancelRequestedAt =
       row.cancel_requested_at === null ? null : new Date(row.cancel_requested_at).getTime();
     if (cancelRequestedAt !== null) {
-      // 取消中的任务不走静默/超时回队：阈值内等 client 回报，超过阈值由调度器自行结算。
+      // 取消/暂停中的任务不走静默/超时回队：阈值内等 client 回报，超过阈值由调度器自行结算。
       if (input.now.getTime() - cancelRequestedAt > input.cancelSettleMs) {
+        const paused = row.pause_requested_at !== null;
         await input.db.transaction(async (tx) => {
           await input.store.settle(tx, {
             id: row.id,
             outcome: "cancelled",
-            error: null,
+            error: paused
+              ? { class: "cancelled", code: "manual_pause", message: "人工暂停，任务已停止" }
+              : null,
             now: input.now,
           });
         });

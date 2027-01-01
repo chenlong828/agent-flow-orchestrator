@@ -7,7 +7,7 @@ import { createNodeAnswerWrites, createNodeWrites } from "./store-node-write.ts"
 import { createRunReads } from "./store-run-read.ts";
 import { createRunWrites } from "./store-run-write.ts";
 
-export { toNodeView, toRunSummary } from "./store-view.ts";
+export { normalizeInterruptKind, toNodeView, toRunSummary } from "./store-view.ts";
 export type { NewArtifactRow, NewNodeRow, NewRunRow } from "./store-types.ts";
 
 /** `CMP-run-orchestrator` 的存储门面：run / node / 制品与归档的写入口，按领域拆到兄弟模块。 */

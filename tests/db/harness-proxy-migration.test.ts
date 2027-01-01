@@ -77,7 +77,7 @@ describe("迁移 0009_harness_proxy", () => {
     const legacyDirectory = await mkdtemp(join(tmpdir(), "agentflow-proxy-legacy-migrations-"));
     try {
       for (const file of await readdir(MIGRATIONS)) {
-        if (!file.endsWith(".sql") || file === "0009_harness_proxy.sql") continue;
+        if (!file.endsWith(".sql") || file >= "0009") continue;
         await copyFile(join(MIGRATIONS, file), join(legacyDirectory, file));
       }
       await withTemporaryDatabase("legacy", async (db) => {
@@ -101,7 +101,10 @@ describe("迁移 0009_harness_proxy", () => {
 
         const full = createMigrator({ db, directory: MIGRATIONS });
         const upgraded = await full.up();
-        expect(upgraded.applied).toEqual(["0009_harness_proxy.sql"]);
+        expect(upgraded.applied).toEqual([
+          "0009_harness_proxy.sql",
+          "0010_external_interrupt_resume_and_pause.sql",
+        ]);
         expect(upgraded.skipped).toHaveLength(8);
 
         const columnsAfter = await db.query<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -180,7 +183,7 @@ describe("迁移 0009_harness_proxy", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(9);
+        expect(again.skipped).toHaveLength(10);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

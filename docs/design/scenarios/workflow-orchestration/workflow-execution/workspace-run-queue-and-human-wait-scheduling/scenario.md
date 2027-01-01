@@ -92,6 +92,8 @@ externalRefs: []
 
 补充用例：`TC-RUN-046` HTTP 端口返回 `queued`、`state=queued` 过滤与取消排队 run；`TC-RUN-047` 重启扫描补结算已接受任务、当前 run 继续且排队顺序保持；同工作区时间重叠 run 的提示词隔离见 `SCN-0309` 的 `TC-RUN-045`。
 
+`REQ-0115` 补充（2027-01-01，普通描述标题）：人工暂停（`cancel {mode:"pause"}`）运行中 run 同样释放执行位并触发 `scheduleInstance` 让同工作区其他 queued run 可运行；暂停/彻底终止仅作用于目标 run，不取消或修改同工作区其他 run 的 task；暂停后的迟到结果不误结算为终态（保持 `waiting_resume(manual_pause)`）、彻底终止覆盖暂停意图并清暂停标记。断言见 `tests/components/run/service.test.ts` 新增「人工暂停运行中：waiting_resume(manual_pause)、释放执行位、幂等、迟到 cancelled 与续跑」等用例、`tests/components/http-gateway/run-interrupt.test.ts` 暂停矩阵/同工作区隔离断言及 `tests/components/http-gateway/run-queue.test.ts` 既有取消回归。
+
 测试落点：`tests/components/run/service.test.ts`、`tests/components/http-gateway/run-queue.test.ts`。
 
 ## 6 覆盖边界
@@ -101,3 +103,4 @@ externalRefs: []
 - 不覆盖 UI 的排队展示/排序交互；UI 按 `RunState.queued` 与 REST 契约接入。
 - 不覆盖手动调序、队列长度上限与队列优先级字段。
 - 不覆盖不同 client 之间的调度；同一 client 下的多个工作区按容量并行，跨 client 仍独立。
+- 不覆盖 UI 的暂停/终止两选项交互与按 `interruptKind` 文案展示（由 `af-ui` `SCN-0044`/`SCN-0004` 覆盖）；`REQ-0115` 不新增 run 状态或队列优先级。

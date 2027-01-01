@@ -40,6 +40,7 @@ export function envelope(row: TaskRow): TaskEnvelope {
     ...(signals.resultSignal === undefined ? {} : { resultSignal: signals.resultSignal }),
     ...(signals.confirmation === undefined ? {} : { confirmation: signals.confirmation }),
     ...(row.resume_session_id === null ? {} : { resumeSessionId: row.resume_session_id }),
+    ...(row.resume_prompt === null ? {} : { resumePrompt: row.resume_prompt }),
   };
 }
 
@@ -53,6 +54,7 @@ export function snapshot(row: TaskRow): TaskSnapshot {
     state: row.state,
     outcome: row.outcome ?? undefined,
     error: errorOf(row) ?? undefined,
+    paused: row.pause_requested_at !== null,
     skillSetDigest: row.skill_set_digest,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),

@@ -56,6 +56,9 @@ function makeNode(overrides: Partial<RunNodeRow> = {}): RunNodeRow {
     expert_id: null,
     expert_name: null,
     state: "succeeded",
+    interrupt_kind: null,
+    resume_count: 0,
+    resume_prompt: null,
     task_id: null,
     session_id: null,
     verdict: null,
@@ -675,5 +678,59 @@ describe("run timing 纯函数派生", () => {
     expect(result.agentRunMs).toBe(800);
     expect(result.humanWaitMs).toBe(4_500);
     expect(result.otherWaitMs).toBe(0);
+  });
+
+  test("外部中断与人工暂停等待继续沿用等待公式；暂停任务未结算期间 humanWaitMs=null", () => {
+    const waitingNode = (state: string, interruptKind: string) =>
+      makeNode({
+        node_id: "n2",
+        state: state as RunNodeRow["state"],
+        interrupt_kind: interruptKind,
+        task_id: "t1",
+        created_at: at(1_000),
+        finished_at: null,
+      });
+    const settledTask = () =>
+      makeTask({
+        id: "t1",
+        node_id: "n2",
+        state: "done",
+        attempt: 1,
+        created_at: at(1_000),
+        finished_at: at(3_000),
+      });
+    for (const interruptKind of ["external", "manual_pause"] as const) {
+      const waiting = computeRunTiming({
+        run: makeRun({ state: "waiting_resume", outcome: null, finished_at: null, created_at: at(0) }),
+        nodes: [waitingNode("waiting_resume", interruptKind)],
+        tasks: [settledTask()],
+        attempts: [makeAttempt({ task_id: "t1", dispatched_at: at(1_200), settled_at: at(3_000) })],
+        now: nowAt(6_000),
+      });
+      expect(waiting.humanWaitMs, interruptKind).toBe(3_000);
+      expect(waiting.agentRunMs, interruptKind).toBe(1_800);
+      expect(waiting.otherWaitMs, interruptKind).toBe(6_000 - 1_800 - 3_000);
+    }
+
+    // 暂停已派发但任务尚未结算：没有 settled_at 证据 → humanWaitMs/otherWaitMs 为 null。
+    const unsettled = computeRunTiming({
+      run: makeRun({ state: "waiting_resume", outcome: null, finished_at: null, created_at: at(0) }),
+      nodes: [waitingNode("waiting_resume", "manual_pause")],
+      tasks: [
+        makeTask({
+          id: "t1",
+          node_id: "n2",
+          state: "dispatched",
+          attempt: 1,
+          created_at: at(1_000),
+          finished_at: null,
+        }),
+      ],
+      attempts: [makeAttempt({ task_id: "t1", dispatched_at: at(1_200), settled_at: null })],
+      now: nowAt(6_000),
+    });
+    expect(unsettled.humanWaitMs).toBeNull();
+    expect(unsettled.otherWaitMs).toBeNull();
+    expect(unsettled.agentRunMs).toBe(4_800);
   });
 });

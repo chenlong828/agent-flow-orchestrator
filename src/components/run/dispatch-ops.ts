@@ -196,10 +196,12 @@ async function dispatchResume(
   if (row.task_id === null) throw new InvalidStateError("task_missing");
   const sessionId = row.session_id;
   if (sessionId === null || sessionId === "") throw new InvalidStateError("session_missing");
+  const resumePrompt = row.resume_prompt;
   const { deps, store } = core;
   const now = deps.clock.now();
   await deps.db.transaction(async (tx) => {
     await deps.scheduler.resumeTask(run.client_id, row.task_id as string, sessionId, {
+      ...(resumePrompt === null || resumePrompt === "" ? {} : { resumePrompt }),
       ...(options.answeredAt === undefined ? {} : { answeredAt: options.answeredAt }),
       runId: run.id,
       tx,
@@ -209,6 +211,7 @@ async function dispatchResume(
       nodeId: row.node_id,
       visit: row.visit,
       taskId: row.task_id as string,
+      incrementResumeCount: true,
       now,
     });
     await store.setRunProgress(tx, run.id, {

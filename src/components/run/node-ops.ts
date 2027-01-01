@@ -1,4 +1,5 @@
 import { NotFoundError } from "../../core/kernel/index.ts";
+import type { RunInterruptKind } from "../scheduler/index.ts";
 import type { WorkflowNode } from "../workflow/index.ts";
 import type { RunCore } from "./core.ts";
 import type { ErrorView } from "./internal.ts";
@@ -29,6 +30,7 @@ export type NodeOps = {
       message: string;
       error: { code: string; message: string };
       sessionId?: string;
+      interruptKind: RunInterruptKind;
     },
   ): Promise<void>;
   settleNode(
@@ -110,7 +112,12 @@ async function writeWaitingResume(
   run: RunRow,
   node: WorkflowNode,
   row: RunNodeRow,
-  input: { message: string; error: { code: string; message: string }; sessionId?: string },
+  input: {
+    message: string;
+    error: { code: string; message: string };
+    sessionId?: string;
+    interruptKind: RunInterruptKind;
+  },
 ): Promise<void> {
   const { deps, store } = core;
   const now = deps.clock.now();
@@ -122,6 +129,7 @@ async function writeWaitingResume(
       message: input.message,
       error: input.error,
       sessionId: input.sessionId ?? null,
+      interruptKind: input.interruptKind,
       now,
     });
     await store.setRunProgress(tx, run.id, {
@@ -197,7 +205,12 @@ export function createNodeOps(core: RunCore): NodeOps {
     run: RunRow,
     node: WorkflowNode,
     row: RunNodeRow,
-    input: { message: string; error: { code: string; message: string }; sessionId?: string },
+    input: {
+      message: string;
+      error: { code: string; message: string };
+      sessionId?: string;
+      interruptKind: RunInterruptKind;
+    },
   ): Promise<void> {
     await writeWaitingResume(core, run, node, row, input);
   }

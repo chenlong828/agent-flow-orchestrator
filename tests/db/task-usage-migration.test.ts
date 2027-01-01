@@ -70,6 +70,7 @@ describe("迁移 0007_task_usage", () => {
         "0007_task_usage.sql",
         "0008_run_input_media_types.sql",
         "0009_harness_proxy.sql",
+        "0010_external_interrupt_resume_and_pause.sql",
       ]);
       expect(result.skipped).toEqual([]);
       const rows = await db.query<{ count: string }>("select count(*) as count from task_usage");
@@ -105,6 +106,7 @@ describe("迁移 0007_task_usage", () => {
           "0007_task_usage.sql",
           "0008_run_input_media_types.sql",
           "0009_harness_proxy.sql",
+          "0010_external_interrupt_resume_and_pause.sql",
         ]);
         expect(upgraded.skipped).toHaveLength(6);
 
@@ -119,7 +121,7 @@ describe("迁移 0007_task_usage", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(9);
+        expect(again.skipped).toHaveLength(10);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });
