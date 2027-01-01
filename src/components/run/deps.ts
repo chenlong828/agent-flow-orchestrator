@@ -27,8 +27,6 @@ export type RunDeps = {
   clientSessions?: ClientSessionObservability;
   /** 节点任务默认超时（毫秒），默认 60 分钟。 */
   defaultTimeoutMs: number;
-  /** 单节点最大重访轮次。 */
-  maxNodeVisits: number;
   /** 单 run 初始资料上限。 */
   maxInputFiles: number;
   maxInputFileBytes: number;

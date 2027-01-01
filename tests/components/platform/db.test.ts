@@ -131,6 +131,7 @@ describe("platform 迁移执行", () => {
       "0008_run_input_media_types.sql",
       "0009_harness_proxy.sql",
       "0010_external_interrupt_resume_and_pause.sql",
+      "0011_remove_node_visit_limit.sql",
     ]);
     const after = await db.query("select version, checksum from schema_migrations order by version");
     expect(after).toEqual(before);

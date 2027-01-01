@@ -3,7 +3,7 @@ layer: design
 module: platform
 status: current
 component: CMP-platform
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # `CMP-platform` 组件规格
@@ -109,7 +109,7 @@ function createProxyFetch(proxy: ProxyConfig, tls?: ProxyFetchTls): ProxyFetch;
 
 ## 5 验证
 
-- 迁移：空库执行全部迁移；重复执行不重复应用；校验 checksum 不匹配时失败；重建后为 **9** 个迁移、**28** 张业务表（`0007_task_usage.sql` 新增 `task_usage`，表级写入归 `CMP-scheduler`，见 [`CMP-scheduler`](../scheduler/spec.md) §2/§4.5；`0008_run_input_media_types.sql` 只向前重建 `run_input_media_type_check` 为 7 类初始资料媒体类型、保留既有图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个代理列与 check 约束、默认 NULL 兼容旧数据，不改既有迁移/表结构/索引，约束与存量兼容见 `TC-PRX-006`；迁移仍只向前、不修改 `0001`–`0008`）。
+- 迁移：空库执行全部迁移；重复执行不重复应用；校验 checksum 不匹配时失败；重建后为 **11** 个迁移、**28** 张业务表（`0007_task_usage.sql` 新增 `task_usage`，表级写入归 `CMP-scheduler`，见 [`CMP-scheduler`](../scheduler/spec.md) §2/§4.5；`0008_run_input_media_types.sql` 只向前重建 `run_input_media_type_check` 为 7 类初始资料媒体类型、保留既有图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个代理列与 check 约束、默认 NULL 兼容旧数据，不改既有迁移/表结构/索引，约束与存量兼容见 `TC-PRX-006`；`0010_external_interrupt_resume_and_pause.sql` 为 `run_node`/`task`/`task_attempt` 加法新增中断/续跑/暂停列并回填既有 `waiting_resume` 的 `interrupt_kind=timeout`；`0011_remove_node_visit_limit.sql` 去掉 `run_node`/`run_artifact` 的 `visit <= 100` 上限、保留 `visit >= 1`；迁移仍只向前、不修改既有迁移）。
 - 事务：提交后可见；抛错回滚；嵌套事务不被静默吞掉。
 - `Bun.sql` 能力验证：参数化查询、事务、动态 SQL、唯一冲突错误映射；不足时停止并给选项。
 - 健康检查：DB 可用时 `Health.check()` 返回 `ok`；断开时返回 `degraded`；`/healthz` 的状态码由 `http-gateway` 映射。

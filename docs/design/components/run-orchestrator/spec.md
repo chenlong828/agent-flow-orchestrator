@@ -10,7 +10,7 @@ updated: 2027-01-01
 
 > 范围：一次工作流运行（run）的编排——运行队列与工作区执行位、启动快照、节点推进、判定与回退、人工确认、取消、制品登记、归档指令、列表可见性与列表提交内容预览。
 > 不包含：任务列表与派发（[`CMP-scheduler`](../scheduler/spec.md)）、图定义与校验（[`CMP-workflow`](../workflow/spec.md)）、实例登记（[`CMP-instance`](../instance/spec.md)）、执行面 HTTP 传输（[`CMP-http-gateway`](../http-gateway/spec.md)）、client 侧 session 与日志采集。
-> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13）；2026-12-29 `handleTaskResult` 经 `scheduler.acceptResult` 接受结果时由 `CMP-scheduler` 幂等持久化 `result.usage` 到 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，本组件不另存、不改结算语义）；2026-12-29 增加 Dashboard 只读统计聚合 `getDashboardStats`（`API-90`，见 §4.14）；2026-12-29 初始资料支持通用附件（`RunInputMediaType` 7 类闭集、魔数优先与扩展名映射、名称清洗/去重、共用限制、`run-input-attachments` 能力协商、prompt 通用清单与迁移 `0008_run_input_media_types.sql`，见 §2/§3/§4.4/§4.15）；2027-01-01 增加外部可续跑中断（超时/外部清单，默认终止）、续跑可选提示词、人工暂停等待恢复/彻底终止（`cancel {mode}`）、`RunSummary.interruptKind`/`RunNodeView.interruptKind,resumeCount`/`RunNodePrompt.resumePrompt` 与迁移 `0010_external_interrupt_resume_and_pause.sql`（`REQ-0115`，见 §4.16））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
+> 状态：`active`（2026-11-11 设计冻结，2026-11-12 `T-RUN-05`/`T-RUN-06` 实现；2026-12-10 增加列表可见性 `hidden`；2026-12-19 增加列表提交内容预览 `intentPreview`；2026-12-21 增加同工作区运行排队、人工等待让出与答复优先 `REQ-0011`；2026-12-27 增加回退重入节点级上下文重置选项（设计见工作区根 [`docs/design/contracts/workflow-node-reentry-context-reset.md`](../../../../../docs/design/contracts/workflow-node-reentry-context-reset.md)），默认继续不变；2026-12-27 新增节点子代理观测只读代理 `API-88`/`API-89`（见 §3.3.1，契约 [`subagent-observability-v1`](../../../../../docs/design/contracts/subagent-observability-v1.md)）；2026-12-29 增加运行列表提示词检索 `q`、创建时间段过滤 `createdFrom`/`createdTo` 与发起方只读派生字段（见 §4.12）；2026-12-29 增加耗时 4 字段只读派生（`durationMs`/`agentRunMs`/`humanWaitMs`/`otherWaitMs`，见 §4.13）；2026-12-29 `handleTaskResult` 经 `scheduler.acceptResult` 接受结果时由 `CMP-scheduler` 幂等持久化 `result.usage` 到 `task_usage`（`REQ-0104` / `dashboard-stats-v1` §5/§8，本组件不另存、不改结算语义）；2026-12-29 增加 Dashboard 只读统计聚合 `getDashboardStats`（`API-90`，见 §4.14）；2026-12-29 初始资料支持通用附件（`RunInputMediaType` 7 类闭集、魔数优先与扩展名映射、名称清洗/去重、共用限制、`run-input-attachments` 能力协商、prompt 通用清单与迁移 `0008_run_input_media_types.sql`，见 §2/§3/§4.4/§4.15）；2027-01-01 增加外部可续跑中断（超时/外部清单，默认终止）、续跑可选提示词、人工暂停等待恢复/彻底终止（`cancel {mode}`）、`RunSummary.interruptKind`/`RunNodeView.interruptKind,resumeCount`/`RunNodePrompt.resumePrompt` 与迁移 `0010_external_interrupt_resume_and_pause.sql`（`REQ-0115`，见 §4.16）；2027-01-01 移除节点重入轮次上限与 `visit_limit_exceeded` 终态，并去掉数据库 `visit <= 100` 硬上限（`REQ-0116`，迁移 `0011_remove_node_visit_limit.sql`，见 §4.5））。服务与组件测试见 `src/components/run/`、`tests/components/run/` 与 `tests/components/http-gateway/run-*.test.ts`。
 > 契约：产品面见 §3；执行面增量见 [`executor-http-v3`](../../contracts/executor-http-v3.md)。
 
 ## 1 主目标
@@ -58,7 +58,7 @@ updated: 2027-01-01
 - 活跃引用由外键 `RESTRICT` 保护：工作流、Harness、专家被未终态 run 引用时不能删除；终态 run 不阻止删除。删除 409 的 `references` 可含 `type="run"`。
 - `task_space_path` 由服务端在启动时生成：`<workspace_path>/task-spaces/<YYYYMMDD-HHmmss>`（本地时间，冲突追加 `-2`），**不接收调用方提供的路径分量**。工作区本身的形态（普通目录 / git 超项目 + submodule）由用户决定，编排只把它当不透明绝对路径，不做 git 校验。
 - 同一个 run 同一时刻最多一个 `run_node` 处于 `queued` / `dispatched` / `waiting_confirm` / `waiting_resume`（串行推进）。
-- 同一 `(run_id, node_id, visit)` 唯一；`visit` 从 1 开始，回退重访 +1。
+- 同一 `(run_id, node_id, visit)` 唯一；`visit` 从 1 开始，回退重访 +1，不设固定轮次上限（只要求 `visit >= 1`）。
 - `workflow_run.state` 闭集 `created` / `queued` / `running` / `waiting_confirm` / `waiting_resume` / `done`；`outcome` 只在 `done` 时存在，取 `succeeded` / `failed` / `cancelled`。`waiting_resume` 表示当前节点中断等待人工续跑，中断原因由当前节点 `interrupt_kind` 区分 `timeout`（超时）/`external`（明确外部原因可续跑失败）/`manual_pause`（人主动暂停），见 §4.16；旧数据缺省按 `timeout` 归一。
 - `run_node.state` 闭集 `queued` / `dispatched` / `waiting_confirm` / `waiting_resume` / `succeeded` / `rejected` / `failed`；`rejected` 只来自 `review` 判定 fail 或 `confirm` 拒绝。
 - `waiting_resume` 是唯一“中断但可继续”状态（run 与当前节点），进入条件仅三类：明确超时/外部可续跑中断结果且带非空 `session_id`、人主动 `cancel {mode:"pause"}`、排队续跑窗口撤回；系统不因未提及特殊情况（无 session、client 离线/未回报耗尽、任务不可重开等）自动进入。等待期间不占执行位、不归档、保持活跃外键、重启保持等待、不自动续跑/终止；`finished_at` 为空。
@@ -553,7 +553,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 2. `pass` → `succeeded` → 推进 seq。
 3. `fail` → `rejected`：在冻结图中找该节点唯一 `rollback` 出边；无 → `run.failed(missing_rollback_edge)`。目标必须是当前节点的祖先（按 seq 入边回溯），否则 `run.failed(invalid_rollback_target)`。
 4. 回退：`current_node_id = 目标节点`，目标节点下次执行时 `visit = 该节点历史最大 visit + 1`；目标到 `review` 之间的节点依次重跑，各自 `visit+1`，新行写入同一个 `enter_reason` 指针（指向被驳回行），派发时渲染成 prompt 的 `[本次进入]` 块。每个重跑节点默认取自己 `visit-1` 行的 `session_id` 作为 `resumeSessionId` 续跑；review 节点自身重入时同样续跑自己的上一轮 session。节点快照 `resetContextOnReentry === true` 时该节点改为以新 session 进入（不传 `resumeSessionId`、不读取上一轮 session、重新拼专家块，见 §4.4），不影响回退目标、路径、`visit` 与 `enter_reason` 指针。上一轮 `session_id` 缺失仅在节点未开启重置时导致当前节点 `failed(session_missing)`、run 失败；开启重置时不因上一轮缺 session 失败。回退路径上各重入节点按自身配置独立生效、互不传递。
-5. 轮次上限：任一节点本次 `visit > run.max_node_visits`（默认 5）→ `run.failed(visit_limit_exceeded)`，不再入队。
+5. 回退重入不设固定轮次上限：同一节点每次重入仍按 `visit+1` 建行、旧行保留，`visit` 只受数据库 `visit >= 1` 约束；不因重入次数触发运行失败。
 6. `confirm` 决策：`pass` → `succeeded` → 推进；`reject` → `rejected` → 按第 3–5 条回退。
 7. `review` 派发时 `TaskRequest.resultSignal.kind = "review_verdict"`，并额外下发 `TaskRequest.confirmation`（`kind=confirmation_request`、`required=false`）；schema 见 §4.9。
 
@@ -573,7 +573,6 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 回退重跑缺少上一轮 session（节点未开启重置） | `failed(session_missing)` | `failed` | 不变量破坏；不新建 session、不续跑 |
 | 回退重跑开启 `resetContextOnReentry` | 新 session 派发 | — | 不读取上一轮 session，不触发 `session_missing`；正常新建 session |
 | 推进异常（结果已结算） | 保持已结算状态 | `failed(advance_failed)` | 不回滚结果；`P-02` 仍返回 `accepted=true`，client 不重报 |
-| 轮次用尽 | `failed(visit_limit_exceeded)` | `failed` | 停在此节点 |
 | 取消 | 当前节点 `failed(cancelled)` | `cancelled` | 节点 `dispatched` 时只 `scheduler.cancelTasks([taskId])`，不取消同工作区其他 run；随后触发工作区选择 |
 
 - 推进异常只发生在结果已接受并结算之后：不回滚 `run_node`，把失败收敛为运行级 `advance_failed` 并写入 `error`，运行进入 `done` 释放工作区执行位；`P-02` 不回 4xx，避免 client 重报后拿到 `accepted=false` 丢结果。
@@ -749,7 +748,7 @@ queued ──取得工作区执行位──▶ dispatched ──result──▶ 
 | 等待与边界 | 同工作区没有就绪 run 时等待；不同工作区独立选择 |
 | 判定 | `review_verdict` 信号 pass 推进；fail 回退到祖先且 `visit+1`；回退重跑默认续跑各自上一轮 session，prompt 只带 `[本次进入]` 不带专家块；信号缺失/非法→`failed(verdict_invalid)`，message JSON 不参与判定；无回边→`failed` |
 | 重入上下文重置 | 回退重入节点 `resetContextOnReentry=true` 时任务不带 `resumeSessionId`、prompt 含 `[专家]` 与 `[本次进入]`、不因上一轮缺 session 失败；默认继续行为不变；回退路径混合配置逐节点生效；`review` 自身重入、`start` 作为回退目标正确；确认点续跑与超时续跑即使字段为 true 仍沿用原 session/原 prompt |
-| 轮次 | `visit > max_node_visits` → `failed(visit_limit_exceeded)`，不再入队 |
+| 轮次 | 回退重入无固定次数上限：同一节点超过 5 次（第 6/7 次进入）仍正常派发且旧 visit 行保留，最终通过可正常完成；不产生 `visit_limit_exceeded`；`visit >= 1` 约束仍拒绝 0/负数（迁移 `0011`） |
 | 确认 | `waiting_confirm` 无任务；pass 推进、reject 回退；`auto_confirm` 不等待；非 `waiting_confirm` 决策 409；review 确认 → `waiting_confirm`，pass/reject 续跑同一 session、prompt 不含专家块，之后仍由评审提交 verdict |
 | 日志 | 缺日志报结果 409 且不结算；补传后接受；同内容重复 200 `unchanged`、异内容后到覆盖 200 `replaced`；超限 413 |
 | 会话绑定 | 结果带 `sessionId` 时落 `run_node.session_id`（成功与失败路径）；未带、历史行与重启补结算保持 `null`；产品 API 不出现该字段；回退重跑与确认续跑取上一轮 session，缺失→`session_missing` |

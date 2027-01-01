@@ -2,7 +2,6 @@ import { boundedInteger, integerEnv, isRecord, nonEmptyString, type Fail } from 
 
 export type RunConfig = {
   runDefaultTimeoutMs: number;
-  runMaxNodeVisits: number;
   runMaxInputFiles: number;
   runMaxInputFileBytes: number;
   runMaxInputBytes: number;
@@ -14,7 +13,6 @@ export type ArchiveConfig = {
 
 export type RunFileConfig = {
   defaultTimeoutMs?: number;
-  maxNodeVisits?: number;
   maxInputFiles?: number;
   maxInputFileBytes?: number;
   maxInputBytes?: number;
@@ -25,14 +23,12 @@ export type ArchiveFileConfig = {
 };
 
 const DEFAULT_RUN_TIMEOUT_MS = 3600000;
-const DEFAULT_RUN_MAX_NODE_VISITS = 5;
 const DEFAULT_RUN_MAX_INPUT_FILES = 8;
 const DEFAULT_RUN_MAX_INPUT_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_RUN_MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const DEFAULT_ARCHIVE_ROOT = ".local/archive";
 const RUN_KEYS = new Set([
   "default_timeout_ms",
-  "max_node_visits",
   "max_input_files",
   "max_input_file_bytes",
   "max_input_bytes",
@@ -77,12 +73,6 @@ export function parseRun(
     source,
     fail,
   );
-  const visits = parseRunInteger(
-    value.max_node_visits,
-    { field: "run.max_node_visits", min: 1, max: 20 },
-    source,
-    fail,
-  );
   const files = parseRunInteger(
     value.max_input_files,
     { field: "run.max_input_files", min: 1, max: 20 },
@@ -102,7 +92,6 @@ export function parseRun(
     fail,
   );
   if (timeout !== undefined) run.defaultTimeoutMs = timeout;
-  if (visits !== undefined) run.maxNodeVisits = visits;
   if (files !== undefined) run.maxInputFiles = files;
   if (fileBytes !== undefined) run.maxInputFileBytes = fileBytes;
   if (bytes !== undefined) run.maxInputBytes = bytes;
@@ -162,12 +151,6 @@ export function resolveRunConfig(
       env,
       file?.defaultTimeoutMs,
       { key: "RUN_DEFAULT_TIMEOUT_MS", fallback: DEFAULT_RUN_TIMEOUT_MS, min: 1000, max: 86400000 },
-      fail,
-    ),
-    runMaxNodeVisits: resolveRunInteger(
-      env,
-      file?.maxNodeVisits,
-      { key: "RUN_MAX_NODE_VISITS", fallback: DEFAULT_RUN_MAX_NODE_VISITS, min: 1, max: 20 },
       fail,
     ),
     runMaxInputFiles: resolveRunInteger(

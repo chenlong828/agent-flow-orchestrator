@@ -31,7 +31,6 @@ export type Config = {
   executorAuth: "on" | "off";
   archiveRoot: string;
   runDefaultTimeoutMs: number;
-  runMaxNodeVisits: number;
   runMaxInputFiles: number;
   runMaxInputFileBytes: number;
   runMaxInputBytes: number;

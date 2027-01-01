@@ -140,9 +140,9 @@ async function writeWaitingResume(
   });
 }
 
-/** 节点行原语：建行（含重访轮次上限）与结算。 */
+/** 节点行原语：建行与结算。 */
 export function createNodeOps(core: RunCore): NodeOps {
-  const { deps, store, finish } = core;
+  const { deps, store } = core;
 
   async function createNode(
     run: RunRow,
@@ -151,14 +151,6 @@ export function createNodeOps(core: RunCore): NodeOps {
     enterReason?: EnterReason | null,
   ): Promise<RunNodeRow | null> {
     const visit = (await store.maxVisit(deps.db, run.id, node.id)) + 1;
-    if (visit > deps.maxNodeVisits) {
-      // 轮次用尽属于 run 终态，不是调用方错误：结果已经接受，不能再返回 409。
-      await finish(run.id, "failed", {
-        code: "visit_limit_exceeded",
-        message: `节点 ${node.id} 超过最大重访次数 ${deps.maxNodeVisits}`,
-      }, null);
-      return null;
-    }
     const now = deps.clock.now();
     const expertName =
       node.expertId === null ? null : (await deps.expertRead.get(node.expertId)).name;

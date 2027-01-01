@@ -119,7 +119,6 @@ const runService = createRunService({
   clientFiles: clientObservability,
   clientSessions: clientObservability,
   defaultTimeoutMs: config.runDefaultTimeoutMs,
-  maxNodeVisits: config.runMaxNodeVisits,
   maxInputFiles: config.runMaxInputFiles,
   maxInputFileBytes: config.runMaxInputFileBytes,
   maxInputBytes: config.runMaxInputBytes,

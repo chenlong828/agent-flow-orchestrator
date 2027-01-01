@@ -262,19 +262,18 @@ describe("SCN-0302 判定、回退与会话日志", () => {
     expect(reviewRetry.resultSignal?.kind).toBe("review_verdict");
   });
 
-  test("TC-RUN-007 回退轮次用尽后 run.failed(visit_limit_exceeded)，不再派发新任务", async () => {
+  test("TC-RUN-007 节点超过 5 次回退重入仍继续派发，不因轮次上限失败", async () => {
     const fixture = await createRunFixture(ctx, graphReview);
-    const started = await startRun(ctx, fixture, { workspacePath: "/work/visit-limit" });
+    const started = await startRun(ctx, fixture, { workspacePath: "/work/visit-no-limit" });
     const runId = started.body.runId as string;
     await completeNextTask(ctx, fixture.token, "n1");
     await completeNextTask(ctx, fixture.token, "n2");
 
-    let lastReport: Awaited<ReturnType<typeof reportTask>> | null = null;
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
       const reviewTask = (await nextTask(ctx, fixture.token))!;
       expect(reviewTask.nodeId).toBe("n3");
       await uploadSessionLog(ctx, fixture.token, reviewTask.taskId, 1);
-      lastReport = await reportTask(
+      const report = await reportTask(
         ctx,
         fixture.token,
         reviewTask,
@@ -282,15 +281,37 @@ describe("SCN-0302 判定、回退与会话日志", () => {
         `审核意见：第 ${attempt} 次不通过`,
         { sessionId: `session-review-${attempt}`, signals: reviewSignal("fail", `第 ${attempt} 次不通过`) },
       );
-      if ((await getRun(ctx, runId)).body.state === "done") break;
+      expect(report.status).toBe(200);
+      const running = await getRun(ctx, runId);
+      expect(running.body.state).toBe("running");
+      expect(running.body.error ?? null).toBeNull();
       await completeNextTask(ctx, fixture.token, `n2-${attempt}`);
     }
 
+    const passingTask = (await nextTask(ctx, fixture.token))!;
+    expect(passingTask.nodeId).toBe("n3");
+    await uploadSessionLog(ctx, fixture.token, passingTask.taskId, 1);
+    const passed = await reportTask(
+      ctx,
+      fixture.token,
+      passingTask,
+      "succeeded",
+      "审核通过",
+      { sessionId: "session-review-pass", signals: reviewSignal("pass", "审核通过") },
+    );
+    expect(passed.status).toBe(200);
+    await completeNextTask(ctx, fixture.token, "n4-完成");
+
     const detail = await getRun(ctx, runId);
     expect(detail.body.state).toBe("done");
-    expect(detail.body.outcome).toBe("failed");
-    expect(detail.body.error.code).toBe("visit_limit_exceeded");
-    expect(lastReport?.status).toBe(200);
+    expect(detail.body.outcome).toBe("succeeded");
+    expect(detail.body.error ?? null).toBeNull();
+    const reviews = detail.body.nodes.filter((node: any) => node.nodeId === "n3");
+    expect(
+      reviews.map((node: any) => node.visit).sort((a: number, b: number) => a - b),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(reviews.filter((node: any) => node.state === "rejected")).toHaveLength(6);
+    expect(reviews.find((node: any) => node.visit === 7)?.state).toBe("succeeded");
     expect(await nextTask(ctx, fixture.token)).toBeNull();
   });
 

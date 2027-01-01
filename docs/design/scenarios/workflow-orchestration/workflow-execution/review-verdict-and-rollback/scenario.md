@@ -2,7 +2,7 @@
 layer: design
 module: workflow-orchestration
 status: verified
-updated: 2026-12-27
+updated: 2027-01-01
 flow: FLOW-RUN-002
 scenario: SCN-0302
 domain: 工作流编排
@@ -43,9 +43,9 @@ externalRefs: []
 
 ## 1 场景与价值
 
-每个执行节点结束后，client 先把本节点的 ACP 事件日志（JSONL + gzip）上传给调度器，再上报结果。`review` 节点通过 MCP 信号提交结构化 verdict：`pass` 继续走 seq 出边，`fail` 沿该节点预设的回退边退回指定祖先节点重新执行。调度器负责校验 verdict、执行回退与轮次控制，client 不参与判定，最终消息正文不参与判定。
+每个执行节点结束后，client 先把本节点的 ACP 事件日志（JSONL + gzip）上传给调度器，再上报结果。`review` 节点通过 MCP 信号提交结构化 verdict：`pass` 继续走 seq 出边，`fail` 沿该节点预设的回退边退回指定祖先节点重新执行。调度器负责校验 verdict 与执行回退，Node 访问轮次用于历史记录与重跑定位且不设固定上限，client 不参与判定，最终消息正文不参与判定。
 
-结果：节点日志可按 run/节点回读；判定失败时执行回到设计期指定的节点而不是模型随机选择；反复失败有轮次上限，不会无限烧 token。
+结果：节点日志可按 run/节点回读；判定失败时执行回到设计期指定的节点而不是模型随机选择；回退重入不设固定次数上限，由流程修正、人工取消或外部终止收敛。
 
 前置：run 已启动（`SCN-0301`）；节点任务已派发；client 已按 v3 契约获得 `taskSpacePath`。
 
@@ -71,8 +71,6 @@ externalRefs: []
    - 未开启（缺省/`false`）：取自己上一轮 `run_node.session_id` 作为 `resumeSessionId` 续跑同一 session；review 节点自身重入、`start` 作为回退目标同样续跑。派发 prompt 只渲染 `[本次进入]`（含「第 N 次进入」与驳回理由），不再拼专家块；Skill 集按节点专家照常下发。上一轮 `session_id` 缺失 → 当前节点 `failed(session_missing)`、run 失败，不新建 session。
    - 开启（`true`）：不读取上一轮 `session_id`、不传 `resumeSessionId`，以新 session 派发且不因上一轮缺 session 触发 `session_missing`；prompt 同时含 `[本次进入]` 与 `[专家]` 块（专家块位于进入块之后、前有空行），仍保留任务头、输出要求、确认通道、初始资料与启动诉求原文（`start`）；Skill 集不变。结果回传的新 `sessionId` 写入新 `visit` 行，旧行保持不变。
    - 回退路径上各重入节点按自身配置独立生效、互不传递；`review` 自身重入、`start` 作为回退目标同规则。
-7. 轮次上限：任一节点 `visit+1 > run.max_node_visits`（默认 5）→ `run.failed(visit_limit_exceeded)`，不再入队。
-
 失败路径：
 
 - verdict 缺失/非法：没有合法 `review_verdict` 信号 → `run_node(failed, verdict_invalid)`，`run.failed`，**不猜测、不默认 pass、不解析 message JSON**。
@@ -96,7 +94,7 @@ externalRefs: []
 |---|---|---|
 | R1 | `TC-RUN-005` | 上传日志 → `200` 且可按 `taskId+attempt` 回读；重复上传按后到覆盖返回 `200` 与 `stored` |
 | R2 | `TC-RUN-006` | `review` 返回 `pass` → 节点 `succeeded`、继续 seq；返回 `fail` → 节点 `rejected`、回退边目标以 `visit+1` 重新执行；默认（未开启 `resetContextOnReentry`）回退后各节点以各自上一轮 `session_id` 续跑，prompt 只带 `[本次进入]`、不含 `[专家]`；结果里的 `sessionId` 落对应 `run_node.session_id`，但不出现在产品 API；review 只报 `confirmation_request` 时先进入 `waiting_confirm`，人工答复后续跑同一 session，评审仍须提交 `review_verdict` |
-| R3 | `TC-RUN-007` | 回退轮次用尽（`visit > max_node_visits`）→ `run.failed(visit_limit_exceeded)`，不再入队 |
+| R3 | `TC-RUN-007` | 回退重入无固定轮次上限：同一节点连续 6 次 fail 后第 7 次进入仍正常派发并可 pass 完成，旧 visit 行保留、不产生 `visit_limit_exceeded` |
 | N1 | `TC-RUN-008` | 未上传日志直接报结果 → `409 session_log_missing`，任务不结算；补传后重试成功；没有 `review_verdict` 信号（即使 message 里有合法 verdict JSON）→ 节点 `failed(verdict_invalid)`，run 失败；结果未带 `sessionId` 时 `run_node.session_id` 保持 `null`；review 确认无答复保持 `waiting_confirm`、不自动 pass，取消后不产生 verdict |
 
 补充用例：`TC-RUN-054` 覆盖回退重入开启 `resetContextOnReentry`：重跑任务不带 `resumeSessionId`、prompt 含 `[本次进入]` 与 `[专家]`（前有空行）且不含 `[人工确认]`、技能集不变；旧 `visit` 行 `session_id` 不变、新 `visit` 行落入新结果 `sessionId`；同一回退路径混合配置下 review 未开启重置仍续跑上一轮 session 且无专家块。组件级 `tests/components/run/service.test.ts` 另覆盖：重置且上一轮缺 session 不失败、混合配置反方向、`start` 作为回退目标（继续/重置均保留 `[启动诉求原文]`）、`prompt.test.ts` 的 `includeExpertBlock` 缺省/显式行为与超限失败。测试落盘：`tests/components/http-gateway/run-review.test.ts`、`tests/components/run/service.test.ts`、`tests/components/run/prompt.test.ts`。

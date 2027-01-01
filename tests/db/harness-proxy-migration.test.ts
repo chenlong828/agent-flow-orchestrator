@@ -104,6 +104,7 @@ describe("迁移 0009_harness_proxy", () => {
         expect(upgraded.applied).toEqual([
           "0009_harness_proxy.sql",
           "0010_external_interrupt_resume_and_pause.sql",
+          "0011_remove_node_visit_limit.sql",
         ]);
         expect(upgraded.skipped).toHaveLength(8);
 
@@ -183,7 +184,7 @@ describe("迁移 0009_harness_proxy", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(10);
+        expect(again.skipped).toHaveLength(11);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

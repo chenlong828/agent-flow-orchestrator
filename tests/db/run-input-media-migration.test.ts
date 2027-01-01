@@ -85,6 +85,7 @@ describe("迁移 0008_run_input_media_types", () => {
         "0008_run_input_media_types.sql",
         "0009_harness_proxy.sql",
         "0010_external_interrupt_resume_and_pause.sql",
+        "0011_remove_node_visit_limit.sql",
       ]);
       expect(result.skipped).toEqual([]);
 
@@ -170,6 +171,7 @@ describe("迁移 0008_run_input_media_types", () => {
           "0008_run_input_media_types.sql",
           "0009_harness_proxy.sql",
           "0010_external_interrupt_resume_and_pause.sql",
+          "0011_remove_node_visit_limit.sql",
         ]);
         expect(upgraded.skipped).toHaveLength(7);
 
@@ -209,7 +211,7 @@ describe("迁移 0008_run_input_media_types", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(10);
+        expect(again.skipped).toHaveLength(11);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

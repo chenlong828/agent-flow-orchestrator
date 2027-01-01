@@ -53,7 +53,7 @@ describe("数据库结构", () => {
     expect(names).toEqual([...BUSINESS_TABLES, "schema_migrations"].sort());
   });
 
-  test("10 个迁移按顺序记录，分类参考数据为 6 条", async () => {
+  test("11 个迁移按顺序记录，分类参考数据为 6 条", async () => {
     const migrations = await db.query<{ version: string }>(
       "select version from schema_migrations order by version",
     );
@@ -68,6 +68,7 @@ describe("数据库结构", () => {
       "0008_run_input_media_types.sql",
       "0009_harness_proxy.sql",
       "0010_external_interrupt_resume_and_pause.sql",
+      "0011_remove_node_visit_limit.sql",
     ]);
 
     const categories = await db.query<{ code: string; position: number }>(

@@ -52,7 +52,6 @@ describe("CMP-config 默认值与文件覆盖", () => {
       taskRetryDelayMs: 5000,
       archiveRoot: ".local/archive",
       runDefaultTimeoutMs: 3600000,
-      runMaxNodeVisits: 5,
       runMaxInputFiles: 8,
       runMaxInputFileBytes: 8388608,
       runMaxInputBytes: 20971520,
@@ -88,7 +87,6 @@ describe("CMP-config 默认值与文件覆盖", () => {
       taskRetryDelayMs: 5000,
       archiveRoot: ".local/archive",
       runDefaultTimeoutMs: 3600000,
-      runMaxNodeVisits: 5,
       runMaxInputFiles: 8,
       runMaxInputFileBytes: 8388608,
       runMaxInputBytes: 20971520,
@@ -125,7 +123,6 @@ describe("CMP-config 默认值与文件覆盖", () => {
       taskRetryDelayMs: 5000,
       archiveRoot: ".local/archive",
       runDefaultTimeoutMs: 3600000,
-      runMaxNodeVisits: 5,
       runMaxInputFiles: 8,
       runMaxInputFileBytes: 8388608,
       runMaxInputBytes: 20971520,
@@ -155,7 +152,6 @@ describe("CMP-config 默认值与文件覆盖", () => {
       taskRetryDelayMs: 5000,
       archiveRoot: ".local/archive",
       runDefaultTimeoutMs: 3600000,
-      runMaxNodeVisits: 5,
       runMaxInputFiles: 8,
       runMaxInputFileBytes: 8388608,
       runMaxInputBytes: 20971520,
@@ -298,7 +294,6 @@ describe("CMP-config 运行编排参数", () => {
       "default.toml": [
         "[run]",
         "default_timeout_ms = 600000",
-        "max_node_visits = 3",
         "",
         "[archive]",
         'root = "/srv/archive"',
@@ -307,7 +302,6 @@ describe("CMP-config 运行编排参数", () => {
 
     expect(await loadConfig(options(configDir))).toMatchObject({
       runDefaultTimeoutMs: 600000,
-      runMaxNodeVisits: 3,
       archiveRoot: "/srv/archive",
     });
   });
@@ -319,13 +313,11 @@ describe("CMP-config 运行编排参数", () => {
       await loadConfig(
         options(configDir, {
           RUN_DEFAULT_TIMEOUT_MS: "900000",
-          RUN_MAX_NODE_VISITS: "7",
           ARCHIVE_ROOT: "/tmp/af-archive",
         }),
       ),
     ).toMatchObject({
       runDefaultTimeoutMs: 900000,
-      runMaxNodeVisits: 7,
       archiveRoot: "/tmp/af-archive",
     });
 
@@ -333,13 +325,11 @@ describe("CMP-config 运行编排参数", () => {
       await loadConfig(
         options(configDir, {
           RUN_DEFAULT_TIMEOUT_MS: "",
-          RUN_MAX_NODE_VISITS: "",
           ARCHIVE_ROOT: "",
         }),
       ),
     ).toMatchObject({
       runDefaultTimeoutMs: 3600000,
-      runMaxNodeVisits: 5,
       runMaxInputFiles: 8,
       runMaxInputFileBytes: 8388608,
       runMaxInputBytes: 20971520,
@@ -353,8 +343,6 @@ describe("CMP-config 运行编排参数", () => {
     const cases: Array<[Record<string, string>, string]> = [
       [{ RUN_DEFAULT_TIMEOUT_MS: "999" }, "RUN_DEFAULT_TIMEOUT_MS"],
       [{ RUN_DEFAULT_TIMEOUT_MS: "86400001" }, "RUN_DEFAULT_TIMEOUT_MS"],
-      [{ RUN_MAX_NODE_VISITS: "0" }, "RUN_MAX_NODE_VISITS"],
-      [{ RUN_MAX_NODE_VISITS: "21" }, "RUN_MAX_NODE_VISITS"],
       [{ ARCHIVE_ROOT: "   " }, "ARCHIVE_ROOT"],
     ];
     for (const [env, field] of cases) {
@@ -375,6 +363,14 @@ describe("CMP-config 运行编排参数", () => {
     expect(error).toBeInstanceOf(ConfigError);
     expect(error.code).toBe("config_validation_error");
     expect(error.field).toBe("run.unknown");
+
+    const removedDir = await tempConfigDir({
+      "default.toml": "[run]\nmax_node_visits = 5\n",
+    });
+    const removed = await loadConfig(options(removedDir)).catch((caught) => caught);
+    expect(removed).toBeInstanceOf(ConfigError);
+    expect(removed.code).toBe("config_validation_error");
+    expect(removed.field).toBe("run.max_node_visits");
   });
 });
 

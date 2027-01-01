@@ -11,7 +11,7 @@ updated: 2027-01-01
 
 ## 1 系统形态
 
-- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**10** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个可选代理列与 check 约束，默认 NULL 兼容既有数据；`0010_external_interrupt_resume_and_pause.sql` 为 `run_node` 加法新增 `interrupt_kind`/`resume_count`/`resume_prompt`、`task` 新增 `resume_prompt`/`pause_requested_at`、`task_attempt` 新增 `resume_prompt` 及 check 约束，仅回填既有 `waiting_resume` 节点 `interrupt_kind=timeout`，不改历史终态）。
+- **运行形态**：一个 Bun 进程 + 一个 PostgreSQL 数据库的模块化单体；18 个组件、**28** 张表、**11** 个迁移（`0001_baseline.sql` 为基线，其后只追加；`0007_task_usage.sql` 新增 `task_usage`；`0008_run_input_media_types.sql` 将 `run_input.media_type` 约束放宽为 7 类初始资料媒体类型并保留历史图片数据；`0009_harness_proxy.sql` 为 `harness` 加法式新增 5 个可选代理列与 check 约束，默认 NULL 兼容既有数据；`0010_external_interrupt_resume_and_pause.sql` 为 `run_node` 加法新增 `interrupt_kind`/`resume_count`/`resume_prompt`、`task` 新增 `resume_prompt`/`pause_requested_at`、`task_attempt` 新增 `resume_prompt` 及 check 约束，仅回填既有 `waiting_resume` 节点 `interrupt_kind=timeout`，不改历史终态；`0011_remove_node_visit_limit.sql` 去掉 `run_node`/`run_artifact` 的 `visit <= 100` 上限、保留 `visit >= 1`，既有行不动）。
 - **对外契约**：产品 API 以 `/api/v1` 为基础路径，另有 `/healthz`；执行面端点位于 `/api/v1/executor/*`（7 个）；开发者文档为 `/docs`（Swagger UI）与 `/openapi.yaml`。本仓库不提供 CLI、SDK/库或产品 UI。
 - **协作项目**：`agent-flow-ui` 消费产品 API；`agent-flow-client` 通过执行面协议执行节点任务并回传结果、会话日志与归档。两者都是独立项目，只按 REST 契约交互。
 - **安全边界**：产品 API 无登录/鉴权，默认只监听 `127.0.0.1`，`X-Actor` 只用于显示、不是身份。执行面使用 Bearer 凭据；`EXECUTOR_AUTH=off` 的开发期身份旁路仅限本机开发，对外暴露前必须开启。

@@ -162,7 +162,7 @@ describe("迁移 0010_external_interrupt_resume_and_pause", () => {
 
         const full = createMigrator({ db, directory: MIGRATIONS });
         const upgraded = await full.up();
-        expect(upgraded.applied).toEqual([NEW_MIGRATION]);
+        expect(upgraded.applied).toEqual([NEW_MIGRATION, "0011_remove_node_visit_limit.sql"]);
         expect(upgraded.skipped).toHaveLength(9);
 
         expect(await columnInfo(db, "run_node", ["interrupt_kind", "resume_count", "resume_prompt"])).toEqual([
@@ -244,7 +244,7 @@ describe("迁移 0010_external_interrupt_resume_and_pause", () => {
 
         const again = await full.up();
         expect(again.applied).toEqual([]);
-        expect(again.skipped).toHaveLength(10);
+        expect(again.skipped).toHaveLength(11);
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });
